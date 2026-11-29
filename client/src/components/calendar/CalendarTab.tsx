@@ -859,25 +859,33 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
 
       {/* Mobile Slide-Up Day Details Drawer */}
       {isMobileDrawerOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end">
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end sheet-backdrop-safe"
+          role="dialog"
+          aria-modal="true"
+        >
           <div
             onClick={() => setIsMobileDrawerOpen(false)}
             className="fixed inset-0 bg-black/55 backdrop-blur-xs"
             aria-hidden="true"
           />
-          <div className="relative z-10 bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 p-5 max-h-[82vh] overflow-y-auto shadow-2xl">
-            <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3" />
-            <div className="flex justify-end mb-1">
-              <button
-                type="button"
-                onClick={() => setIsMobileDrawerOpen(false)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                aria-label={t("calendar.closeDayDetailsAria")}
-              >
-                <X className="w-5 h-5" />
-              </button>
+          <div className="relative z-10 w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 sheet-panel-safe flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-4 sm:px-5 pt-3 pb-1 shrink-0">
+              <div className="w-10 h-1 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-2" />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setIsMobileDrawerOpen(false)}
+                  className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  aria-label={t("calendar.closeDayDetailsAria")}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
-            {renderDayDetailsContent()}
+            <div className="px-4 sm:px-5 pb-5 pb-safe overflow-y-auto overflow-x-hidden flex-1 min-h-0">
+              {renderDayDetailsContent()}
+            </div>
           </div>
         </div>
       )}

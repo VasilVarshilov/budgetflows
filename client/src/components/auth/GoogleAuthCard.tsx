@@ -1049,18 +1049,22 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
 
       {/* Delete Cloud Backup Confirmation Modal */}
       {showDeleteModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-6 space-y-4 animate-in zoom-in-95">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="p-3 bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 rounded-xl">
-                  <Trash2 className="w-6 h-6" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full modal-panel-safe sm:max-h-[90dvh] flex flex-col overflow-hidden animate-in zoom-in-95"
+          >
+            <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="p-2.5 sm:p-3 bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 rounded-xl shrink-0">
+                  <Trash2 className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base sm:text-lg">
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base sm:text-lg truncate">
                     {t("backup.deleteModal.title")}
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                     Google Drive • <code>appDataFolder</code>
                   </p>
                 </div>
@@ -1069,62 +1073,65 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
                 type="button"
                 onClick={() => !isDeleting && setShowDeleteModal(false)}
                 disabled={isDeleting}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                aria-label={t("common.close")}
+                className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              {t("backup.deleteModal.question", { appName: APP_NAME })}
-            </p>
+            <div className="p-4 sm:p-6 space-y-4 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {t("backup.deleteModal.question", { appName: APP_NAME })}
+              </p>
 
-            {/* Safety Guarantee Callout */}
-            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-              <div className="leading-relaxed">
-                <strong>{t("backup.deleteModal.safetyBold")}</strong>{" "}
-                {t("backup.deleteModal.safetySub")}
+              {/* Safety Guarantee Callout */}
+              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-300 flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                <div className="leading-relaxed min-w-0">
+                  <strong>{t("backup.deleteModal.safetyBold")}</strong>{" "}
+                  {t("backup.deleteModal.safetySub")}
+                </div>
               </div>
-            </div>
 
-            {/* Backup metadata summary */}
-            <div className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 text-xs space-y-2">
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">
-                  {t("backup.backupExistsLabel")}:
-                </span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  {cloudBackupInfo
-                    ? t("backup.googleCard.deleteModalAvailable")
-                    : t("backup.googleCard.deleteModalMissing")}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">
-                  {t("backup.deleteModal.lastBackupLabel")}
-                </span>
-                <span className="font-bold text-slate-800 dark:text-white">
-                  {formatIsoDate(cloudBackupInfo?.modifiedTime || lastSyncTime)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">
-                  {t("backup.fileSizeLabel")}:
-                </span>
-                <span className="font-bold text-slate-800 dark:text-white">
-                  {cloudBackupInfo?.size || t("backup.jsonFileFallback")}
-                </span>
+              {/* Backup metadata summary */}
+              <div className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700/80 text-xs space-y-2">
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400 min-w-0">
+                    {t("backup.backupExistsLabel")}:
+                  </span>
+                  <span className="font-bold text-emerald-600 dark:text-emerald-400 shrink-0 text-right">
+                    {cloudBackupInfo
+                      ? t("backup.googleCard.deleteModalAvailable")
+                      : t("backup.googleCard.deleteModalMissing")}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400 min-w-0">
+                    {t("backup.deleteModal.lastBackupLabel")}
+                  </span>
+                  <span className="font-bold text-slate-800 dark:text-white shrink-0 text-right">
+                    {formatIsoDate(cloudBackupInfo?.modifiedTime || lastSyncTime)}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-slate-500 dark:text-slate-400 min-w-0">
+                    {t("backup.fileSizeLabel")}:
+                  </span>
+                  <span className="font-bold text-slate-800 dark:text-white shrink-0 text-right">
+                    {cloudBackupInfo?.size || t("backup.jsonFileFallback")}
+                  </span>
+                </div>
               </div>
             </div>
 
             {/* Modal Actions */}
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="px-4 sm:px-6 py-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2 sm:gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowDeleteModal(false)}
                 disabled={isDeleting}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
               >
                 {t("common.cancel")}
               </button>
@@ -1133,16 +1140,16 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
                 type="button"
                 onClick={handleDeleteCloudBackup}
                 disabled={isDeleting}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                className="min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
               >
                 {isDeleting ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                     <span>{t("backup.deleteModal.deleting")}</span>
                   </>
                 ) : (
                   <>
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
                     <span>{t("backup.deleteModal.confirmBtn")}</span>
                   </>
                 )}
@@ -1154,18 +1161,22 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
 
       {/* Disconnect Google Drive Confirmation Modal */}
       {showDisconnectModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-6 space-y-4 animate-in zoom-in-95">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="p-3 bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 rounded-xl">
-                  <Unlink className="w-6 h-6" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full modal-panel-safe sm:max-h-[90dvh] flex flex-col overflow-hidden animate-in zoom-in-95"
+          >
+            <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="p-2.5 sm:p-3 bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 rounded-xl shrink-0">
+                  <Unlink className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base sm:text-lg">
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base sm:text-lg truncate">
                     {t("backup.disconnectModal.title")}
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                     Google Drive
                   </p>
                 </div>
@@ -1174,31 +1185,34 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
                 type="button"
                 onClick={() => !isDisconnecting && setShowDisconnectModal(false)}
                 disabled={isDisconnecting}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                aria-label={t("common.close")}
+                className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              {t("backup.disconnectModal.question")}
-            </p>
+            <div className="p-4 sm:p-6 space-y-4 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {t("backup.disconnectModal.question")}
+              </p>
 
-            <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-disc list-inside bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700/80">
-              <li>{t("backup.disconnectModal.bullet1")}</li>
-              <li>{t("backup.disconnectModal.bullet2")}</li>
-              <li>{t("backup.disconnectModal.bullet3")}</li>
-              <li className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                {t("backup.disconnectModal.bullet4")}
-              </li>
-            </ul>
+              <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-1.5 list-disc list-inside bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700/80">
+                <li>{t("backup.disconnectModal.bullet1")}</li>
+                <li>{t("backup.disconnectModal.bullet2")}</li>
+                <li>{t("backup.disconnectModal.bullet3")}</li>
+                <li className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                  {t("backup.disconnectModal.bullet4")}
+                </li>
+              </ul>
+            </div>
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="px-4 sm:px-6 py-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2 sm:gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowDisconnectModal(false)}
                 disabled={isDisconnecting}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
               >
                 {t("common.cancel")}
               </button>
@@ -1207,16 +1221,16 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
                 type="button"
                 onClick={handleDisconnect}
                 disabled={isDisconnecting}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                className="min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
               >
                 {isDisconnecting ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                     <span>{t("backup.disconnectModal.disconnecting")}</span>
                   </>
                 ) : (
                   <>
-                    <Unlink className="w-3.5 h-3.5" />
+                    <Unlink className="w-3.5 h-3.5 shrink-0" />
                     <span>{t("backup.disconnectModal.confirmBtn")}</span>
                   </>
                 )}
@@ -1228,18 +1242,22 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
 
       {/* Clear Local Account Data Confirmation Modal */}
       {showClearLocalModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-6 space-y-4 animate-in zoom-in-95">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="p-3 bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 rounded-xl">
-                  <Eraser className="w-6 h-6" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full modal-panel-safe sm:max-h-[90dvh] flex flex-col overflow-hidden animate-in zoom-in-95"
+          >
+            <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="p-2.5 sm:p-3 bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-300 rounded-xl shrink-0">
+                  <Eraser className="w-5 h-5 sm:w-6 sm:h-6" />
                 </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">
                     {t("backup.clearLocalModal.title")}
                   </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                     {t("backup.clearLocalModal.profilePrefix")}{" "}
                     {displayUser?.email || t("backup.clearLocalModal.currentProfile")}
                   </p>
@@ -1248,21 +1266,24 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
               <button
                 type="button"
                 onClick={() => setShowClearLocalModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                aria-label={t("common.close")}
+                className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              {t("backup.clearLocalModal.description")}
-            </p>
+            <div className="p-4 sm:p-6 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {t("backup.clearLocalModal.description")}
+              </p>
+            </div>
 
-            <div className="flex items-center justify-end gap-3 pt-2">
+            <div className="px-4 sm:px-6 py-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2 sm:gap-3 shrink-0">
               <button
                 type="button"
                 onClick={() => setShowClearLocalModal(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                className="min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
               >
                 {t("common.cancel")}
               </button>
@@ -1277,9 +1298,9 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
                   });
                   setTimeout(() => setFeedback(null), 4000);
                 }}
-                className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                className="min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
               >
-                <Eraser className="w-3.5 h-3.5" />
+                <Eraser className="w-3.5 h-3.5 shrink-0" />
                 <span>{t("backup.clearLocalModal.confirmBtn")}</span>
               </button>
             </div>

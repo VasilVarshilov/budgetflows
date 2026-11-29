@@ -1593,7 +1593,11 @@ const AppContent: React.FC = () => {
 
       {/* Mobile "More" Drawer / Sheet (md:hidden) */}
       {isMobileMoreOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex flex-col justify-end">
+        <div
+          className="fixed inset-0 z-50 md:hidden flex flex-col justify-end sheet-backdrop-safe"
+          role="dialog"
+          aria-modal="true"
+        >
           {/* Backdrop */}
           <div
             onClick={() => setIsMobileMoreOpen(false)}
@@ -1602,94 +1606,98 @@ const AppContent: React.FC = () => {
           />
 
           {/* Drawer Content */}
-          <div className="relative bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 p-5 shadow-2xl z-10 animate-in slide-in-from-bottom-5 duration-250 pb-safe">
-            <div className="w-12 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-4" />
+          <div className="relative w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 sheet-panel-safe flex flex-col overflow-hidden shadow-2xl z-10 animate-in slide-in-from-bottom-5 duration-250">
+            <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-slate-100 dark:border-slate-800 shrink-0">
+              <div className="w-12 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3" />
 
-            <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
-              <div>
-                <h3 className="font-bold text-slate-900 dark:text-white text-base">
-                  {t("header.moreTitle")}
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {t("header.moreSubtitle")}
-                </p>
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">
+                    {t("header.moreTitle")}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                    {t("header.moreSubtitle")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMoreOpen(false)}
+                  className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  aria-label={t("header.closeMenuAria")}
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsMobileMoreOpen(false)}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
-                aria-label={t("header.closeMenuAria")}
-              >
-                <X className="w-5 h-5" />
-              </button>
             </div>
 
-            <div className="space-y-2">
-              {MOBILE_MORE_TABS.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => handleSelectTab(tab.id)}
-                    className={`w-full min-h-[52px] flex items-center justify-between p-3.5 rounded-2xl transition-all cursor-pointer ${
-                      isActive
-                        ? tab.drawerActiveClass
-                        : "hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-200"
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tab.drawerIconClass}`}>
-                        <Icon className="w-5 h-5" />
+            <div className="px-4 sm:px-5 py-3 overflow-y-auto overflow-x-hidden flex-1 min-h-0 pb-safe">
+              <div className="space-y-2">
+                {MOBILE_MORE_TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => handleSelectTab(tab.id)}
+                      className={`w-full min-h-[52px] flex items-center justify-between gap-2 p-3.5 rounded-2xl transition-all cursor-pointer ${
+                        isActive
+                          ? tab.drawerActiveClass
+                          : "hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-200"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tab.drawerIconClass}`}>
+                          <Icon className="w-5 h-5" />
+                        </div>
+                        <div className="text-left min-w-0 flex-1">
+                          <span className="text-sm font-bold block truncate">{t(tab.labelKey)}</span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
+                            {t(tab.descriptionKey)}
+                          </span>
+                        </div>
                       </div>
-                      <div className="text-left">
-                        <span className="text-sm font-bold block">{t(tab.labelKey)}</span>
-                        <span className="text-xs text-slate-500 dark:text-slate-400">
-                          {t(tab.descriptionKey)}
-                        </span>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-slate-400" />
-                  </button>
-                );
-              })}
-            </div>
+                      <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
 
-            <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  setIsAboutOpen(true);
-                }}
-                className="min-h-[38px] px-1 inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Info className="w-3.5 h-3.5 shrink-0" />
-                <span>{t("header.aboutApp")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  setIsSupportOpen(true);
-                }}
-                className="min-h-[38px] px-1 inline-flex items-center gap-1 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Coffee className="w-3.5 h-3.5 shrink-0" />
-                <span>{t("brand.supportMenu")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsMobileMoreOpen(false);
-                  handleShareApp();
-                }}
-                className="min-h-[38px] px-1 inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Share2 className="w-3.5 h-3.5 shrink-0" />
-                <span>{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
-              </button>
+              <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    setIsAboutOpen(true);
+                  }}
+                  className="min-h-[38px] px-1 inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Info className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t("header.aboutApp")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    setIsSupportOpen(true);
+                  }}
+                  className="min-h-[38px] px-1 inline-flex items-center gap-1 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Coffee className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t("brand.supportMenu")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    handleShareApp();
+                  }}
+                  className="min-h-[38px] px-1 inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1743,32 +1751,36 @@ const AppContent: React.FC = () => {
       {syncConflict &&
         syncConflict.uid === activeUid &&
         !isGlobalRestoreModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-6 space-y-4 animate-in zoom-in-95">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
+          <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full modal-panel-safe sm:max-h-[90dvh] flex flex-col overflow-hidden animate-in zoom-in-95"
+            >
+              <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
                   <div
-                    className={`p-3 rounded-xl ${
+                    className={`p-2.5 sm:p-3 rounded-xl shrink-0 ${
                       syncConflict.reason === "fresh_device"
                         ? "bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300"
                         : "bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300"
                     }`}
                   >
                     {syncConflict.reason === "fresh_device" ? (
-                      <DownloadCloud className="w-6 h-6" />
+                      <DownloadCloud className="w-5 h-5 sm:w-6 sm:h-6" />
                     ) : (
-                      <AlertTriangle className="w-6 h-6" />
+                      <AlertTriangle className="w-5 h-5 sm:w-6 sm:h-6" />
                     )}
                   </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 dark:text-white text-base">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">
                       {syncConflict.reason === "fresh_device"
                         ? t("backup.conflictModal.freshTitle")
                         : syncConflict.reason === "cloud_newer"
                         ? t("backup.conflictModal.cloudNewerTitle")
                         : t("backup.conflictModal.divergedTitle")}
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       {user?.email || t("backup.conflictModal.yourAccountFallback")}
                     </p>
                   </div>
@@ -1776,58 +1788,61 @@ const AppContent: React.FC = () => {
                 <button
                   type="button"
                   onClick={dismissSyncConflict}
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  aria-label={t("common.close")}
+                  className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                {syncConflict.reason === "fresh_device"
-                  ? t("backup.conflictModal.freshBody")
-                  : t("backup.conflictModal.divergedBody")}
-              </p>
+              <div className="p-4 sm:p-6 space-y-4 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {syncConflict.reason === "fresh_device"
+                    ? t("backup.conflictModal.freshBody")
+                    : t("backup.conflictModal.divergedBody")}
+                </p>
 
-              {/* Version Comparison Summary */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
-                  <div className="font-bold text-slate-800 dark:text-slate-200">
-                    {t("backup.conflictModal.localVersionTitle")}
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    {syncConflict.localUpdatedAt
-                      ? formatLocalizedDateTime(syncConflict.localUpdatedAt, language)
-                      : t("backup.conflictModal.noRecordedChange")}
-                  </div>
-                  <div className="mt-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300">
-                    {t("backup.conflictModal.countsLine", {
-                      expenses: syncConflict.localSummary.expensesCount,
-                      incomes: syncConflict.localSummary.incomeCount,
-                    })}
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70">
-                  <div className="font-bold text-emerald-900 dark:text-emerald-200">
-                    {t("backup.conflictModal.cloudVersionTitle")}
-                  </div>
-                  <div className="text-[11px] text-emerald-700/80 dark:text-emerald-400 mt-0.5">
-                    {syncConflict.cloudUpdatedAt
-                      ? formatLocalizedDateTime(syncConflict.cloudUpdatedAt, language)
-                      : t("backup.conflictModal.availableArchive")}
-                  </div>
-                  {syncConflict.cloudBackup && (
-                    <div className="mt-1.5 text-[11px] font-medium text-emerald-900 dark:text-emerald-200">
+                {/* Version Comparison Summary */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 min-w-0">
+                    <div className="font-bold text-slate-800 dark:text-slate-200">
+                      {t("backup.conflictModal.localVersionTitle")}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 break-words">
+                      {syncConflict.localUpdatedAt
+                        ? formatLocalizedDateTime(syncConflict.localUpdatedAt, language)
+                        : t("backup.conflictModal.noRecordedChange")}
+                    </div>
+                    <div className="mt-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-300">
                       {t("backup.conflictModal.countsLine", {
-                        expenses: syncConflict.cloudBackup.summary.expensesCount,
-                        incomes: syncConflict.cloudBackup.summary.incomeCount,
+                        expenses: syncConflict.localSummary.expensesCount,
+                        incomes: syncConflict.localSummary.incomeCount,
                       })}
                     </div>
-                  )}
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/70 min-w-0">
+                    <div className="font-bold text-emerald-900 dark:text-emerald-200">
+                      {t("backup.conflictModal.cloudVersionTitle")}
+                    </div>
+                    <div className="text-[11px] text-emerald-700/80 dark:text-emerald-400 mt-0.5 break-words">
+                      {syncConflict.cloudUpdatedAt
+                        ? formatLocalizedDateTime(syncConflict.cloudUpdatedAt, language)
+                        : t("backup.conflictModal.availableArchive")}
+                    </div>
+                    {syncConflict.cloudBackup && (
+                      <div className="mt-1.5 text-[11px] font-medium text-emerald-900 dark:text-emerald-200">
+                        {t("backup.conflictModal.countsLine", {
+                          expenses: syncConflict.cloudBackup.summary.expensesCount,
+                          incomes: syncConflict.cloudBackup.summary.incomeCount,
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <div className="flex flex-col sm:flex-row flex-wrap items-center justify-end gap-2 pt-2">
+              <div className="px-4 sm:px-6 py-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row flex-wrap items-center justify-end gap-2 shrink-0">
                 {syncConflict.reason !== "fresh_device" && (
                   <button
                     type="button"
@@ -1843,12 +1858,12 @@ const AppContent: React.FC = () => {
                         setIsResolvingConflict(false);
                       }
                     }}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                    className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50"
                   >
                     {isResolvingConflict ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                     ) : (
-                      <UploadCloud className="w-4 h-4" />
+                      <UploadCloud className="w-4 h-4 shrink-0" />
                     )}
                     <span>{t("backup.useLocalBtn")}</span>
                   </button>
@@ -1864,9 +1879,9 @@ const AppContent: React.FC = () => {
                         dispatchManualBackupNotification("manual_restore");
                       }
                     }}
-                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50"
+                    className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50"
                   >
-                    <DownloadCloud className="w-4 h-4" />
+                    <DownloadCloud className="w-4 h-4 shrink-0" />
                     <span>
                       {syncConflict.reason === "fresh_device"
                         ? t("backup.conflictModal.restoreFromDrive")
@@ -1878,7 +1893,7 @@ const AppContent: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsGlobalRestoreModalOpen(true)}
-                  className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer"
+                  className="w-full sm:w-auto min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer"
                 >
                   {t("backup.conflictModal.moreOptions")}
                 </button>
@@ -1892,18 +1907,22 @@ const AppContent: React.FC = () => {
         pendingRestoreOffer &&
         pendingRestoreOffer.uid === activeUid &&
         !isGlobalRestoreModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
-            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-6 space-y-4 animate-in zoom-in-95">
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="p-3 bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 rounded-xl">
-                    <DownloadCloud className="w-6 h-6" />
+          <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full modal-panel-safe sm:max-h-[90dvh] flex flex-col overflow-hidden animate-in zoom-in-95"
+            >
+              <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="p-2.5 sm:p-3 bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 rounded-xl shrink-0">
+                    <DownloadCloud className="w-5 h-5 sm:w-6 sm:h-6" />
                   </div>
-                  <div>
-                    <h3 className="font-bold text-slate-900 dark:text-white text-base">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">
                       {t("backup.conflictModal.freshTitle")}
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                       {user?.email || t("backup.conflictModal.yourAccountFallback")}
                     </p>
                   </div>
@@ -1911,37 +1930,40 @@ const AppContent: React.FC = () => {
                 <button
                   type="button"
                   onClick={dismissRestoreOffer}
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  aria-label={t("common.close")}
+                  className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
               </div>
 
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                {t("backup.conflictModal.restoreOfferBody", {
-                  datePart: pendingRestoreOffer.fileInfo.modifiedTime
-                    ? `${t("backup.conflictModal.ofDatePrefix")}${formatLocalizedDateTime(
-                        pendingRestoreOffer.fileInfo.modifiedTime,
-                        language
-                      )}`
-                    : "",
-                })}
-              </p>
+              <div className="p-4 sm:p-6 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {t("backup.conflictModal.restoreOfferBody", {
+                    datePart: pendingRestoreOffer.fileInfo.modifiedTime
+                      ? `${t("backup.conflictModal.ofDatePrefix")}${formatLocalizedDateTime(
+                          pendingRestoreOffer.fileInfo.modifiedTime,
+                          language
+                        )}`
+                      : "",
+                  })}
+                </p>
+              </div>
 
-              <div className="flex flex-col-reverse sm:flex-row items-center justify-end gap-2.5 pt-2">
+              <div className="px-4 sm:px-6 py-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col-reverse sm:flex-row flex-wrap items-center justify-end gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={dismissRestoreOffer}
-                  className="w-full sm:w-auto px-4 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                  className="w-full sm:w-auto min-h-[40px] px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
                 >
                   {t("backup.conflictModal.laterBtn")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsGlobalRestoreModalOpen(true)}
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
+                  className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold shadow-xs transition-all cursor-pointer"
                 >
-                  <DownloadCloud className="w-4 h-4" />
+                  <DownloadCloud className="w-4 h-4 shrink-0" />
                   <span>{t("backup.conflictModal.restoreFromDrive")}</span>
                 </button>
               </div>

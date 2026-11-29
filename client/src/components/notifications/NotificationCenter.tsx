@@ -492,7 +492,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
     isOpen && typeof document !== "undefined"
       ? createPortal(
           <div
-            className="fixed inset-0 z-[100] md:hidden flex flex-col justify-end"
+            className="fixed inset-0 z-[100] md:hidden flex flex-col justify-end sheet-backdrop-safe"
             role="dialog"
             aria-modal="true"
             aria-label={t("notifications.centerAria")}
@@ -502,9 +502,9 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
               className="fixed inset-0 bg-black/55 backdrop-blur-xs"
               aria-hidden="true"
             />
-            <div className="relative z-10 w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[82vh] overflow-hidden pb-safe animate-in slide-in-from-bottom-4 duration-150">
+            <div className="relative z-10 w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col sheet-panel-safe overflow-hidden pb-safe animate-in slide-in-from-bottom-4 duration-150">
               {renderHeader(true)}
-              <div className="overflow-y-auto min-h-0 overscroll-contain">
+              <div className="overflow-y-auto overflow-x-hidden flex-1 min-h-0 overscroll-contain">
                 {renderCardsList()}
               </div>
             </div>
@@ -549,10 +549,10 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
         <div
           role="dialog"
           aria-label={t("notifications.centerAria")}
-          className="hidden md:flex flex-col absolute right-0 top-full mt-2 w-[430px] max-w-[calc(100vw-2rem)] max-h-[min(78vh,600px)] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden z-[60] animate-in fade-in slide-in-from-top-2 duration-150"
+          className="hidden md:flex flex-col absolute right-0 top-full mt-2 w-[430px] max-w-[calc(100vw-2rem)] max-h-[min(78dvh,600px)] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl overflow-hidden z-[60] animate-in fade-in slide-in-from-top-2 duration-150"
         >
           {renderHeader(false)}
-          <div className="overflow-y-auto min-h-0 overscroll-contain">
+          <div className="overflow-y-auto overflow-x-hidden flex-1 min-h-0 overscroll-contain">
             {renderCardsList()}
           </div>
         </div>
