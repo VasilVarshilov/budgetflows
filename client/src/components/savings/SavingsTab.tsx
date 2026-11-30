@@ -5,8 +5,6 @@ import {
   Trash2,
   PiggyBank,
   TrendingUp,
-  Download,
-  FileText,
   X,
   Target,
   Eye,
@@ -20,6 +18,7 @@ import {
   ExpenseCategory,
   IncomeItem,
   MonthlyRecord,
+  OpenRecordTarget,
   SavingsAllocationEntry,
   SavingsAllocationTargetType,
   SavingsGoal,
@@ -55,7 +54,6 @@ import {
   compareExpensesChronologically,
 } from "@/utils/formatting";
 import {
-  formatFullMonthIndex,
   formatLocalizedDate,
   formatShortMonthIndex,
   pluralizeUnit,
@@ -71,6 +69,8 @@ interface SavingsTabProps {
   savingsData: IncomeItem[];
   allMonthlyData?: Record<string, MonthlyRecord>;
   onTriggerSync?: () => void;
+  pendingRecordTarget?: OpenRecordTarget | null;
+  onConsumeRecordTarget?: () => void;
 }
 
 const MONTHS_SHORT = [
@@ -93,6 +93,8 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
   savingsData,
   allMonthlyData = {},
   onTriggerSync,
+  pendingRecordTarget,
+  onConsumeRecordTarget,
 }) => {
   const { isDark } = useTheme();
   const { t, language } = useI18n();
@@ -121,6 +123,18 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
       window.removeEventListener("storage", syncAll);
     };
   }, []);
+
+  const lastConsumedSavingsTargetNonceRef = React.useRef<number | null>(null);
+  useEffect(() => {
+    if (!pendingRecordTarget || pendingRecordTarget.kind !== "savings") return;
+    if (lastConsumedSavingsTargetNonceRef.current === pendingRecordTarget.nonce) return;
+    const match = savingsData.find((tx) => tx.id === pendingRecordTarget.recordId);
+    if (match) {
+      lastConsumedSavingsTargetNonceRef.current = pendingRecordTarget.nonce;
+      setDetailsTx(match);
+      onConsumeRecordTarget?.();
+    }
+  }, [pendingRecordTarget, savingsData, onConsumeRecordTarget]);
 
   const activeGoals = useMemo(
     () => goals.filter((g) => !g.archived),
@@ -172,161 +186,6 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
   const [selectedGoalId, setSelectedGoalId] = useState("");
 
   const currentYear = new Date().getFullYear();
-
-  // Export Modal State
-  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
-  const [exportScope, setExportScope] = useState<
-    "all" | "current_month" | "current_year" | "custom_year" | "custom_range"
-  >("all");
-  const [exportYear, setExportYear] = useState(currentYear.toString());
-  const [exportStartDate, setExportStartDate] = useState(() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - 1);
-    return d.toISOString().split("T")[0];
-  });
-  const [exportEndDate, setExportEndDate] = useState(
-    () => new Date().toISOString().split("T")[0],
-  );
-
-  const getFilteredSavingsTransactions = () => {
-    const now = new Date();
-    return savingsData
-      .filter((item) => {
-        const itemDate = new Date(item.date);
-        if (exportScope === "all") return true;
-
-        if (exportScope === "current_month") {
-          return (
-            itemDate.getFullYear() === now.getFullYear() &&
-            itemDate.getMonth() === now.getMonth()
-          );
-        }
-
-        if (exportScope === "current_year") {
-          return itemDate.getFullYear() === now.getFullYear();
-        }
-
-        if (exportScope === "custom_year") {
-          return itemDate.getFullYear().toString() === exportYear;
-        }
-
-        if (exportScope === "custom_range") {
-          if (!exportStartDate && !exportEndDate) return true;
-          const start = exportStartDate
-            ? new Date(exportStartDate + "T00:00:00")
-            : new Date(0);
-          const end = exportEndDate
-            ? new Date(exportEndDate + "T23:59:59")
-            : new Date(8640000000000000);
-          return itemDate >= start && itemDate <= end;
-        }
-
-        return true;
-      })
-      .map((item, idx) => ({ item, idx }))
-      .sort((a, b) =>
-        compareExpensesChronologically(a.item, b.item, "desc", a.idx, b.idx)
-      )
-      .map(({ item }) => item);
-  };
-
-  const handleExportTxt = () => {
-    const filtered = getFilteredSavingsTransactions();
-    if (filtered.length === 0) return;
-
-    let periodLabel = "";
-    const now = new Date();
-    if (exportScope === "all") {
-      periodLabel = "Пълна история (Lifetime)";
-    } else if (exportScope === "current_month") {
-      const monthName = now.toLocaleDateString("bg-BG", { month: "long" });
-      periodLabel = `${monthName} ${now.getFullYear()}`;
-    } else if (exportScope === "current_year") {
-      periodLabel = `${now.getFullYear()} година`;
-    } else if (exportScope === "custom_year") {
-      periodLabel = `${exportYear} година`;
-    } else {
-      periodLabel = `${exportStartDate || "начало"} до ${exportEndDate || "край"}`;
-    }
-
-    let totalIncome = 0;
-    let totalExpense = 0;
-
-    filtered.forEach((tx) => {
-      if (tx.type === "expense") {
-        totalExpense += tx.amount;
-      } else {
-        totalIncome += tx.amount;
-      }
-    });
-
-    const netChange = totalIncome - totalExpense;
-
-    const lines: string[] = [];
-    lines.push("================================================================================");
-    lines.push("            ОТЧЕТ ЗА СПЕСТЯВАНИЯ И ТРАНЗАКЦИИ (Budget Force 365)             ");
-    lines.push("================================================================================");
-    lines.push(`Период: ${periodLabel}`);
-    lines.push(`Генериран на: ${new Date().toLocaleString("bg-BG")}`);
-    lines.push(`Брой транзакции в периода: ${filtered.length}`);
-    lines.push("--------------------------------------------------------------------------------");
-    lines.push("ОБЩА РАВНОСМЕТКА ЗА ИЗБРАНИЯ ПЕРИОД:");
-    lines.push(`• Общо постъпления (Приходи) : +€${totalIncome.toFixed(2)}`);
-    lines.push(`• Общо изтеглени (Разходи)   : -€${totalExpense.toFixed(2)}`);
-    lines.push(`• Нетно салдо за периода     : ${netChange >= 0 ? "+" : ""}€${netChange.toFixed(2)}`);
-    lines.push(`• Текущ общ наличен баланс   : €${totalBalance.toFixed(2)}`);
-    lines.push("================================================================================\n");
-
-    lines.push("ПОДРОБЕН СПИСЪК С ТРАНЗАКЦИИ В ПЕРИОДА:");
-    lines.push("--------------------------------------------------------------------------------");
-    lines.push(
-      "Дата".padEnd(12) +
-      " | " +
-      "Тип".padEnd(8) +
-      " | " +
-      "Категория".padEnd(20) +
-      " | " +
-      "Сума".padEnd(12) +
-      " | Бележка"
-    );
-    lines.push("--------------------------------------------------------------------------------");
-
-    filtered.forEach((tx) => {
-      const dateStr = new Date(tx.date).toLocaleDateString("bg-BG");
-      const typeStr = tx.type === "expense" ? "РАЗХОД" : "ПРИХОД";
-      const sign = tx.type === "expense" ? "-€" : "+€";
-      const amountStr = `${sign}${tx.amount.toFixed(2)}`;
-      const noteStr = tx.note || "-";
-
-      lines.push(
-        dateStr.padEnd(12) +
-        " | " +
-        typeStr.padEnd(8) +
-        " | " +
-        tx.categoryName.padEnd(20) +
-        " | " +
-        amountStr.padEnd(12) +
-        " | " +
-        noteStr
-      );
-    });
-
-    lines.push("--------------------------------------------------------------------------------");
-    lines.push(" Budget Force 365 • Track. Save. Grow.");
-    lines.push("================================================================================\n");
-
-    const content = lines.join("\n");
-    const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `BudgetForce365_Savings_${periodLabel.replace(/[\s\(\)]+/g, "_")}.txt`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    setIsExportModalOpen(false);
-  };
 
   // Handlers
   const handleAddNewCategory = (catOrName: ExpenseCategory | string) => {
@@ -814,15 +673,6 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
           >
             <Minus className="w-4 h-4" />
             <span>{t("savings.withdrawShortBtn")}</span>
-          </button>
-
-          <button
-            onClick={() => setIsExportModalOpen(true)}
-            className="flex items-center gap-1.5 px-3.5 py-2 min-h-[44px] bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs sm:text-sm font-semibold transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
-            title={t("savings.exportTooltip")}
-          >
-            <Download className="w-4 h-4" />
-            <span>{t("savings.exportBtn")}</span>
           </button>
 
           <div className="text-right pl-2 sm:pl-3 border-l border-slate-100 dark:border-slate-800">
@@ -1736,150 +1586,6 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
           </div>
         );
       })()}
-
-      {/* Export Modal */}
-      {isExportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/40 dark:bg-black/75 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full modal-panel-safe flex flex-col overflow-hidden shadow-2xl border border-slate-100 dark:border-slate-800 animate-in zoom-in-95 duration-200 transition-colors">
-            <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                <div className="p-2 bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 rounded-lg shrink-0">
-                  <FileText className="w-5 h-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="text-base font-bold text-slate-800 dark:text-white truncate">{t("savings.exportModal.title")}</h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{t("savings.exportModal.subtitle")}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setIsExportModalOpen(false)}
-                className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-                aria-label={t("common.close")}
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-4 sm:p-6 space-y-4 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
-              <div>
-                <label className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block mb-2">
-                  {t("savings.exportModal.scopeLabel")}
-                </label>
-                <div className="space-y-2">
-                  <label className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors">
-                    <input
-                      type="radio"
-                      name="exportScope"
-                      checked={exportScope === "all"}
-                      onChange={() => setExportScope("all")}
-                      className="text-emerald-600 focus:ring-emerald-500 shrink-0"
-                    />
-                    <div className="text-sm min-w-0 flex-1">
-                      <span className="font-medium text-slate-700 dark:text-slate-200 block">{t("savings.exportModal.scopeAll")}</span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">{t("savings.exportModal.scopeAllDesc")}</span>
-                    </div>
-                  </label>
-
-                  <label className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors">
-                    <input
-                      type="radio"
-                      name="exportScope"
-                      checked={exportScope === "current_month"}
-                      onChange={() => setExportScope("current_month")}
-                      className="text-emerald-600 focus:ring-emerald-500 shrink-0"
-                    />
-                    <div className="text-sm min-w-0 flex-1">
-                      <span className="font-medium text-slate-700 dark:text-slate-200 block">{t("savings.exportModal.scopeCurrentMonth")}</span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        {formatFullMonthIndex(new Date().getMonth(), language)} {new Date().getFullYear()}
-                      </span>
-                    </div>
-                  </label>
-
-                  <label className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors">
-                    <input
-                      type="radio"
-                      name="exportScope"
-                      checked={exportScope === "current_year"}
-                      onChange={() => setExportScope("current_year")}
-                      className="text-emerald-600 focus:ring-emerald-500 shrink-0"
-                    />
-                    <div className="text-sm min-w-0 flex-1">
-                      <span className="font-medium text-slate-700 dark:text-slate-200 block">{t("savings.exportModal.scopeCurrentYear")}</span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
-                        {t("savings.exportModal.scopeCurrentYearDesc", { year: currentYear })}
-                      </span>
-                    </div>
-                  </label>
-
-                  <label className="flex items-center gap-3 p-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors">
-                    <input
-                      type="radio"
-                      name="exportScope"
-                      checked={exportScope === "custom_range"}
-                      onChange={() => setExportScope("custom_range")}
-                      className="text-emerald-600 focus:ring-emerald-500 shrink-0"
-                    />
-                    <div className="text-sm min-w-0 flex-1">
-                      <span className="font-medium text-slate-700 dark:text-slate-200 block">{t("savings.exportModal.scopeCustomRange")}</span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">{t("savings.exportModal.scopeCustomRangeDesc")}</span>
-                    </div>
-                  </label>
-                </div>
-              </div>
-
-              {exportScope === "custom_range" && (
-                <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3 animate-in fade-in duration-150">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="min-w-0">
-                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1">{t("savings.exportModal.fromDateLabel")}</label>
-                      <input
-                        type="date"
-                        value={exportStartDate}
-                        onChange={(e) => setExportStartDate(e.target.value)}
-                        className="w-full min-w-0 max-w-full text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded p-2 min-h-[40px] outline-none focus:ring-2 focus:ring-emerald-500"
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block mb-1">{t("savings.exportModal.toDateLabel")}</label>
-                      <input
-                        type="date"
-                        value={exportEndDate}
-                        onChange={(e) => setExportEndDate(e.target.value)}
-                        className="w-full min-w-0 max-w-full text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white rounded p-2 min-h-[40px] outline-none focus:ring-2 focus:ring-emerald-500"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="p-3 bg-emerald-50/70 dark:bg-emerald-950/40 rounded-xl text-xs text-emerald-800 dark:text-emerald-300 flex justify-between items-center gap-2">
-                <span className="min-w-0">{t("savings.exportModal.includedTransactionsLabel")}</span>
-                <span className="font-bold shrink-0">
-                  {getFilteredSavingsTransactions().length} {t("common.pcs")}
-                </span>
-              </div>
-            </div>
-
-            <div className="px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 dark:border-slate-800 shrink-0">
-              <button
-                onClick={() => setIsExportModalOpen(false)}
-                className="min-h-[40px] px-4 py-2 text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
-              >
-                {t("common.cancel")}
-              </button>
-              <button
-                onClick={handleExportTxt}
-                disabled={getFilteredSavingsTransactions().length === 0}
-                className="min-h-[40px] px-4 py-2 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg flex items-center gap-2 shadow-sm transition-colors cursor-pointer"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                {t("savings.exportModal.downloadTxtBtn")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

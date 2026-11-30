@@ -49,6 +49,13 @@ export interface AiChatMatchedExpense {
   matchedSnippet?: string;
 }
 
+export interface AiChatMatchedScope {
+  kind: "category" | "incomeCategory" | "goal" | "budget" | "type";
+  label: string;
+  count: number;
+  total?: number;
+}
+
 export interface AiChatResponse {
   answer: string;
   calculation: string;
@@ -56,6 +63,8 @@ export interface AiChatResponse {
   matchedExpenses: AiChatMatchedExpense[];
   totalMatchedAmount?: number;
   followUpSuggestions?: string[];
+  matchedScope?: AiChatMatchedScope;
+  isZeroMatch?: boolean;
 }
 
 interface MonthEntry {
@@ -477,6 +486,41 @@ const STOP_WORDS = new Set([
   "with",
   "and",
   "or",
+  "category",
+  "categories",
+  "cat",
+  "only",
+  "strictly",
+  "just",
+  "transactions",
+  "transaction",
+  "entries",
+  "entry",
+  "records",
+  "record",
+  "expenses",
+  "expense",
+  "items",
+  "item",
+  "assigned",
+  "matching",
+  "match",
+  "list",
+  "filter",
+  "by",
+  "under",
+  "named",
+  "called",
+  "type",
+  "report",
+  "summary",
+  "please",
+  "give",
+  "income",
+  "incomes",
+  "earn",
+  "earned",
+  "earnings",
   // Bulgarian question/filler words
   "колко",
   "каква",
@@ -547,6 +591,35 @@ const STOP_WORDS = new Set([
   "разходите",
   "сума",
   "цената",
+  "категория",
+  "категорията",
+  "категории",
+  "категориите",
+  "само",
+  "единствено",
+  "трансакции",
+  "трансакция",
+  "транзакции",
+  "транзакция",
+  "запис",
+  "записи",
+  "записите",
+  "присвоен",
+  "присвоени",
+  "свързани",
+  "филтрирай",
+  "списък",
+  "данни",
+  "моля",
+  "типа",
+  "тип",
+  "вид",
+  "приход",
+  "приходи",
+  "приходите",
+  "доход",
+  "доходи",
+  "доходите",
   // Month words
   ...Object.keys(MONTHS_EN_TO_IDX),
   ...Object.keys(MONTHS_BG_LOWER_TO_IDX),
@@ -603,6 +676,27 @@ const STOP_WORDS = new Set([
   "me",
   "con",
   "sin",
+  "categoría",
+  "categoria",
+  "categorías",
+  "categorias",
+  "solo",
+  "solamente",
+  "únicamente",
+  "unicamente",
+  "transacciones",
+  "transacción",
+  "transaccion",
+  "registros",
+  "registro",
+  "entradas",
+  "entrada",
+  "asignados",
+  "asignadas",
+  "tipo",
+  "lista",
+  "por",
+  "favor",
 ]);
 
 function normalizeText(text: string): string {
@@ -1135,6 +1229,116 @@ function buildSuggestions(en: boolean, langOverride?: SupportedLanguage): string
       ];
 }
 
+interface CategoryLookupEntry {
+  rawName: string;
+  candidates: string[];
+}
+
+function buildCategoryLookup(
+  rawNames: string[],
+  isIncome = false
+): CategoryLookupEntry[] {
+  const uniqueNames = Array.from(
+    new Set(rawNames.map((n) => n.trim()).filter(Boolean))
+  );
+
+  return uniqueNames.map((rawName) => {
+    const candSet = new Set<string>([
+      normalizeText(rawName),
+      normalizeText(translateCategoryName(rawName, "bg")),
+      normalizeText(translateCategoryName(rawName, "en")),
+      normalizeText(translateCategoryName(rawName, "es")),
+    ]);
+
+    if (isIncome) {
+      const joined = Array.from(candSet).join(" ");
+      if (/\b(?:заплата|salary|salario|sueldo)\b/.test(joined)) {
+        ["заплата", "заплати", "salary", "salaries", "salario", "sueldo", "wage", "wages", "paycheck"].forEach((w) =>
+          candSet.add(w)
+        );
+      }
+      if (/\b(?:фрийланс|freelance)\b/.test(joined)) {
+        ["фрийланс", "freelance", "хонорар"].forEach((w) => candSet.add(w));
+      }
+      if (/\b(?:бонус|bonus|bono)\b/.test(joined)) {
+        ["бонус", "бонуси", "bonus", "bonuses", "bono"].forEach((w) => candSet.add(w));
+      }
+      if (/\b(?:наем|rent|alquiler)\b/.test(joined)) {
+        ["наем", "rent", "alquiler"].forEach((w) => candSet.add(w));
+      }
+      if (/\b(?:дивидент|dividend)\b/.test(joined)) {
+        ["дивидент", "дивиденти", "dividend", "dividends", "dividendos"].forEach((w) =>
+          candSet.add(w)
+        );
+      }
+      if (/\b(?:подарък|gift|regalo)\b/.test(joined)) {
+        ["подарък", "подаръци", "gift", "gifts", "regalo"].forEach((w) => candSet.add(w));
+      }
+    }
+
+    const candidates = Array.from(candSet)
+      .filter((c) => c.length >= 2)
+      .sort((a, b) => b.length - a.length);
+
+    return { rawName, candidates };
+  });
+}
+
+function findMatchedCategoryName(
+  normQuery: string,
+  lookup: CategoryLookupEntry[]
+): string | undefined {
+  const flatPairs: Array<{ rawName: string; candidate: string }> = [];
+  lookup.forEach((entry) => {
+    entry.candidates.forEach((candidate) => {
+      flatPairs.push({ rawName: entry.rawName, candidate });
+    });
+  });
+  flatPairs.sort((a, b) => b.candidate.length - a.candidate.length);
+
+  for (const pair of flatPairs) {
+    const escaped = pair.candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const exactRe = new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`, "i");
+    if (exactRe.test(normQuery)) {
+      return pair.rawName;
+    }
+  }
+
+  for (const pair of flatPairs) {
+    if (pair.candidate.length < 4) continue;
+    const escaped = pair.candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const inflectedRe = new RegExp(
+      `(?:^|\\s)${escaped}(?:та|то|те|а|ът|и|s|es)?(?:$|\\s)`,
+      "i"
+    );
+    if (inflectedRe.test(normQuery)) {
+      return pair.rawName;
+    }
+  }
+
+  return undefined;
+}
+
+function categoryRawNamesMatch(a: string, b: string): boolean {
+  const na = normalizeText(a);
+  const nb = normalizeText(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const langs: SupportedLanguage[] = ["bg", "en", "es"];
+  const formsA = new Set([na, ...langs.map((l) => normalizeText(translateCategoryName(a, l)))]);
+  const formsB = new Set([nb, ...langs.map((l) => normalizeText(translateCategoryName(b, l)))]);
+  return Array.from(formsA).some((fa) => fa.length > 0 && formsB.has(fa));
+}
+
+function extractExplicitCategoryPhrase(trimmedQuestion: string): string | undefined {
+  const match = trimmedQuestion.match(
+    /(?:категорията|категория|category|categor[ií]a)\s*(?:[:=-]\s*)?(?:„([^“”"]+)["“”]|"([^"]+)"|'([^']+)'|([^\n?!.,;]+?)(?=\s+(?:in|for|during|from|only|this|last|next|all|през|за|от|само|този|минал|предход|всички|en|del|durante|solo)\b|[?!.,;]|$))/i
+  );
+  if (!match) return undefined;
+  const raw = (match[1] || match[2] || match[3] || match[4] || "").trim();
+  return raw.length >= 2 ? raw : undefined;
+}
+
 export function answerFinancialChatQuestion(
   question: string,
   monthlyData: Record<string, MonthlyRecord>,
@@ -1177,6 +1381,48 @@ export function answerFinancialChatQuestion(
     };
   }
 
+  // Structured type & entity detection (strictly prevents type bleed)
+  const mentionsExpenseExplicitly =
+    /(?:\bexpenses?\b|\bspending\b|\bspent\b|\bspend\b|\bpaid\b|\bpurchases?\b|\bcosts?\b|\bgastos?\b|\bgast[eéa]\b|разход|похарч|платих|плащан)/.test(
+      norm
+    );
+  const mentionsIncomeKeyword =
+    /(?:\bincomes?\b|\bincome\b|\bearn(?:ed|ings)?\b|\bsalary\b|\bsalaries\b|\bpaycheck\b|\bwages?\b|\bingresos?\b|\bsalario|\bsueldo|приход|доход|заплат)/.test(
+      norm
+    );
+  const mentionsSalaryOnlyHint =
+    /(?:\bsalary\b|\bsalaries\b|\bpaycheck\b|\bwages?\b|\bsalario|\bsueldo|заплат)/.test(norm);
+  const wantsExpenseOnly = mentionsExpenseExplicitly && !mentionsIncomeKeyword;
+  const wantsIncomeOnly = mentionsIncomeKeyword && !mentionsExpenseExplicitly;
+
+  const expenseCategoryLookup = buildCategoryLookup([
+    ...storedCategories.map((c) => c.name),
+    ...allExpenses.map((e) => e.categoryName),
+    ...categoryBudgets.map((b) => b.categoryName),
+  ]);
+  const incomeCategoryLookup = buildCategoryLookup(
+    [
+      ...storedIncomeCategories.map((c) => c.name),
+      ...allIncomes.map((i) => i.categoryName),
+    ],
+    true
+  );
+
+  const explicitCategoryPhrase = extractExplicitCategoryPhrase(trimmed);
+  const explicitCatNorm = explicitCategoryPhrase ? normalizeText(explicitCategoryPhrase) : "";
+
+  const matchedExpenseCategory =
+    (explicitCatNorm && !wantsIncomeOnly
+      ? findMatchedCategoryName(explicitCatNorm, expenseCategoryLookup)
+      : undefined) ||
+    (!wantsIncomeOnly ? findMatchedCategoryName(norm, expenseCategoryLookup) : undefined);
+
+  const matchedIncomeCategory =
+    (explicitCatNorm && !wantsExpenseOnly
+      ? findMatchedCategoryName(explicitCatNorm, incomeCategoryLookup)
+      : undefined) ||
+    (!wantsExpenseOnly ? findMatchedCategoryName(norm, incomeCategoryLookup) : undefined);
+
   // ------------------------------------------------------------------
   // INTENT 00A: Savings Goals ("Jars"), Emergency Fund & Unallocated Savings
   // ------------------------------------------------------------------
@@ -1184,10 +1430,20 @@ export function answerFinancialChatQuestion(
   const activeGoals = savingsGoals.filter((g) => !g.archived);
   const normalizedGoalLookup = activeGoals.map((g) => ({
     goal: g,
-    normName: normalizeText(g.name),
+    names: Array.from(
+      new Set([
+        normalizeText(g.name),
+        normalizeText(translateGoalName(g.name, g.isEmergencyFund, "bg")),
+        normalizeText(translateGoalName(g.name, g.isEmergencyFund, "en")),
+        normalizeText(translateGoalName(g.name, g.isEmergencyFund, "es")),
+      ])
+    ).filter((n) => n.length >= 3),
   }));
-  const matchedGoalByName = normalizedGoalLookup.find(
-    ({ normName }) => normName.length >= 3 && norm.includes(normName)
+  const matchedGoalByName = normalizedGoalLookup.find(({ names }) =>
+    names.some((nm) => {
+      const escaped = nm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`(?:^|\\s)${escaped}(?:$|\\s)`, "i").test(norm);
+    })
   )?.goal;
 
   const isEmergencyFundQuery =
@@ -1204,10 +1460,12 @@ export function answerFinancialChatQuestion(
     );
 
   if (
-    isEmergencyFundQuery ||
-    isUnallocatedSavingsQuery ||
-    isGoalsGenericQuery ||
-    Boolean(matchedGoalByName)
+    !wantsExpenseOnly &&
+    !wantsIncomeOnly &&
+    (isEmergencyFundQuery ||
+      isUnallocatedSavingsQuery ||
+      isGoalsGenericQuery ||
+      Boolean(matchedGoalByName))
   ) {
     const summary = computeSavingsAllocationSummary(globalSavings, savingsGoals, monthlyData);
     const goalMatchedEntries = (goalList = activeGoals): AiChatMatchedExpense[] =>
@@ -1325,6 +1583,12 @@ export function answerFinancialChatQuestion(
         timeRangeLabel: `${tr("Цел", "Goal", "Meta")}: ${goalDisplay}`,
         matchedExpenses: goalMatchedEntries([matchedGoalByName]),
         totalMatchedAmount: matchedGoalByName.allocatedAmount,
+        matchedScope: {
+          kind: "goal",
+          label: goalDisplay,
+          count: 1,
+          total: matchedGoalByName.allocatedAmount,
+        },
         followUpSuggestions: buildSuggestions(en, lang),
       };
     }
@@ -1763,6 +2027,9 @@ export function answerFinancialChatQuestion(
   // INTENT 1: Savings over period / total savings balance
   // ------------------------------------------------------------------
   if (
+    !wantsExpenseOnly &&
+    !wantsIncomeOnly &&
+    !explicitCategoryPhrase &&
     /(?:\bsave|\bsaved|\bsavings\b|\bahorro|\bahorros\b|\bahorrado|спест|спестяван|спестих|налични\s*средства)/.test(norm)
   ) {
     const hasExplicitRange =
@@ -2032,8 +2299,6 @@ export function answerFinancialChatQuestion(
   // ------------------------------------------------------------------
   // INTENT 4: Fixed/Recurring & Additional Expenses (guarded against income queries)
   // ------------------------------------------------------------------
-  const mentionsIncomeKeyword =
-    /(?:\bincome\b|\bincomes\b|\bearn|\bsalary\b|\bsalaries\b|\bingreso|\bingresos|\bsalario|\bsueldo|приход|доход|заплат)/.test(norm);
   const asksAdditionalExpenses =
     !mentionsIncomeKeyword &&
     /(?:(?:additional|variable|extra|one-time)\s+(?:\S+\s+){0,2}expense|gastos?\s+(?:adicionales?|variables?|extra|puntuales?)|(?:допълнител|променлив)[а-я]*\s+(?:\S+\s+){0,2}разход)/.test(
@@ -2225,49 +2490,148 @@ export function answerFinancialChatQuestion(
   }
 
   // ------------------------------------------------------------------
-  // INTENT 7: Budget utilization & limits
+  // INTENT 7: Budget utilization & limits (supports specific category budget filtering)
   // ------------------------------------------------------------------
-  if (/(?:budget|limit|utilization|overspent|presupuesto|l[ií]mite|excedido|бюджет|лимит|усвояван|надвиш)/.test(norm)) {
+  if (
+    !wantsIncomeOnly &&
+    /(?:budget|limit|utilization|overspent|presupuesto|l[ií]mite|excedido|бюджет|лимит|усвояван|надвиш)/.test(
+      norm
+    )
+  ) {
     const range = parseQueryTimeRange(trimmed, entries, activeMonth, false, en, lang);
     const target = range.targetMonth || activeMonth;
     const targetLabel = formatLocalizedMonthYear(target.key, lang);
     const record = monthlyData[target.key];
     const status = calculateAllBudgetsStatus(record, totalMonthlyBudget, categoryBudgets);
 
+    const budgetLookup = buildCategoryLookup(
+      status.categoryStatuses.map((cs) => cs.budget.categoryName)
+    );
+    const matchedBudgetCatName = findMatchedCategoryName(
+      explicitCatNorm || norm,
+      budgetLookup
+    );
+    const matchedCatStatus = matchedBudgetCatName
+      ? status.categoryStatuses.find((cs) =>
+          categoryRawNamesMatch(cs.budget.categoryName, matchedBudgetCatName)
+        )
+      : undefined;
+
+    if (matchedCatStatus) {
+      const budgetDisplay = translateBudgetName(matchedCatStatus.budget.categoryName, lang);
+      const matchingCatExpenses = completedExpenses.filter(
+        (e) =>
+          e.monthKey === target.key &&
+          categoryRawNamesMatch(e.categoryName, matchedCatStatus.budget.categoryName)
+      );
+      const remainingText = matchedCatStatus.isExceeded
+        ? tr(
+            `надвишен с ${fmtEur(matchedCatStatus.overspentAmount)}`,
+            `exceeded by ${fmtEur(matchedCatStatus.overspentAmount)}`,
+            `excedido en ${fmtEur(matchedCatStatus.overspentAmount)}`
+          )
+        : tr(
+            `остават ${fmtEur(matchedCatStatus.remaining)}`,
+            `${fmtEur(matchedCatStatus.remaining)} remaining`,
+            `restan ${fmtEur(matchedCatStatus.remaining)}`
+          );
+
+      return {
+        answer: tr(
+          `Бюджет „${budgetDisplay}“ за ${targetLabel}: изразходвани ${fmtEur(matchedCatStatus.spent)} от лимит ${fmtEur(matchedCatStatus.limit)} (${matchedCatStatus.percentage.toFixed(1)}%, ${remainingText}). Намерени записи: ${matchingCatExpenses.length}.`,
+          `Budget "${budgetDisplay}" for ${targetLabel}: ${fmtEur(matchedCatStatus.spent)} spent of ${fmtEur(matchedCatStatus.limit)} limit (${matchedCatStatus.percentage.toFixed(1)}%, ${remainingText}). Records found: ${matchingCatExpenses.length}.`,
+          `Presupuesto "${budgetDisplay}" para ${targetLabel}: ${fmtEur(matchedCatStatus.spent)} gastado de un límite de ${fmtEur(matchedCatStatus.limit)} (${matchedCatStatus.percentage.toFixed(1)}%, ${remainingText}). Registros encontrados: ${matchingCatExpenses.length}.`
+        ),
+        calculation: `${fmtEur(matchedCatStatus.spent)} / ${fmtEur(matchedCatStatus.limit)} = ${matchedCatStatus.percentage.toFixed(1)}% · ${remainingText}`,
+        timeRangeLabel: targetLabel,
+        matchedExpenses: matchingCatExpenses.map((e) => ({
+          id: e.id,
+          monthKey: e.monthKey,
+          date: formatDateShort(e.date, en, lang),
+          merchantOrCategory: e.merchantName || tCat(e.categoryName),
+          categoryName: budgetDisplay,
+          expenseAmount: e.amount,
+          matchedAmount: e.amount,
+          matchedKind: e.isFixed ? "fixed" : "category",
+          matchedSnippet: e.note || undefined,
+        })),
+        totalMatchedAmount: parseFloat(matchedCatStatus.spent.toFixed(2)),
+        matchedScope: {
+          kind: "budget",
+          label: budgetDisplay,
+          count: matchingCatExpenses.length,
+          total: parseFloat(matchedCatStatus.spent.toFixed(2)),
+        },
+        isZeroMatch: matchingCatExpenses.length === 0,
+        followUpSuggestions: buildSuggestions(en, lang),
+      };
+    }
+
     const exceeded = status.categoryStatuses.filter((c) => c.isExceeded);
     return {
-      answer: en
-        ? `Budget utilization for ${targetLabel}: ${fmtEur(status.totalSpent)} of ${fmtEur(status.totalMonthlyLimit)} (${status.totalPercentage.toFixed(1)}%). ${exceeded.length > 0 ? `Exceeded: ${exceeded.map((e) => translateBudgetName(e.budget.categoryName, lang)).join(", ")}.` : "All category budgets are within limits."}`
-        : `Усвояване на бюджета за ${targetLabel}: ${fmtEur(status.totalSpent)} от ${fmtEur(status.totalMonthlyLimit)} (${status.totalPercentage.toFixed(1)}%). ${exceeded.length > 0 ? `Надвишени категории: ${exceeded.map((e) => translateBudgetName(e.budget.categoryName, lang)).join(", ")}.` : "Всички категорийни бюджети са в рамките на лимита."}`,
-      calculation: `${fmtEur(status.totalSpent)} / ${fmtEur(status.totalMonthlyLimit)} = ${status.totalPercentage.toFixed(1)}% · ${en ? "Remaining" : "Остатък"}: ${fmtEur(status.totalRemaining)}`,
+      answer: tr(
+        `Усвояване на бюджета за ${targetLabel}: ${fmtEur(status.totalSpent)} от ${fmtEur(status.totalMonthlyLimit)} (${status.totalPercentage.toFixed(1)}%). ${exceeded.length > 0 ? `Надвишени категории: ${exceeded.map((e) => translateBudgetName(e.budget.categoryName, lang)).join(", ")}.` : "Всички категорийни бюджети са в рамките на лимита."}`,
+        `Budget utilization for ${targetLabel}: ${fmtEur(status.totalSpent)} of ${fmtEur(status.totalMonthlyLimit)} (${status.totalPercentage.toFixed(1)}%). ${exceeded.length > 0 ? `Exceeded: ${exceeded.map((e) => translateBudgetName(e.budget.categoryName, lang)).join(", ")}.` : "All category budgets are within limits."}`,
+        `Uso del presupuesto para ${targetLabel}: ${fmtEur(status.totalSpent)} de ${fmtEur(status.totalMonthlyLimit)} (${status.totalPercentage.toFixed(1)}%). ${exceeded.length > 0 ? `Excedidos: ${exceeded.map((e) => translateBudgetName(e.budget.categoryName, lang)).join(", ")}.` : "Todos los presupuestos por categoría están dentro del límite."}`
+      ),
+      calculation: `${fmtEur(status.totalSpent)} / ${fmtEur(status.totalMonthlyLimit)} = ${status.totalPercentage.toFixed(1)}% · ${tr("Остатък", "Remaining", "Restante")}: ${fmtEur(status.totalRemaining)}`,
       timeRangeLabel: targetLabel,
       matchedExpenses: status.categoryStatuses.map((cs) => ({
         id: cs.budget.id,
         monthKey: target.key,
         date: `${cs.percentage.toFixed(0)}%`,
         merchantOrCategory: translateBudgetName(cs.budget.categoryName, lang),
-        categoryName: `${en ? "Limit" : "Лимит"} ${fmtEur(cs.limit)}`,
+        categoryName: `${tr("Лимит", "Limit", "Límite")} ${fmtEur(cs.limit)}`,
         expenseAmount: cs.spent,
         matchedAmount: cs.spent,
         matchedKind: "category",
         matchedSnippet: cs.isExceeded
-          ? en
-            ? `Exceeded by ${fmtEur(cs.overspentAmount)}`
-            : `Надвишен с ${fmtEur(cs.overspentAmount)}`
-          : en
-          ? `Remaining ${fmtEur(cs.remaining)}`
-          : `Остават ${fmtEur(cs.remaining)}`,
+          ? tr(
+              `Надвишен с ${fmtEur(cs.overspentAmount)}`,
+              `Exceeded by ${fmtEur(cs.overspentAmount)}`,
+              `Excedido en ${fmtEur(cs.overspentAmount)}`
+            )
+          : tr(
+              `Остават ${fmtEur(cs.remaining)}`,
+              `Remaining ${fmtEur(cs.remaining)}`,
+              `Restan ${fmtEur(cs.remaining)}`
+            ),
       })),
       totalMatchedAmount: status.totalSpent,
+      matchedScope: {
+        kind: "budget",
+        label: tr("Общ бюджет", "Monthly Budget", "Presupuesto mensual"),
+        count: status.categoryStatuses.length,
+        total: status.totalSpent,
+      },
       followUpSuggestions: buildSuggestions(en, lang),
     };
   }
 
   // ------------------------------------------------------------------
-  // INTENT 8: Income queries (Completed / Realized incomes with Fixed vs Additional)
+  // INTENT 8: Income queries (Completed / Realized incomes with strict Income Category filtering)
   // ------------------------------------------------------------------
-  if (mentionsIncomeKeyword) {
-    const range = parseQueryTimeRange(trimmed, entries, activeMonth, false, en, lang);
+  if (
+    mentionsIncomeKeyword ||
+    (!wantsExpenseOnly && Boolean(matchedIncomeCategory) && !matchedExpenseCategory)
+  ) {
+    const hasExplicitIncomeRange =
+      /(?:last|past|this|year|month|all|selected|este|pasado|mes|a[nñ]o|todos|ultimos|últimos|последн|този|минал|предход|текущ|избран|годин|всички)/.test(
+        norm
+      ) ||
+      Object.keys(MONTHS_EN_TO_IDX).some((m) => norm.includes(m)) ||
+      Object.keys(MONTHS_ES_TO_IDX).some((m) => norm.includes(m)) ||
+      Object.keys(MONTHS_BG_LOWER_TO_IDX).some((m) => norm.includes(m)) ||
+      /\b20\d{2}\b/.test(norm);
+
+    const range = parseQueryTimeRange(
+      trimmed,
+      entries,
+      activeMonth,
+      !hasExplicitIncomeRange && (Boolean(matchedIncomeCategory) || mentionsSalaryOnlyHint),
+      en,
+      lang
+    );
     const scopedKeys = new Set(range.entries.map((e) => e.key));
     const inScopeCompleted = completedIncomes.filter((inc) =>
       range.kind === "all_months" ? true : scopedKeys.has(inc.monthKey)
@@ -2277,11 +2641,103 @@ export function answerFinancialChatQuestion(
     );
 
     const wantsFixedIncome =
-      /(?:fixed|recurr|regular|периодич|повтарящ|фиксиран|постоян)/.test(norm);
+      /(?:fixed|recurr|regular|fijo|recurrente|периодич|повтарящ|фиксиран|постоян)/.test(norm);
     const wantsAdditionalIncome =
-      /(?:additional|variable|extra|bonus|one-time|допълнител|променлив|извънред|еднократ)/.test(
+      /(?:additional|variable|extra|bonus|one-time|adicional|puntual|допълнител|променлив|извънред|еднократ)/.test(
         norm
       );
+
+    // Check if user requested a specific income category (e.g. "Salary", "Заплата", "Freelance", or custom category)
+    const salaryCategoryMatch =
+      matchedIncomeCategory ||
+      (mentionsSalaryOnlyHint
+        ? incomeCategoryLookup.find((c) =>
+            c.candidates.some((cand) =>
+              /\b(?:заплата|salary|salario|sueldo)\b/.test(cand)
+            )
+          )?.rawName || tr("Заплата", "Salary", "Salario")
+        : undefined);
+
+    const targetIncomeCat =
+      matchedIncomeCategory ||
+      salaryCategoryMatch ||
+      (explicitCategoryPhrase && !wantsExpenseOnly ? explicitCategoryPhrase : undefined);
+
+    if (targetIncomeCat) {
+      let filteredCompleted = inScopeCompleted.filter((inc) =>
+        categoryRawNamesMatch(inc.categoryName, targetIncomeCat)
+      );
+      let filteredUpcoming = inScopeUpcoming.filter((inc) =>
+        categoryRawNamesMatch(inc.categoryName, targetIncomeCat)
+      );
+
+      // Optional narrowing if combined with recurring/additional filter
+      if (wantsFixedIncome && !wantsAdditionalIncome) {
+        filteredCompleted = filteredCompleted.filter((inc) => inc.isFixed);
+        filteredUpcoming = filteredUpcoming.filter((inc) => inc.isFixed);
+      } else if (wantsAdditionalIncome && !wantsFixedIncome) {
+        filteredCompleted = filteredCompleted.filter((inc) => !inc.isFixed);
+        filteredUpcoming = filteredUpcoming.filter((inc) => !inc.isFixed);
+      }
+
+      const catDisplay = tCat(targetIncomeCat);
+      const filteredSum = parseFloat(
+        filteredCompleted.reduce((s, inc) => s + inc.amount, 0).toFixed(2)
+      );
+
+      const matchedEntries: AiChatMatchedExpense[] = filteredCompleted.map((inc) => ({
+        id: inc.id,
+        monthKey: inc.monthKey,
+        date: formatDateShort(inc.date, en, lang),
+        merchantOrCategory: tCat(inc.categoryName || targetIncomeCat),
+        categoryName: catDisplay,
+        expenseAmount: inc.amount,
+        matchedAmount: inc.amount,
+        matchedKind: "income",
+        matchedSnippet:
+          inc.note ||
+          (inc.isFixed
+            ? tr("Повтарящ се приход", "Recurring income", "Ingreso recurrente")
+            : tr("Приход", "Income", "Ingreso")),
+      }));
+
+      return {
+        answer:
+          filteredCompleted.length > 0
+            ? tr(
+                `Приходи в категория „${catDisplay}“ за ${range.label}: ${fmtEur(filteredSum)} (${filteredCompleted.length} ${filteredCompleted.length === 1 ? "запис" : "записа"}).`,
+                `Matched income category "${catDisplay}" for ${range.label}: ${filteredCompleted.length} ${filteredCompleted.length === 1 ? "record" : "records"} found, total ${fmtEur(filteredSum)}.`,
+                `Categoría de ingresos "${catDisplay}" en ${range.label}: ${filteredCompleted.length} ${filteredCompleted.length === 1 ? "registro encontrado" : "registros encontrados"}, total ${fmtEur(filteredSum)}.`
+              )
+            : tr(
+                `Приходи в категория „${catDisplay}“ за ${range.label}: 0 намерени записа, общо €0.00.`,
+                `Matched income category "${catDisplay}" for ${range.label}: 0 records found, total €0.00.`,
+                `Categoría de ingresos "${catDisplay}" en ${range.label}: 0 registros encontrados, total €0.00.`
+              ),
+        calculation:
+          filteredCompleted.length > 0
+            ? filteredCompleted
+                .slice(0, 6)
+                .map((i) => `${tCat(i.categoryName)} (${formatDateShort(i.date, en, lang)}): ${fmtEur(i.amount)}`)
+                .join(" + ") + ` = ${fmtEur(filteredSum)}`
+            : tr(
+                `0 записа в „${catDisplay}“ = €0.00`,
+                `0 records in "${catDisplay}" = €0.00`,
+                `0 registros en "${catDisplay}" = €0.00`
+              ),
+        timeRangeLabel: range.label,
+        matchedExpenses: matchedEntries,
+        totalMatchedAmount: filteredSum,
+        matchedScope: {
+          kind: "incomeCategory",
+          label: catDisplay,
+          count: filteredCompleted.length,
+          total: filteredSum,
+        },
+        isZeroMatch: filteredCompleted.length === 0,
+        followUpSuggestions: buildSuggestions(en, lang),
+      };
+    }
 
     if (wantsFixedIncome && !wantsAdditionalIncome) {
       const fixedIncomes = inScopeCompleted.filter((inc) => inc.isFixed);
@@ -2294,43 +2750,56 @@ export function answerFinancialChatQuestion(
         monthKey: inc.monthKey,
         date: formatDateShort(inc.date, en, lang),
         merchantOrCategory: tCat(inc.categoryName || "Приход"),
-        categoryName: en ? "Recurring income" : "Повтарящ се приход",
+        categoryName: tr("Повтарящ се приход", "Recurring income", "Ingreso recurrente"),
         expenseAmount: inc.amount,
         matchedAmount: inc.amount,
         matchedKind: "income",
-        matchedSnippet: inc.note || (en ? "Recurring income" : "Повтарящ се приход"),
+        matchedSnippet: inc.note || tr("Повтарящ се приход", "Recurring income", "Ingreso recurrente"),
       }));
 
-      const upcomingSuffixEn =
+      const upcomingSuffix =
         upcomingFixed.length > 0
-          ? ` Plus ${upcomingFixed.length} upcoming recurring (${fmtEur(upcomingFixedSum)}).`
-          : "";
-      const upcomingSuffixBg =
-        upcomingFixed.length > 0
-          ? ` Очакват се и ${upcomingFixed.length} предстоящи повтарящи се (${fmtEur(upcomingFixedSum)}).`
+          ? tr(
+              ` Очакват се и ${upcomingFixed.length} предстоящи повтарящи се (${fmtEur(upcomingFixedSum)}).`,
+              ` Plus ${upcomingFixed.length} upcoming recurring (${fmtEur(upcomingFixedSum)}).`,
+              ` Además hay ${upcomingFixed.length} recurrentes próximos (${fmtEur(upcomingFixedSum)}).`
+            )
           : "";
 
       return {
         answer:
           fixedIncomes.length > 0
-            ? en
-              ? `Recurring income in ${range.label}: ${fmtEur(fixedSum)} across ${fixedIncomes.length} completed entries.${upcomingSuffixEn}`
-              : `Повтарящи се приходи за ${range.label}: ${fmtEur(fixedSum)} (${fixedIncomes.length} реализирани записа).${upcomingSuffixBg}`
-            : en
-            ? `No completed recurring income recorded in ${range.label}.${upcomingSuffixEn}`
-            : `Няма реализирани повтарящи се приходи за ${range.label}.${upcomingSuffixBg}`,
+            ? tr(
+                `Повтарящи се приходи за ${range.label}: ${fmtEur(fixedSum)} (${fixedIncomes.length} реализирани записа).${upcomingSuffix}`,
+                `Recurring income in ${range.label}: ${fmtEur(fixedSum)} across ${fixedIncomes.length} completed entries.${upcomingSuffix}`,
+                `Ingresos recurrentes en ${range.label}: ${fmtEur(fixedSum)} en ${fixedIncomes.length} registros realizados.${upcomingSuffix}`
+              )
+            : tr(
+                `Няма реализирани повтарящи се приходи за ${range.label}.${upcomingSuffix}`,
+                `No completed recurring income recorded in ${range.label}.${upcomingSuffix}`,
+                `No hay ingresos recurrentes realizados en ${range.label}.${upcomingSuffix}`
+              ),
         calculation:
           fixedIncomes.length > 0
             ? fixedIncomes
                 .slice(0, 6)
                 .map((i) => `${tCat(i.categoryName)}: ${fmtEur(i.amount)}`)
                 .join(" + ") + ` = ${fmtEur(fixedSum)}`
-            : en
-            ? "0 recurring incomes = €0.00"
-            : "0 повтарящи се прихода = €0.00",
+            : tr(
+                "0 повтарящи се прихода = €0.00",
+                "0 recurring incomes = €0.00",
+                "0 ingresos recurrentes = €0.00"
+              ),
         timeRangeLabel: range.label,
         matchedExpenses: matchedFixed,
         totalMatchedAmount: parseFloat(fixedSum.toFixed(2)),
+        matchedScope: {
+          kind: "type",
+          label: tr("Повтарящи се приходи", "Recurring Income", "Ingresos recurrentes"),
+          count: fixedIncomes.length,
+          total: parseFloat(fixedSum.toFixed(2)),
+        },
+        isZeroMatch: fixedIncomes.length === 0,
         followUpSuggestions: buildSuggestions(en, lang),
       };
     }
@@ -2344,34 +2813,47 @@ export function answerFinancialChatQuestion(
         monthKey: inc.monthKey,
         date: formatDateShort(inc.date, en, lang),
         merchantOrCategory: tCat(inc.categoryName || "Приход"),
-        categoryName: en ? "Additional income" : "Допълнителен приход",
+        categoryName: tr("Допълнителен приход", "Additional income", "Ingreso adicional"),
         expenseAmount: inc.amount,
         matchedAmount: inc.amount,
         matchedKind: "income",
-        matchedSnippet: inc.note || (en ? "One-time income" : "Еднократен приход"),
+        matchedSnippet: inc.note || tr("Еднократен приход", "One-time income", "Ingreso puntual"),
       }));
 
       return {
         answer:
           additionalIncomes.length > 0
-            ? en
-              ? `Additional (one-time) income in ${range.label}: ${fmtEur(additionalSum)} across ${additionalIncomes.length} completed entries.`
-              : `Допълнителни приходи за ${range.label}: ${fmtEur(additionalSum)} (${additionalIncomes.length} реализирани записа).`
-            : en
-            ? `No completed additional income recorded in ${range.label}.`
-            : `Няма реализирани допълнителни приходи за ${range.label}.`,
+            ? tr(
+                `Допълнителни приходи за ${range.label}: ${fmtEur(additionalSum)} (${additionalIncomes.length} реализирани записа).`,
+                `Additional (one-time) income in ${range.label}: ${fmtEur(additionalSum)} across ${additionalIncomes.length} completed entries.`,
+                `Ingresos adicionales en ${range.label}: ${fmtEur(additionalSum)} en ${additionalIncomes.length} registros realizados.`
+              )
+            : tr(
+                `Няма реализирани допълнителни приходи за ${range.label}.`,
+                `No completed additional income recorded in ${range.label}.`,
+                `No hay ingresos adicionales realizados en ${range.label}.`
+              ),
         calculation:
           additionalIncomes.length > 0
             ? additionalIncomes
                 .slice(0, 6)
                 .map((i) => `${tCat(i.categoryName)}: ${fmtEur(i.amount)}`)
                 .join(" + ") + ` = ${fmtEur(additionalSum)}`
-            : en
-            ? "0 additional incomes = €0.00"
-            : "0 допълнителни прихода = €0.00",
+            : tr(
+                "0 допълнителни прихода = €0.00",
+                "0 additional incomes = €0.00",
+                "0 ingresos adicionales = €0.00"
+              ),
         timeRangeLabel: range.label,
         matchedExpenses: matchedAdditional,
         totalMatchedAmount: parseFloat(additionalSum.toFixed(2)),
+        matchedScope: {
+          kind: "type",
+          label: tr("Допълнителни приходи", "Additional Income", "Ingresos adicionales"),
+          count: additionalIncomes.length,
+          total: parseFloat(additionalSum.toFixed(2)),
+        },
+        isZeroMatch: additionalIncomes.length === 0,
         followUpSuggestions: buildSuggestions(en, lang),
       };
     }
@@ -2390,31 +2872,42 @@ export function answerFinancialChatQuestion(
       date: formatDateShort(inc.date, en, lang),
       merchantOrCategory: tCat(inc.categoryName || "Приход"),
       categoryName: inc.isFixed
-        ? en
-          ? "Recurring income"
-          : "Повтарящ се приход"
-        : en
-        ? "Additional income"
-        : "Допълнителен приход",
+        ? tr("Повтарящ се приход", "Recurring income", "Ingreso recurrente")
+        : tr("Допълнителен приход", "Additional income", "Ingreso adicional"),
       expenseAmount: inc.amount,
       matchedAmount: inc.amount,
       matchedKind: "income",
-      matchedSnippet: inc.note || (inc.isFixed ? (en ? "Recurring" : "Повтарящ се") : (en ? "Additional" : "Допълнителен")),
+      matchedSnippet:
+        inc.note ||
+        (inc.isFixed
+          ? tr("Повтарящ се", "Recurring", "Recurrente")
+          : tr("Допълнителен", "Additional", "Adicional")),
     }));
 
     return {
-      answer: en
-        ? `Total completed income in ${range.label}: ${fmtEur(totalInc)} across ${matchedIncomes.length} entries (Recurring: ${fmtEur(fixedIncSum)}, Additional: ${fmtEur(additionalIncSum)}).`
-        : `Общи реализирани приходи за ${range.label}: ${fmtEur(totalInc)} (${matchedIncomes.length} записа) — Повтарящи се: ${fmtEur(fixedIncSum)} · Допълнителни: ${fmtEur(additionalIncSum)}.`,
+      answer: tr(
+        `Общи реализирани приходи за ${range.label}: ${fmtEur(totalInc)} (${matchedIncomes.length} записа) — Повтарящи се: ${fmtEur(fixedIncSum)} · Допълнителни: ${fmtEur(additionalIncSum)}.`,
+        `Total completed income in ${range.label}: ${fmtEur(totalInc)} across ${matchedIncomes.length} entries (Recurring: ${fmtEur(fixedIncSum)}, Additional: ${fmtEur(additionalIncSum)}).`,
+        `Ingresos realizados totales en ${range.label}: ${fmtEur(totalInc)} en ${matchedIncomes.length} registros (Recurrentes: ${fmtEur(fixedIncSum)}, Adicionales: ${fmtEur(additionalIncSum)}).`
+      ),
       calculation:
         matchedIncomes.length > 0
-          ? en
-            ? `Recurring ${fmtEur(fixedIncSum)} + Additional ${fmtEur(additionalIncSum)} = ${fmtEur(totalInc)}`
-            : `Повтарящи се ${fmtEur(fixedIncSum)} + Допълнителни ${fmtEur(additionalIncSum)} = ${fmtEur(totalInc)}`
+          ? tr(
+              `Повтарящи се ${fmtEur(fixedIncSum)} + Допълнителни ${fmtEur(additionalIncSum)} = ${fmtEur(totalInc)}`,
+              `Recurring ${fmtEur(fixedIncSum)} + Additional ${fmtEur(additionalIncSum)} = ${fmtEur(totalInc)}`,
+              `Recurrentes ${fmtEur(fixedIncSum)} + Adicionales ${fmtEur(additionalIncSum)} = ${fmtEur(totalInc)}`
+            )
           : "0.00",
       timeRangeLabel: range.label,
       matchedExpenses: matchedIncomes,
       totalMatchedAmount: parseFloat(totalInc.toFixed(2)),
+      matchedScope: {
+        kind: "type",
+        label: tr("Всички приходи", "All Income", "Todos los ingresos"),
+        count: matchedIncomes.length,
+        total: parseFloat(totalInc.toFixed(2)),
+      },
+      isZeroMatch: matchedIncomes.length === 0,
       followUpSuggestions: buildSuggestions(en, lang),
     };
   }
@@ -2441,7 +2934,7 @@ export function answerFinancialChatQuestion(
   const { terms, matchedGroups, displayTopic } = extractSearchTermsFromQuestion(trimmed, en);
 
   // Special Electricity check if user asks specifically about electricity/power
-  if (matchedGroups.some((g) => g.id === "electricity") && electricityHistory.length > 0) {
+  if (matchedGroups.some((g) => g.id === "electricity") && electricityHistory.length > 0 && !explicitCategoryPhrase) {
     const scopedElec = range.entries.map((e) => ({
       key: e.key,
       displayKey: formatLocalizedMonthYear(e.key, lang),
@@ -2450,9 +2943,11 @@ export function answerFinancialChatQuestion(
     const elecTotal = scopedElec.reduce((s, x) => s + x.cost, 0);
     if (elecTotal > 0) {
       return {
-        answer: en
-          ? `Electricity cost in ${range.label}: ${fmtEur(elecTotal)}.`
-          : `Разходи за електроенергия за ${range.label}: ${fmtEur(elecTotal)}.`,
+        answer: tr(
+          `Разходи за електроенергия за ${range.label}: ${fmtEur(elecTotal)}.`,
+          `Electricity cost in ${range.label}: ${fmtEur(elecTotal)}.`,
+          `Coste de electricidad en ${range.label}: ${fmtEur(elecTotal)}.`
+        ),
         calculation: scopedElec.map((x) => `${x.displayKey}: ${fmtEur(x.cost)}`).join(" + ") + ` = ${fmtEur(elecTotal)}`,
         timeRangeLabel: range.label,
         matchedExpenses: scopedElec
@@ -2461,16 +2956,91 @@ export function answerFinancialChatQuestion(
             id: `elec_${idx}_${x.key}`,
             monthKey: x.key,
             date: x.displayKey,
-            merchantOrCategory: en ? "Electricity Bill" : "Сметка ТОК",
-            categoryName: en ? "Electricity" : "Електроенергия",
+            merchantOrCategory: tr("Сметка ТОК", "Electricity Bill", "Factura eléctrica"),
+            categoryName: tr("Електроенергия", "Electricity", "Electricidad"),
             expenseAmount: x.cost,
             matchedAmount: x.cost,
             matchedKind: "electricity",
           })),
         totalMatchedAmount: parseFloat(elecTotal.toFixed(2)),
+        matchedScope: {
+          kind: "category",
+          label: tr("Електроенергия", "Electricity", "Electricidad"),
+          count: scopedElec.filter((x) => x.cost > 0).length,
+          total: parseFloat(elecTotal.toFixed(2)),
+        },
         followUpSuggestions: buildSuggestions(en, lang),
       };
     }
+  }
+
+  // Exact Expense Category scoping:
+  // If user asked about a specific Expense Category (either recognized exact category OR explicit "category <X>" with expense intent),
+  // strictly match ONLY expenses in that exact category — NEVER broaden to notes/items in other categories or fall back to income!
+  const targetExpenseCat =
+    matchedExpenseCategory ||
+    (explicitCategoryPhrase && !wantsIncomeOnly ? explicitCategoryPhrase : undefined);
+
+  if (targetExpenseCat && (matchedGroups.length === 0 || Boolean(explicitCategoryPhrase) || matchedExpenseCategory)) {
+    const exactCatMatches = scopedExpenses.filter((exp) =>
+      categoryRawNamesMatch(exp.categoryName, targetExpenseCat)
+    );
+    const catTotal = parseFloat(
+      exactCatMatches.reduce((s, e) => s + e.amount, 0).toFixed(2)
+    );
+    const catDisplay = tCat(targetExpenseCat);
+
+    const matchedCatList: AiChatMatchedExpense[] = exactCatMatches.map((exp) => ({
+      id: exp.id,
+      monthKey: exp.monthKey,
+      date: formatDateShort(exp.date, en, lang),
+      merchantOrCategory: exp.merchantName || tCat(exp.categoryName),
+      categoryName: tCat(exp.categoryName),
+      expenseAmount: exp.amount,
+      matchedAmount: exp.amount,
+      matchedKind: "category",
+      matchedSnippet:
+        exp.parsedItems.length > 0
+          ? `${exp.parsedItems.length} ${tr("артикула", "items", "artículos")}`
+          : exp.note || undefined,
+    }));
+
+    return {
+      answer:
+        exactCatMatches.length > 0
+          ? tr(
+              `Разходи в категория „${catDisplay}“ за ${range.label}: ${fmtEur(catTotal)} (${exactCatMatches.length} ${exactCatMatches.length === 1 ? "запис" : "записа"}).`,
+              `Matched category "${catDisplay}" for ${range.label}: ${exactCatMatches.length} ${exactCatMatches.length === 1 ? "expense" : "expenses"} found, total ${fmtEur(catTotal)}.`,
+              `Categoría "${catDisplay}" en ${range.label}: ${exactCatMatches.length} ${exactCatMatches.length === 1 ? "gasto encontrado" : "gastos encontrados"}, total ${fmtEur(catTotal)}.`
+            )
+          : tr(
+              `Разходи в категория „${catDisplay}“ за ${range.label}: 0 намерени записа, общо €0.00.`,
+              `Matched category "${catDisplay}" for ${range.label}: 0 expenses found, total €0.00.`,
+              `Categoría "${catDisplay}" en ${range.label}: 0 gastos encontrados, total €0.00.`
+            ),
+      calculation:
+        exactCatMatches.length > 0
+          ? exactCatMatches
+              .slice(0, 6)
+              .map((e) => `${e.merchantName || tCat(e.categoryName)} (${formatDateShort(e.date, en, lang)}): ${fmtEur(e.amount)}`)
+              .join(" + ") + ` = ${fmtEur(catTotal)}`
+          : tr(
+              `Проверени ${scopedExpenses.length} разхода · 0 записа в категория „${catDisplay}“ = €0.00`,
+              `Checked ${scopedExpenses.length} expenses · 0 entries in category "${catDisplay}" = €0.00`,
+              `Comprobados ${scopedExpenses.length} gastos · 0 registros en la categoría "${catDisplay}" = €0.00`
+            ),
+      timeRangeLabel: range.label,
+      matchedExpenses: matchedCatList,
+      totalMatchedAmount: catTotal,
+      matchedScope: {
+        kind: "category",
+        label: catDisplay,
+        count: exactCatMatches.length,
+        total: catTotal,
+      },
+      isZeroMatch: exactCatMatches.length === 0,
+      followUpSuggestions: buildSuggestions(en, lang),
+    };
   }
 
   // If no meaningful search terms (e.g. "total spending this month" / "колко похарчих общо")
@@ -2508,6 +3078,13 @@ export function answerFinancialChatQuestion(
           matchedSnippet: e.note ? e.note.split("\n").slice(0, 2).join(", ") : undefined,
         })),
       totalMatchedAmount: parseFloat(totalExp.toFixed(2)),
+      matchedScope: {
+        kind: "type",
+        label: tr("Всички разходи", "All Expenses", "Todos los gastos"),
+        count: scopedExpenses.length,
+        total: parseFloat(totalExp.toFixed(2)),
+      },
+      isZeroMatch: scopedExpenses.length === 0,
       followUpSuggestions: buildSuggestions(en, lang),
     };
   }
@@ -2521,7 +3098,9 @@ export function answerFinancialChatQuestion(
 
   for (const exp of scopedExpenses) {
     const merchantMatch = Boolean(exp.merchantName && textMatchesAnyTerm(exp.merchantName, terms));
-    const categoryMatch = textMatchesAnyTerm(exp.categoryName, terms);
+    const categoryMatch =
+      textMatchesAnyTerm(exp.categoryName, terms) ||
+      textMatchesAnyTerm(tCat(exp.categoryName), terms);
 
     // Check itemized receipt lines first (using finalPrice ?? price after discount!)
     const matchedReceiptItems = exp.parsedItems.filter((it) =>
@@ -2535,7 +3114,7 @@ export function answerFinancialChatQuestion(
       matchedList.push({
         id: exp.id,
         monthKey: exp.monthKey,
-        date: formatDateShort(exp.date, en),
+        date: formatDateShort(exp.date, en, lang),
         merchantOrCategory: exp.merchantName || tCat(exp.categoryName),
         categoryName: tCat(exp.categoryName),
         expenseAmount: exp.amount,
@@ -2543,7 +3122,7 @@ export function answerFinancialChatQuestion(
         matchedKind: merchantMatch ? "merchant" : "category",
         matchedSnippet:
           exp.parsedItems.length > 0
-            ? `${exp.parsedItems.length} ${en ? "items" : "артикула"}`
+            ? `${exp.parsedItems.length} ${tr("артикула", "items", "artículos")}`
             : exp.note || undefined,
       });
       continue;
@@ -2566,7 +3145,7 @@ export function answerFinancialChatQuestion(
       matchedList.push({
         id: exp.id,
         monthKey: exp.monthKey,
-        date: formatDateShort(exp.date, en),
+        date: formatDateShort(exp.date, en, lang),
         merchantOrCategory: exp.merchantName || tCat(exp.categoryName),
         categoryName: tCat(exp.categoryName),
         expenseAmount: exp.amount,
@@ -2589,12 +3168,12 @@ export function answerFinancialChatQuestion(
       const snippetText =
         matchedPlainLines.length > 0 ? matchedPlainLines.join(", ") : exp.note;
       calculationParts.push(
-        `${exp.merchantName || tCat(exp.categoryName)} (${fmtEur(exp.amount)} — ${en ? "note" : "бележка"}: „${snippetText}“)`
+        `${exp.merchantName || tCat(exp.categoryName)} (${fmtEur(exp.amount)} — ${tr("бележка", "note", "nota")}: „${snippetText}“)`
       );
       matchedList.push({
         id: exp.id,
         monthKey: exp.monthKey,
-        date: formatDateShort(exp.date, en),
+        date: formatDateShort(exp.date, en, lang),
         merchantOrCategory: exp.merchantName || tCat(exp.categoryName),
         categoryName: tCat(exp.categoryName),
         expenseAmount: exp.amount,
@@ -2610,60 +3189,84 @@ export function answerFinancialChatQuestion(
   );
 
   if (matchedList.length === 0) {
-    // Also check completed incomes by custom category name or note (e.g. custom income categories)
-    const scopedIncomeMatches = completedIncomes.filter(
-      (inc) =>
-        (scopedKeys.size > 0 ? scopedKeys.has(inc.monthKey) : true) &&
-        (textMatchesAnyTerm(inc.categoryName, terms) ||
-          (inc.note && textMatchesAnyTerm(inc.note, terms)))
-    );
-
-    if (scopedIncomeMatches.length > 0) {
-      const totalIncMatch = parseFloat(
-        scopedIncomeMatches.reduce((s, inc) => s + inc.amount, 0).toFixed(2)
+    // Only check income records if the user did NOT explicitly ask for expenses or an expense category
+    if (!wantsExpenseOnly && !explicitCategoryPhrase) {
+      const scopedIncomeMatches = completedIncomes.filter(
+        (inc) =>
+          (scopedKeys.size > 0 ? scopedKeys.has(inc.monthKey) : true) &&
+          (textMatchesAnyTerm(inc.categoryName, terms) ||
+            textMatchesAnyTerm(tCat(inc.categoryName), terms) ||
+            (inc.note && textMatchesAnyTerm(inc.note, terms)))
       );
-      const calcStr =
-        scopedIncomeMatches
-          .slice(0, 6)
-          .map((i) => `${tCat(i.categoryName)}: ${fmtEur(i.amount)}`)
-          .join(" + ") + ` = ${fmtEur(totalIncMatch)}`;
 
-      return {
-        answer: en
-          ? `Found ${scopedIncomeMatches.length} income ${scopedIncomeMatches.length === 1 ? "entry" : "entries"} matching "${displayTopic}" in ${range.label} totaling ${fmtEur(totalIncMatch)}.`
-          : `Открити са ${scopedIncomeMatches.length} прихода за „${displayTopic}“ през ${range.label} на обща стойност ${fmtEur(totalIncMatch)}.`,
-        calculation: calcStr,
-        timeRangeLabel: range.label,
-        matchedExpenses: scopedIncomeMatches.map((inc) => ({
-          id: inc.id,
-          monthKey: inc.monthKey,
-          date: formatDateShort(inc.date, en, lang),
-          merchantOrCategory: tCat(inc.categoryName),
-          categoryName: tCat(inc.categoryName),
-          expenseAmount: inc.amount,
-          matchedAmount: inc.amount,
-          matchedKind: "income",
-          matchedSnippet: inc.note || undefined,
-        })),
-        totalMatchedAmount: totalIncMatch,
-        followUpSuggestions: buildSuggestions(en, lang),
-      };
+      if (scopedIncomeMatches.length > 0) {
+        const totalIncMatch = parseFloat(
+          scopedIncomeMatches.reduce((s, inc) => s + inc.amount, 0).toFixed(2)
+        );
+        const calcStr =
+          scopedIncomeMatches
+            .slice(0, 6)
+            .map((i) => `${tCat(i.categoryName)}: ${fmtEur(i.amount)}`)
+            .join(" + ") + ` = ${fmtEur(totalIncMatch)}`;
+
+        return {
+          answer: tr(
+            `Открити са ${scopedIncomeMatches.length} прихода за „${displayTopic}“ през ${range.label} на обща стойност ${fmtEur(totalIncMatch)}.`,
+            `Found ${scopedIncomeMatches.length} income ${scopedIncomeMatches.length === 1 ? "entry" : "entries"} matching "${displayTopic}" in ${range.label} totaling ${fmtEur(totalIncMatch)}.`,
+            `Se encontraron ${scopedIncomeMatches.length} ${scopedIncomeMatches.length === 1 ? "ingreso" : "ingresos"} para "${displayTopic}" en ${range.label} por un total de ${fmtEur(totalIncMatch)}.`
+          ),
+          calculation: calcStr,
+          timeRangeLabel: range.label,
+          matchedExpenses: scopedIncomeMatches.map((inc) => ({
+            id: inc.id,
+            monthKey: inc.monthKey,
+            date: formatDateShort(inc.date, en, lang),
+            merchantOrCategory: tCat(inc.categoryName),
+            categoryName: tCat(inc.categoryName),
+            expenseAmount: inc.amount,
+            matchedAmount: inc.amount,
+            matchedKind: "income",
+            matchedSnippet: inc.note || undefined,
+          })),
+          totalMatchedAmount: totalIncMatch,
+          matchedScope: {
+            kind: "incomeCategory",
+            label: displayTopic,
+            count: scopedIncomeMatches.length,
+            total: totalIncMatch,
+          },
+          followUpSuggestions: buildSuggestions(en, lang),
+        };
+      }
     }
 
     const knownCatMatch =
       storedCategories.find((c) => textMatchesAnyTerm(c.name, terms)) ||
-      storedIncomeCategories.find((c) => textMatchesAnyTerm(c.name, terms));
-    const knownCatDisplay = knownCatMatch ? tCat(knownCatMatch.name) : "";
+      (!wantsExpenseOnly
+        ? storedIncomeCategories.find((c) => textMatchesAnyTerm(c.name, terms))
+        : undefined);
+    const knownCatDisplay = knownCatMatch ? tCat(knownCatMatch.name) : displayTopic;
     return {
-      answer: en
-        ? `No expenses, receipt items, or notes matching "${displayTopic}" were found in ${range.label}.`
-        : `Не бяха открити разходи, артикули от касови бележки или бележки за „${displayTopic}“ през ${range.label}.`,
-      calculation: en
-        ? `Checked ${scopedExpenses.length} expenses (categories, merchants, items, and notes)${knownCatMatch ? ` · Category "${knownCatDisplay}" has €0.00 in this period` : ""}.`
-        : `Проверени ${scopedExpenses.length} разхода (категории, търговци, артикули и бележки)${knownCatMatch ? ` · Категория „${knownCatDisplay}“ има €0.00 за периода` : ""}.`,
+      answer: tr(
+        `Не бяха открити разходи, артикули от касови бележки или бележки за „${knownCatDisplay}“ през ${range.label} (0 записа, €0.00).`,
+        `No expenses, receipt items, or notes matching "${knownCatDisplay}" were found in ${range.label} (0 records, €0.00).`,
+        `No se encontraron gastos, artículos de recibos o notas para "${knownCatDisplay}" en ${range.label} (0 registros, €0.00).`
+      ),
+      calculation: tr(
+        `Проверени ${scopedExpenses.length} разхода (категории, търговци, артикули и бележки)${knownCatMatch ? ` · Категория „${knownCatDisplay}“ има €0.00 за периода` : ""}.`,
+        `Checked ${scopedExpenses.length} expenses (categories, merchants, items, and notes)${knownCatMatch ? ` · Category "${knownCatDisplay}" has €0.00 in this period` : ""}.`,
+        `Comprobados ${scopedExpenses.length} gastos (categorías, comercios, artículos y notas)${knownCatMatch ? ` · La categoría "${knownCatDisplay}" tiene €0.00 en este período` : ""}.`
+      ),
       timeRangeLabel: range.label,
       matchedExpenses: [],
       totalMatchedAmount: 0,
+      matchedScope: {
+        kind: "category",
+        label: knownCatDisplay,
+        count: 0,
+        total: 0,
+      },
+      isZeroMatch: true,
       followUpSuggestions: buildSuggestions(en, lang),
     };
   }
@@ -2672,8 +3275,16 @@ export function answerFinancialChatQuestion(
   let answerText = "";
   if (en) {
     answerText = hasMixedUnitemizedNote && itemizedSum === 0 && merchantOrCatSum === 0
-      ? `Found ${matchedList.length} ${matchedList.length === 1 ? "expense" : "expenses"} mentioning "${displayTopic}" in notes during ${range.label} (note total: ${fmtEur(totalMatched)}, since no per-item price was listed in the note).`
-      : `Total spent on "${displayTopic}" in ${range.label}: ${fmtEur(totalMatched)} across ${matchedList.length} ${matchedList.length === 1 ? "match" : "matches"}.`;
+      ? tr(
+          "",
+          `Found ${matchedList.length} ${matchedList.length === 1 ? "expense" : "expenses"} mentioning "${displayTopic}" in notes during ${range.label} (note total: ${fmtEur(totalMatched)}, since no per-item price was listed in the note).`,
+          `Se encontraron ${matchedList.length} ${matchedList.length === 1 ? "gasto" : "gastos"} que mencionan "${displayTopic}" en notas durante ${range.label} (total de notas: ${fmtEur(totalMatched)}).`
+        )
+      : tr(
+          "",
+          `Total spent on "${displayTopic}" in ${range.label}: ${fmtEur(totalMatched)} across ${matchedList.length} ${matchedList.length === 1 ? "match" : "matches"}.`,
+          `Total gastado en "${displayTopic}" en ${range.label}: ${fmtEur(totalMatched)} en ${matchedList.length} ${matchedList.length === 1 ? "coincidencia" : "coincidencias"}.`
+        );
   } else {
     answerText = hasMixedUnitemizedNote && itemizedSum === 0 && merchantOrCatSum === 0
       ? `Открити са ${matchedList.length} разхода с „${displayTopic}“ в бележката за ${range.label} (обща стойност на бележките: ${fmtEur(totalMatched)}, тъй като в бележката няма единична цена на артикула).`
@@ -2683,7 +3294,7 @@ export function answerFinancialChatQuestion(
   const calcFormula =
     calculationParts.length <= 6
       ? `${calculationParts.join(" + ")} = ${fmtEur(totalMatched)}`
-      : `${calculationParts.slice(0, 5).join(" + ")} + ${en ? `${calculationParts.length - 5} more` : `още ${calculationParts.length - 5}`} = ${fmtEur(totalMatched)}`;
+      : `${calculationParts.slice(0, 5).join(" + ")} + ${tr(`още ${calculationParts.length - 5}`, `${calculationParts.length - 5} more`, `${calculationParts.length - 5} más`)} = ${fmtEur(totalMatched)}`;
 
   return {
     answer: answerText,
@@ -2691,6 +3302,12 @@ export function answerFinancialChatQuestion(
     timeRangeLabel: range.label,
     matchedExpenses: matchedList,
     totalMatchedAmount: totalMatched,
+    matchedScope: {
+      kind: "category",
+      label: displayTopic,
+      count: matchedList.length,
+      total: totalMatched,
+    },
     followUpSuggestions: buildSuggestions(en, lang),
   };
 }

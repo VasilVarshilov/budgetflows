@@ -732,6 +732,7 @@ export const en: TranslationShape<TranslationSchema> = {
     aiRecs: {
       title: "Top AI Recommendations & Insights",
       healthBadge: "Health Index: {score}/100",
+      healthBadgeEmpty: "Health Index: —",
       subtitle:
         "Automatically detected opportunities to cut costs and save faster",
       seeAllInsights: "See all insights ({count})",
@@ -1726,7 +1727,9 @@ export const en: TranslationShape<TranslationSchema> = {
       good: "Good",
       fair: "Fair",
       needsOptimization: "Needs Optimization",
+      noData: "No data",
     },
+    emptyHealthStatus: "Add some financial data to receive analysis.",
     assistantBadge: "Intelligent Financial AI Assistant",
     heroTitle: "AI Financial Analysis & Personalized Insights",
     heroDesc:
@@ -1887,6 +1890,15 @@ export const en: TranslationShape<TranslationSchema> = {
       compareLastMonth: "Compare with last month",
       showChart: "Show chart",
       showAllRecords: "Show all records",
+      copyBtn: "Copy",
+      copiedBtn: "Copied",
+      matchedCategoryLabel: "Matched category:",
+      matchedIncomeCategoryLabel: "Matched income category:",
+      matchedBudgetLabel: "Matched budget:",
+      matchedGoalLabel: "Matched goal:",
+      matchedTypeLabel: "Matched type:",
+      recordsFoundLabel: "Records found:",
+      noMatchingRecords: "No matching records found for this query.",
       inputPlaceholder:
         "Ask something about your expenses, income, savings, or stats...",
       sendAria: "Send question",

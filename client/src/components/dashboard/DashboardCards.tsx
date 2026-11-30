@@ -1964,12 +1964,23 @@ export const DashboardCardContent: React.FC<DashboardCardRendererProps> = (props
             <Sparkles className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
             <span>{t("dashboard.ai.healthIndex")}</span>
           </span>
-          <p className="text-3xl sm:text-4xl font-black tracking-tight tabular-nums text-slate-900 dark:text-white">
-            {score}
-            <span className="text-lg font-bold text-slate-400 dark:text-slate-500">
-              /100
-            </span>
-          </p>
+          {aiAnalysis.healthScore.hasData && score !== null ? (
+            <p className="text-3xl sm:text-4xl font-black tracking-tight tabular-nums text-slate-900 dark:text-white">
+              {score}
+              <span className="text-lg font-bold text-slate-400 dark:text-slate-500">
+                /100
+              </span>
+            </p>
+          ) : (
+            <div className="space-y-1">
+              <p className="text-3xl sm:text-4xl font-black tracking-tight tabular-nums text-slate-900 dark:text-white">
+                —
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 break-words">
+                {t("ai.emptyHealthStatus")}
+              </p>
+            </div>
+          )}
         </div>
         <div className="text-left sm:text-right min-w-0 max-w-full">
           <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums block">

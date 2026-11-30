@@ -43,8 +43,14 @@ export interface FinancialInsight {
 }
 
 export interface FinancialHealthScore {
-  score: number; // 0 - 100
-  rating: "Отличен" | "Добър" | "Задоволителен" | "Нужда от оптимизация";
+  score: number | null; // 0 - 100 when hasData is true, null when no data exists
+  hasData: boolean;
+  rating:
+    | "Отличен"
+    | "Добър"
+    | "Задоволителен"
+    | "Нужда от оптимизация"
+    | "Няма данни";
   savingsRate: number; // %
   runwayMonths: number;
   monthlySavingsPotential: number; // in EUR
@@ -98,6 +104,8 @@ export function translateHealthRating(
   lang: SupportedLanguage = getCurrentLanguage()
 ): string {
   switch (rating) {
+    case "Няма данни":
+      return t("ai.ratings.noData", undefined, lang);
     case "Отличен":
       return t("ai.ratings.excellent", undefined, lang);
     case "Добър":
@@ -535,8 +543,33 @@ export function generateLocalFinancialAnalysis(
     });
   }
 
-  let healthRating: "Отличен" | "Добър" | "Задоволителен" | "Нужда от оптимизация" = "Добър";
-  if (healthScoreVal >= 80) healthRating = "Отличен";
+  const hasAnyExpenseEntry =
+    allExpenses.length > 0 ||
+    totalExpenses > 0 ||
+    allMonthlyRecords.some((r) => {
+      const exp = r?.expenses;
+      if (!exp) return false;
+      const fixedLen = Array.isArray(exp.fixed_expenses) ? exp.fixed_expenses.length : 0;
+      const addLen = Array.isArray(exp.additional_expenses) ? exp.additional_expenses.length : 0;
+      return fixedLen > 0 || addLen > 0;
+    });
+  const hasAnyIncomeEntry =
+    seenIncomeIds.size > 0 ||
+    totalIncome > 0 ||
+    allMonthlyRecords.some((r) => Array.isArray(r?.incomes) && r.incomes.length > 0);
+  const hasAnyBudgetConfig = totalMonthlyBudget > 0 || categoryBudgets.length > 0;
+  const hasAnySavingsData = globalSavings.length > 0;
+  const hasAnyGoalsData = savingsGoals.length > 0 || activeGoals.length > 0;
+  const hasHealthData =
+    hasAnyExpenseEntry ||
+    hasAnyIncomeEntry ||
+    hasAnyBudgetConfig ||
+    hasAnySavingsData ||
+    hasAnyGoalsData;
+
+  let healthRating: FinancialHealthScore["rating"] = "Добър";
+  if (!hasHealthData) healthRating = "Няма данни";
+  else if (healthScoreVal >= 80) healthRating = "Отличен";
   else if (healthScoreVal >= 65) healthRating = "Добър";
   else if (healthScoreVal >= 45) healthRating = "Задоволителен";
   else healthRating = "Нужда от оптимизация";
@@ -1467,7 +1500,7 @@ export function generateLocalFinancialAnalysis(
     healthScore: {
       id: "healthScore",
       title: tr("Финансов здравен индекс", "Financial Health Index", "Índice de salud financiera"),
-      displayValue: `${healthScoreVal}/100`,
+      displayValue: hasHealthData ? `${healthScoreVal}/100` : "—",
       badgeText: translateHealthRating(healthRating, lang),
       formula: tr(
         "50 (База) ± Норма на спестяване (±20) ± Авариен буфер (±20/-15) ± Общ бюджет (+10/-15) − Надвишени категории (до -10) ± Цели (+5/-3), скала 10–100",
@@ -1499,31 +1532,36 @@ export function generateLocalFinancialAnalysis(
           value: `${exceededCategoryBudgets.length}`,
         },
       ],
-      calculationSteps: healthScoreFactors,
-      interpretation:
-        healthScoreVal >= 80
-          ? tr(
-              "Отлична финансова стабилност: силна спестовна дисциплина, стабилен буфер и контролирани разходи.",
-              "Excellent financial resilience: strong savings discipline, healthy emergency coverage, and controlled spending.",
-              "Excelente estabilidad financiera: sólida disciplina de ahorro, colchón saludable y gastos controlados."
-            )
-          : healthScoreVal >= 65
-          ? tr(
-              "Добър финансов баланс с ясен потенциал за подсилване на резерва или оптимизиране на лимитите.",
-              "Good financial balance with clear headroom to strengthen reserves or tighten budget caps.",
-              "Buen equilibrio financiero con margen claro para reforzar reservas u optimizar límites."
-            )
-          : healthScoreVal >= 45
-          ? tr(
-              "Задоволително състояние: отделни показатели като аварийния буфер или спазването на бюджета понижават индекса.",
-              "Fair status: some areas such as savings buffer or budget adherence are pulling the score down.",
-              "Estado aceptable: algunos indicadores como el colchón o el cumplimiento presupuestario reducen la puntuación."
-            )
-          : tr(
-              "Нужда от оптимизация: разходите се доближават или надвишават приходите и/или аварийният резерв е критично нисък.",
-              "Needs optimization: expenses are close to or above income and/or emergency coverage is critically low.",
-              "Necesita optimización: los gastos se acercan o superan a los ingresos y/o el fondo de emergencia es muy bajo."
-            ),
+      calculationSteps: hasHealthData ? healthScoreFactors : [],
+      interpretation: !hasHealthData
+        ? tr(
+            "Добавете финансови данни, за да получите анализ.",
+            "Add some financial data to receive analysis.",
+            "Añade algunos datos financieros para recibir un análisis."
+          )
+        : healthScoreVal >= 80
+        ? tr(
+            "Отлична финансова стабилност: силна спестовна дисциплина, стабилен буфер и контролирани разходи.",
+            "Excellent financial resilience: strong savings discipline, healthy emergency coverage, and controlled spending.",
+            "Excelente estabilidad financiera: sólida disciplina de ahorro, colchón saludable y gastos controlados."
+          )
+        : healthScoreVal >= 65
+        ? tr(
+            "Добър финансов баланс с ясен потенциал за подсилване на резерва или оптимизиране на лимитите.",
+            "Good financial balance with clear headroom to strengthen reserves or tighten budget caps.",
+            "Buen equilibrio financiero con margen claro para reforzar reservas u optimizar límites."
+          )
+        : healthScoreVal >= 45
+        ? tr(
+            "Задоволително състояние: отделни показатели като аварийния буфер или спазването на бюджета понижават индекса.",
+            "Fair status: some areas such as savings buffer or budget adherence are pulling the score down.",
+            "Estado aceptable: algunos indicadores como el colchón o el cumplimiento presupuestario reducen la puntuación."
+          )
+        : tr(
+            "Нужда от оптимизация: разходите се доближават или надвишават приходите и/или аварийният резерв е критично нисък.",
+            "Needs optimization: expenses are close to or above income and/or emergency coverage is critically low.",
+            "Necesita optimización: los gastos se acercan o superan a los ingresos y/o el fondo de emergencia es muy bajo."
+          ),
       recommendations: [
         ...(savingsRate < 20
           ? [
@@ -1871,7 +1909,8 @@ export function generateLocalFinancialAnalysis(
 
   return {
     healthScore: {
-      score: healthScoreVal,
+      score: hasHealthData ? healthScoreVal : null,
+      hasData: hasHealthData,
       rating: healthRating,
       savingsRate: roundedSavingsRate,
       runwayMonths,

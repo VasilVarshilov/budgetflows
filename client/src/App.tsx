@@ -906,7 +906,24 @@ const AppContent: React.FC = () => {
   }, [updateExpensesSelectedMonth, updateIncomeSelectedMonth]);
 
   const handleOpenDashboardRecord = useCallback(
-    (target: { kind: "fixed" | "additional" | "income"; monthKey: string; id: string }) => {
+    (target: {
+      kind: "fixed" | "additional" | "income" | "savings";
+      monthKey: string;
+      id: string;
+      mode?: "edit" | "details";
+    }) => {
+      if (target.kind === "savings") {
+        setPendingRecordTarget({
+          kind: "savings",
+          monthKey: target.monthKey || defaultCurrentMonth,
+          recordId: target.id,
+          recordListType: "savings",
+          mode: target.mode || "details",
+          nonce: Date.now(),
+        });
+        setActiveTab("savings");
+        return;
+      }
       if (target.kind === "income") {
         updateIncomeSelectedMonth(target.monthKey);
       } else {
@@ -917,11 +934,12 @@ const AppContent: React.FC = () => {
         monthKey: target.monthKey,
         recordId: target.id,
         recordListType: target.kind,
+        mode: target.mode,
         nonce: Date.now(),
       });
       setActiveTab(target.kind === "income" ? "income" : "monthly");
     },
-    [updateExpensesSelectedMonth, updateIncomeSelectedMonth]
+    [defaultCurrentMonth, updateExpensesSelectedMonth, updateIncomeSelectedMonth]
   );
 
   // Notification Center Actions
@@ -1509,6 +1527,8 @@ const AppContent: React.FC = () => {
             savingsData={globalSavings}
             allMonthlyData={monthlyData}
             onTriggerSync={triggerAutoSync}
+            pendingRecordTarget={pendingRecordTarget}
+            onConsumeRecordTarget={() => setPendingRecordTarget(null)}
           />
         )}
 
@@ -1532,6 +1552,7 @@ const AppContent: React.FC = () => {
             globalSavings={globalSavings}
             currentMonth={defaultCurrentMonth}
             onNavigateTab={handleSelectTab}
+            onOpenRecord={handleOpenDashboardRecord}
           />
         )}
 

@@ -168,12 +168,13 @@ export interface IncomeItem extends ExpenseItem {
 }
 
 export interface OpenRecordTarget {
-  kind: "expense" | "income";
+  kind: "expense" | "income" | "savings";
   monthKey: string;
   recordId: string;
-  recordListType?: "fixed" | "additional" | "income" | "template";
+  recordListType?: "fixed" | "additional" | "income" | "template" | "savings";
   templateId?: string;
   isProjected?: boolean;
+  mode?: "edit" | "details";
   nonce: number;
 }
 

@@ -82,10 +82,7 @@ export const LanguageSwitcher: React.FC = () => {
                   }`}
                 >
                   <span className="flex items-center gap-2">
-                    <span className="text-base leading-none" aria-hidden="true">
-                      {option.flag}
-                    </span>
-                    <span className="font-bold uppercase tracking-wide text-xs opacity-80">
+                    <span className="font-bold uppercase tracking-wide text-xs opacity-80 min-w-[1.5rem]">
                       {option.code}
                     </span>
                     <span className="text-slate-400 dark:text-slate-500">—</span>

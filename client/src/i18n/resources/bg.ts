@@ -730,6 +730,7 @@ export const bg = {
     aiRecs: {
       title: "Топ AI Препоръки & Инсайти",
       healthBadge: "Здравен индекс: {score}/100",
+      healthBadgeEmpty: "Здравен индекс: —",
       subtitle:
         "Автоматично открити възможности за намаляване на разходи и по-бързо спестяване",
       seeAllInsights: "Виж всички инсайти ({count})",
@@ -1722,7 +1723,9 @@ export const bg = {
       good: "Добър",
       fair: "Задоволителен",
       needsOptimization: "Нужда от оптимизация",
+      noData: "Няма данни",
     },
+    emptyHealthStatus: "Добавете финансови данни, за да получите анализ.",
     assistantBadge: "Интелигентен финансов AI асистент",
     heroTitle: "AI Финансов Анализ & Персонализирани Инсайти",
     heroDesc:
@@ -1883,6 +1886,15 @@ export const bg = {
       compareLastMonth: "Сравни с миналия месец",
       showChart: "Покажи графика",
       showAllRecords: "Покажи всички записи",
+      copyBtn: "Копирай",
+      copiedBtn: "Копирано",
+      matchedCategoryLabel: "Съвпаднала категория:",
+      matchedIncomeCategoryLabel: "Категория приходи:",
+      matchedBudgetLabel: "Съвпаднал бюджет:",
+      matchedGoalLabel: "Съвпаднала цел:",
+      matchedTypeLabel: "Тип данни:",
+      recordsFoundLabel: "Намерени записи:",
+      noMatchingRecords: "Няма съвпадащи записи за тази заявка.",
       inputPlaceholder:
         "Попитайте нещо за вашите разходи, приходи, спестявания или статистики...",
       sendAria: "Изпрати въпрос",

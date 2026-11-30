@@ -27,7 +27,9 @@ export const AiRecommendationsSection: React.FC<AiRecommendationsSectionProps> =
                 {t("dashboard.aiRecs.title")}
               </h3>
               <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 max-w-full break-words">
-                {t("dashboard.aiRecs.healthBadge", { score: aiAnalysis.healthScore.score })}
+                {aiAnalysis.healthScore.hasData && aiAnalysis.healthScore.score !== null
+                  ? t("dashboard.aiRecs.healthBadge", { score: aiAnalysis.healthScore.score })
+                  : t("dashboard.aiRecs.healthBadgeEmpty")}
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">

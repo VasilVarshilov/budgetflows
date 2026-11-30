@@ -551,7 +551,27 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [isFullWidthMode, setIsFullWidthMode] = useState<boolean>(false);
   const [expandedExpenseIds, setExpandedExpenseIds] = useState<Set<string>>(new Set());
+  const [highlightedRecordId, setHighlightedRecordId] = useState<string | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
   const PAGE_SIZE = 25; // Optimize for large datasets: 25 items per page
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  const focusHighlightedRecord = (id: string) => {
+    setHighlightedRecordId(id);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedRecordId((cur) => (cur === id ? null : cur));
+    }, 4500);
+  };
 
   const toggleExpandExpense = (id: string) => {
     setExpandedExpenseIds((prev) => {
@@ -1678,11 +1698,13 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     .reduce((sum, item) => sum + item.amount, 0);
   const totalPlannedExpenses = totalPlannedFixed + totalPlannedVariable;
 
-  // Open specific expense when navigated from Calendar / Dashboard
+  // Open specific expense when navigated from Calendar / Dashboard / AI Chat
   useEffect(() => {
     if (!pendingRecordTarget || pendingRecordTarget.kind !== "expense") return;
     if (lastConsumedTargetNonceRef.current === pendingRecordTarget.nonce) return;
     if (pendingRecordTarget.monthKey !== currentMonth) return;
+
+    const isDetailsMode = pendingRecordTarget.mode === "details";
 
     const fixedMatch = fixedExpenses.find(
       (i) => i.id === pendingRecordTarget.recordId
@@ -1690,7 +1712,18 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     if (fixedMatch) {
       lastConsumedTargetNonceRef.current = pendingRecordTarget.nonce;
       setIsFullWidthMode(false);
-      handleStartEditFixed(fixedMatch);
+      if (isDetailsMode) {
+        setEditingFixedId(null);
+        setEditingExpenseId(null);
+        setExpandedExpenseIds((prev) => {
+          const next = new Set(prev);
+          next.add(fixedMatch.id);
+          return next;
+        });
+        focusHighlightedRecord(fixedMatch.id);
+      } else {
+        handleStartEditFixed(fixedMatch);
+      }
       onConsumeRecordTarget?.();
       setTimeout(() => {
         document
@@ -1705,16 +1738,32 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     );
     if (varMatch) {
       lastConsumedTargetNonceRef.current = pendingRecordTarget.nonce;
-      setExpenseFilters((prev) => ({
-        ...DEFAULT_FILTERS,
-        monthFilter: "current",
-        includeFixed: prev.includeFixed,
-      }));
-      handleStartEditExpense({
-        ...varMatch,
-        sourceMonth: currentMonth,
-        isFixedItem: false,
-      });
+      if (isDetailsMode) {
+        setExpenseFilters({
+          ...DEFAULT_FILTERS,
+          monthFilter: "current",
+          includeFixed: false,
+        });
+        setEditingFixedId(null);
+        setEditingExpenseId(null);
+        setExpandedExpenseIds((prev) => {
+          const next = new Set(prev);
+          next.add(varMatch.id);
+          return next;
+        });
+        focusHighlightedRecord(varMatch.id);
+      } else {
+        setExpenseFilters((prev) => ({
+          ...DEFAULT_FILTERS,
+          monthFilter: "current",
+          includeFixed: prev.includeFixed,
+        }));
+        handleStartEditExpense({
+          ...varMatch,
+          sourceMonth: currentMonth,
+          isFixedItem: false,
+        });
+      }
       onConsumeRecordTarget?.();
       setTimeout(() => {
         document
@@ -1734,16 +1783,27 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     );
     if (inOtherFixed) {
       lastConsumedTargetNonceRef.current = pendingRecordTarget.nonce;
-      setExpenseFilters((prev) => ({
+      setExpenseFilters({
         ...DEFAULT_FILTERS,
         monthFilter: pendingRecordTarget.monthKey,
         includeFixed: true,
-      }));
-      handleStartEditExpense({
-        ...inOtherFixed,
-        sourceMonth: pendingRecordTarget.monthKey,
-        isFixedItem: true,
       });
+      if (isDetailsMode) {
+        setEditingFixedId(null);
+        setEditingExpenseId(null);
+        setExpandedExpenseIds((prev) => {
+          const next = new Set(prev);
+          next.add(inOtherFixed.id);
+          return next;
+        });
+        focusHighlightedRecord(inOtherFixed.id);
+      } else {
+        handleStartEditExpense({
+          ...inOtherFixed,
+          sourceMonth: pendingRecordTarget.monthKey,
+          isFixedItem: true,
+        });
+      }
       onConsumeRecordTarget?.();
     } else if (inOtherVar) {
       lastConsumedTargetNonceRef.current = pendingRecordTarget.nonce;
@@ -1751,11 +1811,22 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
         ...DEFAULT_FILTERS,
         monthFilter: pendingRecordTarget.monthKey,
       });
-      handleStartEditExpense({
-        ...inOtherVar,
-        sourceMonth: pendingRecordTarget.monthKey,
-        isFixedItem: false,
-      });
+      if (isDetailsMode) {
+        setEditingFixedId(null);
+        setEditingExpenseId(null);
+        setExpandedExpenseIds((prev) => {
+          const next = new Set(prev);
+          next.add(inOtherVar.id);
+          return next;
+        });
+        focusHighlightedRecord(inOtherVar.id);
+      } else {
+        handleStartEditExpense({
+          ...inOtherVar,
+          sourceMonth: pendingRecordTarget.monthKey,
+          isFixedItem: false,
+        });
+      }
       onConsumeRecordTarget?.();
     }
   }, [
@@ -1767,10 +1838,11 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     onConsumeRecordTarget,
   ]);
 
-  // Keep edited variable expense visible on its current page & scroll it into view
+  // Keep edited or inspected variable expense visible on its current page & scroll it into view
   useEffect(() => {
-    if (!editingExpenseId) return;
-    const idx = filteredExpenses.findIndex((i) => i.id === editingExpenseId);
+    const activeFocusId = editingExpenseId || highlightedRecordId;
+    if (!activeFocusId) return;
+    const idx = filteredExpenses.findIndex((i) => i.id === activeFocusId);
     if (idx !== -1) {
       const targetPage = Math.floor(idx / PAGE_SIZE) + 1;
       if (targetPage !== safePage) {
@@ -1778,11 +1850,11 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       }
       setTimeout(() => {
         document
-          .getElementById(`expense-record-${editingExpenseId}`)
+          .getElementById(`expense-record-${activeFocusId}`)
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
       }, 60);
     }
-  }, [editingExpenseId, filteredExpenses, safePage, PAGE_SIZE]);
+  }, [editingExpenseId, highlightedRecordId, filteredExpenses, safePage, PAGE_SIZE]);
 
   // Available months list for filter toolbar (only months that have stored records, newest first)
   const recordedMonthKeys = useMemo(() => {
@@ -2449,12 +2521,16 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                   ? formatRepeatLabel(item.repeat, item)
                   : t("expenses.periodicLabel").replace(/:$/, "");
 
+              const isHighlighted = highlightedRecordId === item.id;
+
               return (
                 <div
                   key={item.id}
                   id={`expense-record-${item.id}`}
-                  className={`px-3 py-2.5 sm:px-4 sm:py-3 group transition-colors ${
-                    isPlanned
+                  className={`px-3 py-2.5 sm:px-4 sm:py-3 group transition-all ${
+                    isHighlighted
+                      ? "bg-indigo-50/70 dark:bg-indigo-950/35 ring-2 ring-inset ring-indigo-500"
+                      : isPlanned
                       ? "bg-amber-50/45 dark:bg-amber-950/20 hover:bg-amber-50/75 dark:hover:bg-amber-950/30"
                       : "hover:bg-slate-50 dark:hover:bg-slate-800/50"
                   }`}
@@ -2611,22 +2687,63 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                       item.merchantName,
                       item.receiptItems
                     );
+                    const hasFixedMerchant = Boolean(parsedFixed.merchantName);
                     const hasFixedNote =
                       Boolean(parsedFixed.plainNote) &&
                       parsedFixed.plainNote!.trim().toLowerCase() !==
                         item.categoryName.trim().toLowerCase();
-                    if (!hasFixedNote) return null;
+                    const hasFixedItems = parsedFixed.items && parsedFixed.items.length > 0;
+                    if (!hasFixedMerchant && !hasFixedNote && !hasFixedItems) return null;
                     return (
-                      <div className="mt-2 pl-[42px] sm:pl-[46px]">
-                        <div className="p-2.5 bg-amber-50/60 dark:bg-amber-950/25 rounded-lg border border-amber-200/70 dark:border-amber-800/60 space-y-1">
-                          <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-                            <StickyNote className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
-                            {t("expenses.noteLabel")}
-                          </span>
-                          <p className="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-line break-words leading-relaxed">
-                            {parsedFixed.plainNote}
-                          </p>
-                        </div>
+                      <div className="mt-2 pl-[42px] sm:pl-[46px] space-y-2">
+                        {hasFixedMerchant && (
+                          <div>
+                            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-800/60 px-2.5 py-1 rounded-lg border border-slate-100 dark:border-slate-800/80 max-w-full">
+                              <Store className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              <span className="truncate uppercase tracking-wide">
+                                {parsedFixed.merchantName}
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                        {hasFixedNote && (
+                          <div className="p-2.5 bg-amber-50/60 dark:bg-amber-950/25 rounded-lg border border-amber-200/70 dark:border-amber-800/60 space-y-1">
+                            <span className="text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                              <StickyNote className="w-3 h-3 text-amber-600 dark:text-amber-400 shrink-0" />
+                              {t("expenses.noteLabel")}
+                            </span>
+                            <p className="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-line break-words leading-relaxed">
+                              {parsedFixed.plainNote}
+                            </p>
+                          </div>
+                        )}
+                        {hasFixedItems && (
+                          <div className="p-2.5 bg-slate-50/80 dark:bg-slate-800/50 rounded-lg border border-slate-100 dark:border-slate-800 space-y-1.5 text-xs">
+                            <span className="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                              <Receipt className="w-3.5 h-3.5 text-indigo-500" />
+                              {t("expenses.itemsHeaderCount", { count: parsedFixed.items.length })}
+                            </span>
+                            <ul className="space-y-1 pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
+                              {parsedFixed.items.map((sub, idx) => (
+                                <li
+                                  key={idx}
+                                  className="flex items-start justify-between gap-2 text-slate-700 dark:text-slate-300"
+                                >
+                                  <span className="break-words min-w-0 flex-1">
+                                    • {sub.quantity && sub.quantity >= 1 ? `${sub.quantity} x ` : ""}
+                                    {sub.name}
+                                  </span>
+                                  <span className="font-mono font-semibold tabular-nums shrink-0 text-slate-900 dark:text-slate-100">
+                                    {formatSignedCurrency(
+                                      sub.finalPrice ?? sub.price,
+                                      parsedFixed.currencySymbol || "€"
+                                    )}
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -2935,12 +3052,16 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                 const hasRepeatFrequency =
                   (expense.repeat && expense.repeat !== "never") || expense.isRecurring;
 
+                const isHighlighted = highlightedRecordId === expense.id;
+
                 return (
                   <div
                     key={expense.id}
                     id={`expense-record-${expense.id}`}
                     className={`group rounded-xl shadow-xs border transition-all p-3 sm:p-4 space-y-2 ${
-                      isPlanned
+                      isHighlighted
+                        ? "bg-indigo-50/40 dark:bg-indigo-950/25 border-indigo-400 dark:border-indigo-500 ring-2 ring-indigo-500 shadow-md"
+                        : isPlanned
                         ? "bg-amber-50/40 dark:bg-amber-950/20 border-amber-300/80 dark:border-amber-800/70 hover:shadow-md"
                         : "bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800 hover:shadow-md dark:hover:bg-slate-800/70"
                     }`}

@@ -10,8 +10,6 @@ import {
   ArrowRight,
   Filter,
   CheckCircle2,
-  RefreshCw,
-  Target,
   ArrowUpRight,
   HelpCircle,
   Award,
@@ -44,6 +42,12 @@ interface AiAnalysisTabProps {
   globalSavings: IncomeItem[];
   currentMonth?: string;
   onNavigateTab?: (tab: any) => void;
+  onOpenRecord?: (target: {
+    kind: "fixed" | "additional" | "income" | "savings";
+    monthKey: string;
+    id: string;
+    mode?: "edit" | "details";
+  }) => void;
 }
 
 type FilterCategory = "all" | "income" | "spending" | "savings" | "electricity" | "trend" | "top";
@@ -53,10 +57,10 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
   globalSavings,
   currentMonth,
   onNavigateTab,
+  onOpenRecord,
 }) => {
   const { t, language } = useI18n();
   const [selectedFilter, setSelectedFilter] = useState<FilterCategory>("all");
-  const [isRefreshing, setIsRefreshing] = useState(false);
   const [summaryScope, setSummaryScope] = useState<"current" | "all">("current");
   const [analysisRevision, setAnalysisRevision] = useState(0);
   const [selectedMetricId, setSelectedMetricId] = useState<AiMetricId | null>(null);
@@ -141,14 +145,6 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
     }));
   }, [monthlyData, summaryScope, activeMonthKey]);
 
-  const handleRefresh = () => {
-    setIsRefreshing(true);
-    setAnalysisRevision((v) => v + 1);
-    setTimeout(() => {
-      setIsRefreshing(false);
-    }, 400);
-  };
-
   // Filtered insights list
   const filteredInsights = useMemo(() => {
     if (selectedFilter === "top") {
@@ -184,28 +180,6 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
               {t("ai.heroDesc")}
             </p>
           </div>
-
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full md:w-auto shrink-0">
-            <button
-              onClick={handleRefresh}
-              className={`flex items-center justify-center gap-2 px-4 py-2.5 bg-white/10 hover:bg-white/20 text-white border border-white/20 rounded-xl text-xs font-semibold backdrop-blur-md transition-all shadow-xs cursor-pointer text-center ${
-                isRefreshing ? "opacity-75" : ""
-              }`}
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 shrink-0 ${isRefreshing ? "animate-spin" : ""}`}
-              />
-              <span>{t("ai.refreshBtn")}</span>
-            </button>
-
-            <button
-              onClick={() => onNavigateTab?.("budgets")}
-              className="flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-500 hover:bg-indigo-600 text-white rounded-xl text-xs font-bold transition-all shadow-md cursor-pointer text-center"
-            >
-              <Target className="w-4 h-4 shrink-0" />
-              <span>{t("ai.applyBudgetBtn")}</span>
-            </button>
-          </div>
         </div>
 
         {/* Financial Health Scorecard Strip */}
@@ -224,15 +198,28 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
               <Info className="w-3.5 h-3.5 text-slate-400 group-hover:text-sky-300 shrink-0 mt-0.5 transition-colors" />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 mt-1.5 min-w-0">
-              <div className="inline-flex items-baseline gap-1 shrink-0">
-                <span className="text-2xl sm:text-3xl font-black text-white tabular-nums">
-                  {analysis.healthScore.score}
-                </span>
-                <span className="text-xs text-indigo-300 font-semibold">/100</span>
-              </div>
-              <span className="text-[10px] sm:text-[11px] leading-tight px-2 py-0.5 rounded-md font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 max-w-full whitespace-normal break-words">
-                {translateHealthRating(analysis.healthScore.rating, language)}
-              </span>
+              {analysis.healthScore.hasData && analysis.healthScore.score !== null ? (
+                <>
+                  <div className="inline-flex items-baseline gap-1 shrink-0">
+                    <span className="text-2xl sm:text-3xl font-black text-white tabular-nums">
+                      {analysis.healthScore.score}
+                    </span>
+                    <span className="text-xs text-indigo-300 font-semibold">/100</span>
+                  </div>
+                  <span className="text-[10px] sm:text-[11px] leading-tight px-2 py-0.5 rounded-md font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 max-w-full whitespace-normal break-words">
+                    {translateHealthRating(analysis.healthScore.rating, language)}
+                  </span>
+                </>
+              ) : (
+                <div className="space-y-1 min-w-0">
+                  <span className="text-2xl sm:text-3xl font-black text-white tabular-nums block">
+                    —
+                  </span>
+                  <span className="text-[11px] leading-snug text-slate-300 block break-words">
+                    {t("ai.emptyHealthStatus")}
+                  </span>
+                </div>
+              )}
             </div>
           </button>
 
@@ -315,6 +302,7 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
         monthlyData={monthlyData}
         globalSavings={globalSavings}
         currentMonth={currentMonth}
+        onOpenRecord={onOpenRecord}
       />
 
       {/* Visual Category Summary */}

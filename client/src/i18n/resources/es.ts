@@ -743,6 +743,7 @@ export const es: TranslationShape<TranslationSchema> = {
     aiRecs: {
       title: "Principales recomendaciones e ideas IA",
       healthBadge: "Índice de salud: {score}/100",
+      healthBadgeEmpty: "Índice de salud: —",
       subtitle:
         "Oportunidades detectadas automáticamente para reducir costes y ahorrar más rápido",
       seeAllInsights: "Ver todas las ideas ({count})",
@@ -1759,7 +1760,9 @@ export const es: TranslationShape<TranslationSchema> = {
       good: "Bueno",
       fair: "Aceptable",
       needsOptimization: "Necesita optimización",
+      noData: "Sin datos",
     },
+    emptyHealthStatus: "Añade algunos datos financieros para recibir un análisis.",
     assistantBadge: "Asistente Financiero Inteligente IA",
     heroTitle: "Análisis financiero IA e ideas personalizadas",
     heroDesc:
@@ -1922,6 +1925,15 @@ export const es: TranslationShape<TranslationSchema> = {
       compareLastMonth: "Comparar con el mes pasado",
       showChart: "Mostrar gráfico",
       showAllRecords: "Mostrar todos los registros",
+      copyBtn: "Copiar",
+      copiedBtn: "Copiado",
+      matchedCategoryLabel: "Categoría coincidente:",
+      matchedIncomeCategoryLabel: "Categoría de ingresos:",
+      matchedBudgetLabel: "Presupuesto coincidente:",
+      matchedGoalLabel: "Meta coincidente:",
+      matchedTypeLabel: "Tipo de datos:",
+      recordsFoundLabel: "Registros encontrados:",
+      noMatchingRecords: "No se encontraron registros coincidentes para esta consulta.",
       inputPlaceholder:
         "Pregunta algo sobre tus gastos, ingresos, ahorros o estadísticas...",
       sendAria: "Enviar pregunta",
