@@ -1,4 +1,9 @@
-import { IncomeItem, MonthlyRecord, SavingsGoal } from "@/types";
+import {
+  IncomeItem,
+  MonthlyRecord,
+  SavingsAllocationEntry,
+  SavingsGoal,
+} from "@/types";
 import { isCompletedExpense } from "./expenseStatus";
 import { STORAGE_BASE_SAVINGS_GOALS, userStorage } from "./userStorage";
 import { t } from "@/i18n/helpers";
@@ -457,7 +462,7 @@ export function applyIncomeToSavingsTransfer(
 
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
-  const savingTx: IncomeItem = {
+  const baseSavingTx: IncomeItem = {
     id: `sav_inc_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
     categoryId: input.incomeItem.categoryId,
     categoryName: input.incomeItem.categoryName,
@@ -471,12 +476,18 @@ export function applyIncomeToSavingsTransfer(
     type: "income",
   };
 
-  const nextSavings = [...currentSavings, savingTx];
-  const newTotalSavings = calculateTotalSavingsBalance(nextSavings);
+  const withAlloc = (goal?: SavingsGoal | null): IncomeItem => ({
+    ...baseSavingTx,
+    allocations: buildSingleTransactionAllocations(amount, goal),
+  });
+
+  const tentativeNextSavings = [...currentSavings, baseSavingTx];
+  const newTotalSavings = calculateTotalSavingsBalance(tentativeNextSavings);
 
   if (!input.target || input.target === "unallocated") {
+    const savingTx = withAlloc(null);
     return {
-      nextSavings,
+      nextSavings: [...currentSavings, savingTx],
       nextGoals: currentGoals,
       goalsUpdated: false,
       savingTx,
@@ -495,15 +506,17 @@ export function applyIncomeToSavingsTransfer(
         newTotalSavings
       );
       if (allocRes.ok) {
+        const savingTx = withAlloc(existingEmergency);
         return {
-          nextSavings,
+          nextSavings: [...currentSavings, savingTx],
           nextGoals: allocRes.goals,
           goalsUpdated: true,
           savingTx,
         };
       }
+      const savingTx = withAlloc(null);
       return {
-        nextSavings,
+        nextSavings: [...currentSavings, savingTx],
         nextGoals: currentGoals,
         goalsUpdated: false,
         savingTx,
@@ -523,21 +536,27 @@ export function applyIncomeToSavingsTransfer(
       isEmergencyFund: true,
     });
     if (createRes.ok) {
+      const createdEmergency = createRes.goals[createRes.goals.length - 1];
+      const savingTx = withAlloc(createdEmergency);
       return {
-        nextSavings,
+        nextSavings: [...currentSavings, savingTx],
         nextGoals: createRes.goals,
         goalsUpdated: true,
         savingTx,
       };
     }
+    const savingTx = withAlloc(null);
     return {
-      nextSavings,
+      nextSavings: [...currentSavings, savingTx],
       nextGoals: currentGoals,
       goalsUpdated: false,
       savingTx,
     };
   }
 
+  const targetGoal = currentGoals.find(
+    (g) => g.id === input.target && !g.archived
+  );
   const allocRes = allocateToSavingsGoal(
     currentGoals,
     input.target,
@@ -545,19 +564,602 @@ export function applyIncomeToSavingsTransfer(
     newTotalSavings
   );
   if (allocRes.ok) {
+    const savingTx = withAlloc(targetGoal || null);
     return {
-      nextSavings,
+      nextSavings: [...currentSavings, savingTx],
       nextGoals: allocRes.goals,
       goalsUpdated: true,
       savingTx,
     };
   }
 
+  const savingTx = withAlloc(null);
   return {
-    nextSavings,
+    nextSavings: [...currentSavings, savingTx],
     nextGoals: currentGoals,
     goalsUpdated: false,
     savingTx,
   };
+}
+
+// =========================================================================
+// Transaction Allocation Tracking, Migration, Editing & Selective Deletion
+// =========================================================================
+
+const UNALLOCATED_DEFAULT_LABEL = "Неразпределени спестявания";
+
+export function makeAllocationId(prefix = "alloc"): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function buildSingleTransactionAllocations(
+  amount: number,
+  goal?: Pick<SavingsGoal, "id" | "name" | "isEmergencyFund"> | null
+): SavingsAllocationEntry[] {
+  const safeAmount = roundCurrency(Math.max(0, Number(amount) || 0));
+  if (safeAmount <= 0) return [];
+  if (goal) {
+    return [
+      {
+        id: makeAllocationId(),
+        targetType: goal.isEmergencyFund ? "emergency" : "goal",
+        goalId: goal.id,
+        label: goal.name,
+        amount: safeAmount,
+      },
+    ];
+  }
+  return [
+    {
+      id: makeAllocationId(),
+      targetType: "unallocated",
+      label: UNALLOCATED_DEFAULT_LABEL,
+      amount: safeAmount,
+    },
+  ];
+}
+
+export function mergeAndNormalizeAllocations(
+  entries: SavingsAllocationEntry[],
+  expectedTotal?: number
+): SavingsAllocationEntry[] {
+  const mergedMap = new Map<string, SavingsAllocationEntry>();
+
+  for (const raw of entries || []) {
+    const amt = roundCurrency(Number(raw.amount) || 0);
+    if (amt <= 0) continue;
+    const targetType =
+      raw.targetType === "emergency" || raw.targetType === "goal"
+        ? raw.targetType
+        : "unallocated";
+    const goalId = targetType === "unallocated" ? undefined : raw.goalId;
+    const key = `${targetType}:${goalId || ""}`;
+    const existing = mergedMap.get(key);
+    if (existing) {
+      existing.amount = roundCurrency(existing.amount + amt);
+    } else {
+      mergedMap.set(key, {
+        id: raw.id || makeAllocationId(),
+        targetType,
+        ...(goalId ? { goalId } : {}),
+        label:
+          raw.label?.trim() ||
+          (targetType === "emergency"
+            ? "Авариен фонд"
+            : targetType === "unallocated"
+            ? UNALLOCATED_DEFAULT_LABEL
+            : "Цел"),
+        amount: amt,
+      });
+    }
+  }
+
+  const list = Array.from(mergedMap.values());
+  if (expectedTotal === undefined) return list;
+
+  const target = roundCurrency(Math.max(0, expectedTotal));
+  const currentSum = roundCurrency(list.reduce((s, e) => s + e.amount, 0));
+  const diff = roundCurrency(target - currentSum);
+
+  if (Math.abs(diff) <= 0.005) return list;
+
+  if (diff > 0) {
+    const unalloc = list.find((e) => e.targetType === "unallocated");
+    if (unalloc) {
+      unalloc.amount = roundCurrency(unalloc.amount + diff);
+    } else {
+      list.push({
+        id: makeAllocationId(),
+        targetType: "unallocated",
+        label: UNALLOCATED_DEFAULT_LABEL,
+        amount: diff,
+      });
+    }
+  }
+
+  return list;
+}
+
+export function needsSavingsAllocationMigration(
+  savingsData: IncomeItem[]
+): boolean {
+  return (savingsData || []).some(
+    (tx) =>
+      Number(tx.amount) > 0 &&
+      (!Array.isArray(tx.allocations) || tx.allocations.length === 0)
+  );
+}
+
+/**
+ * Deterministically assigns allocation breakdowns to legacy transactions that lack `allocations`,
+ * reconciling them with existing Goal / Emergency Fund balances without changing any totals.
+ */
+export function migrateLegacySavingsAllocations(
+  savingsData: IncomeItem[],
+  goals: SavingsGoal[]
+): IncomeItem[] {
+  if (!needsSavingsAllocationMigration(savingsData)) {
+    return savingsData;
+  }
+
+  const trackedByGoal = new Map<string, number>();
+  for (const tx of savingsData) {
+    if (tx.type === "expense" || !Array.isArray(tx.allocations)) continue;
+    for (const alloc of tx.allocations) {
+      if (
+        (alloc.targetType === "goal" || alloc.targetType === "emergency") &&
+        alloc.goalId
+      ) {
+        trackedByGoal.set(
+          alloc.goalId,
+          roundCurrency((trackedByGoal.get(alloc.goalId) || 0) + (Number(alloc.amount) || 0))
+        );
+      }
+    }
+  }
+
+  const activeGoals = (goals || []).filter((g) => !g.archived && g.allocatedAmount > 0);
+  const remainingGoalPools = new Map<string, { goal: SavingsGoal; remaining: number }>();
+  for (const g of activeGoals) {
+    const alreadyTracked = trackedByGoal.get(g.id) || 0;
+    const rem = roundCurrency(Math.max(0, g.allocatedAmount - alreadyTracked));
+    if (rem > 0) {
+      remainingGoalPools.set(g.id, { goal: g, remaining: rem });
+    }
+  }
+
+  // Process legacy deposit indices chronologically (oldest first)
+  const legacyDepositIndices = savingsData
+    .map((tx, idx) => ({ tx, idx }))
+    .filter(
+      ({ tx }) =>
+        tx.type !== "expense" &&
+        Number(tx.amount) > 0 &&
+        (!Array.isArray(tx.allocations) || tx.allocations.length === 0)
+    )
+    .sort((a, b) => {
+      const ta = a.tx.timestamp || new Date(a.tx.date).getTime() || 0;
+      const tb = b.tx.timestamp || new Date(b.tx.date).getTime() || 0;
+      if (ta !== tb) return ta - tb;
+      return a.idx - b.idx;
+    });
+
+  const computedByIndex = new Map<number, SavingsAllocationEntry[]>();
+
+  for (const { tx, idx } of legacyDepositIndices) {
+    let txRemaining = roundCurrency(Math.max(0, Number(tx.amount) || 0));
+    const entries: SavingsAllocationEntry[] = [];
+
+    for (const pool of Array.from(remainingGoalPools.values())) {
+      if (txRemaining <= 0.005) break;
+      if (pool.remaining <= 0.005) continue;
+      const take = roundCurrency(Math.min(txRemaining, pool.remaining));
+      if (take > 0) {
+        entries.push({
+          id: makeAllocationId(),
+          targetType: pool.goal.isEmergencyFund ? "emergency" : "goal",
+          goalId: pool.goal.id,
+          label: pool.goal.name,
+          amount: take,
+        });
+        pool.remaining = roundCurrency(pool.remaining - take);
+        txRemaining = roundCurrency(txRemaining - take);
+      }
+    }
+
+    if (txRemaining > 0.005) {
+      entries.push({
+        id: makeAllocationId(),
+        targetType: "unallocated",
+        label: UNALLOCATED_DEFAULT_LABEL,
+        amount: txRemaining,
+      });
+    }
+
+    computedByIndex.set(idx, entries);
+  }
+
+  return savingsData.map((tx, idx) => {
+    if (Array.isArray(tx.allocations) && tx.allocations.length > 0) {
+      return tx;
+    }
+    if (tx.type === "expense") {
+      return {
+        ...tx,
+        allocations: buildSingleTransactionAllocations(tx.amount, null),
+      };
+    }
+    const migrated = computedByIndex.get(idx);
+    return {
+      ...tx,
+      allocations:
+        migrated && migrated.length > 0
+          ? migrated
+          : buildSingleTransactionAllocations(tx.amount, null),
+    };
+  });
+}
+
+export function getTransactionAllocations(
+  tx: IncomeItem,
+  goals: SavingsGoal[]
+): SavingsAllocationEntry[] {
+  if (Array.isArray(tx.allocations) && tx.allocations.length > 0) {
+    return mergeAndNormalizeAllocations(tx.allocations, tx.amount);
+  }
+  const migrated = migrateLegacySavingsAllocations([tx], goals);
+  return migrated[0]?.allocations || buildSingleTransactionAllocations(tx.amount, null);
+}
+
+function sumAllocationsByGoalId(
+  entries: SavingsAllocationEntry[]
+): Map<string, number> {
+  const map = new Map<string, number>();
+  for (const e of entries) {
+    if ((e.targetType === "goal" || e.targetType === "emergency") && e.goalId) {
+      map.set(e.goalId, roundCurrency((map.get(e.goalId) || 0) + e.amount));
+    }
+  }
+  return map;
+}
+
+export function updateTransactionAllocations(
+  savingsData: IncomeItem[],
+  goals: SavingsGoal[],
+  txId: string,
+  draftAllocations: SavingsAllocationEntry[]
+): {
+  ok: boolean;
+  error?: string;
+  nextSavings: IncomeItem[];
+  nextGoals: SavingsGoal[];
+  goalsUpdated: boolean;
+} {
+  const tx = savingsData.find((item) => item.id === txId);
+  if (!tx) {
+    return {
+      ok: false,
+      error: t("savings.errors.invalidData"),
+      nextSavings: savingsData,
+      nextGoals: goals,
+      goalsUpdated: false,
+    };
+  }
+
+  const txTotal = roundCurrency(Math.max(0, Number(tx.amount) || 0));
+  const normalized = mergeAndNormalizeAllocations(draftAllocations);
+  const allocSum = roundCurrency(
+    normalized.reduce((s, e) => s + (Number(e.amount) || 0), 0)
+  );
+
+  if (allocSum > txTotal + 0.009) {
+    return {
+      ok: false,
+      error: t("savings.txAlloc.errExceedsTotal", {
+        sum: allocSum.toFixed(2),
+        total: txTotal.toFixed(2),
+      }),
+      nextSavings: savingsData,
+      nextGoals: goals,
+      goalsUpdated: false,
+    };
+  }
+
+  if (Math.abs(allocSum - txTotal) > 0.009) {
+    return {
+      ok: false,
+      error: t("savings.txAlloc.errMustEqualTotal", {
+        sum: allocSum.toFixed(2),
+        total: txTotal.toFixed(2),
+      }),
+      nextSavings: savingsData,
+      nextGoals: goals,
+      goalsUpdated: false,
+    };
+  }
+
+  const oldAllocs = getTransactionAllocations(tx, goals);
+  const oldByGoal = sumAllocationsByGoalId(oldAllocs);
+  const newByGoal = sumAllocationsByGoalId(normalized);
+  const sign = tx.type === "expense" ? -1 : 1;
+
+  const allGoalIds = new Set([...Array.from(oldByGoal.keys()), ...Array.from(newByGoal.keys())]);
+  let goalsUpdated = false;
+  const nowIso = new Date().toISOString();
+
+  const nextGoals = goals.map((g) => {
+    if (!allGoalIds.has(g.id)) return g;
+    const oldAmt = oldByGoal.get(g.id) || 0;
+    const newAmt = newByGoal.get(g.id) || 0;
+    const delta = roundCurrency((newAmt - oldAmt) * sign);
+    if (Math.abs(delta) <= 0.001) return g;
+    goalsUpdated = true;
+    return {
+      ...g,
+      allocatedAmount: roundCurrency(Math.max(0, g.allocatedAmount + delta)),
+      updatedAt: nowIso,
+    };
+  });
+
+  const nextSavings = savingsData.map((item) =>
+    item.id === txId
+      ? {
+          ...item,
+          allocations: normalized,
+        }
+      : item
+  );
+
+  return {
+    ok: true,
+    nextSavings,
+    nextGoals,
+    goalsUpdated,
+  };
+}
+
+export function deleteSavingsTransactionWithAllocations(
+  savingsData: IncomeItem[],
+  goals: SavingsGoal[],
+  txId: string
+): {
+  nextSavings: IncomeItem[];
+  nextGoals: SavingsGoal[];
+  goalsUpdated: boolean;
+} {
+  const tx = savingsData.find((item) => item.id === txId);
+  if (!tx) {
+    return { nextSavings: savingsData, nextGoals: goals, goalsUpdated: false };
+  }
+
+  const allocs = getTransactionAllocations(tx, goals);
+  const byGoal = sumAllocationsByGoalId(allocs);
+  const sign = tx.type === "expense" ? 1 : -1;
+  const nowIso = new Date().toISOString();
+  let goalsUpdated = false;
+
+  const nextGoals = goals.map((g) => {
+    const amt = byGoal.get(g.id);
+    if (!amt || amt <= 0) return g;
+    goalsUpdated = true;
+    return {
+      ...g,
+      allocatedAmount: roundCurrency(Math.max(0, g.allocatedAmount + sign * amt)),
+      updatedAt: nowIso,
+    };
+  });
+
+  const nextSavings = savingsData.filter((item) => item.id !== txId);
+  return { nextSavings, nextGoals, goalsUpdated };
+}
+
+export function deleteSpecificTransactionAllocations(
+  savingsData: IncomeItem[],
+  goals: SavingsGoal[],
+  txId: string,
+  allocationIdsToDelete: string[]
+): {
+  nextSavings: IncomeItem[];
+  nextGoals: SavingsGoal[];
+  goalsUpdated: boolean;
+  transactionDeleted: boolean;
+} {
+  const tx = savingsData.find((item) => item.id === txId);
+  if (!tx) {
+    return {
+      nextSavings: savingsData,
+      nextGoals: goals,
+      goalsUpdated: false,
+      transactionDeleted: false,
+    };
+  }
+
+  const idSet = new Set(allocationIdsToDelete);
+  const currentAllocs = getTransactionAllocations(tx, goals);
+  const toDelete = currentAllocs.filter((a) => idSet.has(a.id));
+  const remaining = currentAllocs.filter((a) => !idSet.has(a.id));
+
+  if (toDelete.length === 0) {
+    return {
+      nextSavings: savingsData,
+      nextGoals: goals,
+      goalsUpdated: false,
+      transactionDeleted: false,
+    };
+  }
+
+  if (remaining.length === 0) {
+    const fullRes = deleteSavingsTransactionWithAllocations(savingsData, goals, txId);
+    return {
+      ...fullRes,
+      transactionDeleted: true,
+    };
+  }
+
+  const removedByGoal = sumAllocationsByGoalId(toDelete);
+  const sign = tx.type === "expense" ? 1 : -1;
+  const nowIso = new Date().toISOString();
+  let goalsUpdated = false;
+
+  const nextGoals = goals.map((g) => {
+    const amt = removedByGoal.get(g.id);
+    if (!amt || amt <= 0) return g;
+    goalsUpdated = true;
+    return {
+      ...g,
+      allocatedAmount: roundCurrency(Math.max(0, g.allocatedAmount + sign * amt)),
+      updatedAt: nowIso,
+    };
+  });
+
+  const nextAmount = roundCurrency(
+    remaining.reduce((sum, entry) => sum + entry.amount, 0)
+  );
+
+  if (nextAmount <= 0) {
+    return {
+      nextSavings: savingsData.filter((item) => item.id !== txId),
+      nextGoals,
+      goalsUpdated,
+      transactionDeleted: true,
+    };
+  }
+
+  const nextSavings = savingsData.map((item) =>
+    item.id === txId
+      ? {
+          ...item,
+          amount: nextAmount,
+          allocations: remaining,
+        }
+      : item
+  );
+
+  return {
+    nextSavings,
+    nextGoals,
+    goalsUpdated,
+    transactionDeleted: false,
+  };
+}
+
+/**
+ * Keeps transaction-level allocations synchronized when user moves money
+ * from Unallocated Savings into a Goal / Emergency Fund via goal cards.
+ */
+export function syncTransactionsOnGoalAllocate(
+  savingsData: IncomeItem[],
+  goal: Pick<SavingsGoal, "id" | "name" | "isEmergencyFund">,
+  amount: number
+): IncomeItem[] {
+  let remaining = roundCurrency(Number(amount) || 0);
+  if (remaining <= 0 || savingsData.length === 0) return savingsData;
+
+  const targetType = goal.isEmergencyFund ? "emergency" : "goal";
+  const next = savingsData.map((tx) => ({
+    ...tx,
+    allocations: tx.allocations ? tx.allocations.map((a) => ({ ...a })) : undefined,
+  }));
+
+  const depositIndices = next
+    .map((tx, idx) => ({ tx, idx }))
+    .filter(({ tx }) => tx.type !== "expense" && Number(tx.amount) > 0)
+    .sort((a, b) => {
+      const ta = a.tx.timestamp || new Date(a.tx.date).getTime() || 0;
+      const tb = b.tx.timestamp || new Date(b.tx.date).getTime() || 0;
+      return ta - tb;
+    });
+
+  for (const { idx } of depositIndices) {
+    if (remaining <= 0.005) break;
+    const tx = next[idx];
+    const allocs =
+      Array.isArray(tx.allocations) && tx.allocations.length > 0
+        ? tx.allocations
+        : buildSingleTransactionAllocations(tx.amount, null);
+
+    const unalloc = allocs.find((a) => a.targetType === "unallocated" && a.amount > 0);
+    if (!unalloc) {
+      tx.allocations = allocs;
+      continue;
+    }
+
+    const move = roundCurrency(Math.min(remaining, unalloc.amount));
+    if (move <= 0) continue;
+
+    unalloc.amount = roundCurrency(unalloc.amount - move);
+    const filtered = allocs.filter((a) => a.amount > 0.005);
+    const existingGoalEntry = filtered.find((a) => a.goalId === goal.id);
+    if (existingGoalEntry) {
+      existingGoalEntry.amount = roundCurrency(existingGoalEntry.amount + move);
+    } else {
+      filtered.push({
+        id: makeAllocationId(),
+        targetType,
+        goalId: goal.id,
+        label: goal.name,
+        amount: move,
+      });
+    }
+
+    tx.allocations = filtered;
+    remaining = roundCurrency(remaining - move);
+  }
+
+  return next;
+}
+
+/**
+ * Keeps transaction-level allocations synchronized when user withdraws or releases
+ * funds from a Goal / Emergency Fund back to Unallocated Savings.
+ */
+export function syncTransactionsOnGoalRelease(
+  savingsData: IncomeItem[],
+  goalId: string,
+  amount?: number
+): IncomeItem[] {
+  let remaining =
+    amount === undefined ? Number.POSITIVE_INFINITY : roundCurrency(Number(amount) || 0);
+  if (remaining <= 0 || !goalId || savingsData.length === 0) return savingsData;
+
+  let changed = false;
+  const next = savingsData.map((tx) => ({
+    ...tx,
+    allocations: tx.allocations ? tx.allocations.map((a) => ({ ...a })) : undefined,
+  }));
+
+  for (let i = next.length - 1; i >= 0; i--) {
+    if (remaining <= 0.005) break;
+    const tx = next[i];
+    if (tx.type === "expense" || !Array.isArray(tx.allocations)) continue;
+
+    const entry = tx.allocations.find((a) => a.goalId === goalId && a.amount > 0);
+    if (!entry) continue;
+
+    const release = roundCurrency(Math.min(remaining, entry.amount));
+    if (release <= 0) continue;
+
+    changed = true;
+    entry.amount = roundCurrency(entry.amount - release);
+    const filtered = tx.allocations.filter((a) => a.amount > 0.005);
+    const unalloc = filtered.find((a) => a.targetType === "unallocated");
+    if (unalloc) {
+      unalloc.amount = roundCurrency(unalloc.amount + release);
+    } else {
+      filtered.push({
+        id: makeAllocationId(),
+        targetType: "unallocated",
+        label: UNALLOCATED_DEFAULT_LABEL,
+        amount: release,
+      });
+    }
+
+    tx.allocations = filtered;
+    if (Number.isFinite(remaining)) {
+      remaining = roundCurrency(remaining - release);
+    }
+  }
+
+  return changed ? next : savingsData;
 }
 

@@ -1307,6 +1307,44 @@ export const en: TranslationShape<TranslationSchema> = {
     historyEmpty: "No savings transactions recorded yet.",
     depositType: "Deposit",
     withdrawalType: "Withdrawal",
+    detailsBtn: "Details",
+    editBtn: "Edit",
+    txAlloc: {
+      errExceedsTotal:
+        "Allocation sum (€{sum}) exceeds transaction total (€{total}).",
+      errMustEqualTotal:
+        "Allocation sum (€{sum}) must equal transaction total (€{total}).",
+      detailsModalTitle: "Transaction Details",
+      transactionSection: "Transaction",
+      breakdownSection: "Allocation Breakdown",
+      totalLabel: "Total",
+      editAllocationsBtn: "Edit allocations",
+      editModalTitle: "Edit Allocations",
+      txTotalLabel: "Transaction total",
+      allocSumLabel: "Allocation sum",
+      remainingDiffLabel: "Difference",
+      addTargetLabel: "Add target",
+      addTargetPlaceholder: "Choose target...",
+      addTargetBtn: "Add",
+      fillRemainderBtn: "To Unallocated",
+      removeEntryTooltip: "Remove",
+      withdrawalBadge: "Withdrawal",
+      deleteChoiceTitle: "What would you like to delete?",
+      deleteWholeOptionTitle: "Delete entire transaction",
+      deleteWholeOptionDesc:
+        "Removes the entire transaction, reverses all goal allocations, and reduces total savings by €{amount}.",
+      deleteSpecificOptionTitle: "Delete specific allocation",
+      deleteSpecificOptionDesc:
+        "Select which entries to remove. The remaining amount stays in the transaction.",
+      selectEntriesHint: "Select one or more allocations to delete:",
+      previewAfterDelete: "After deletion: €{before} → €{after}",
+      previewWillDeleteWhole:
+        "All allocations selected — the entire transaction will be deleted.",
+      selectAtLeastOneError:
+        "Please select at least one allocation to delete.",
+      confirmDeleteBtn: "Confirm Delete",
+      allocCountBadge: "{count} allocations",
+    },
     errors: {
       emptyGoalName: "Please enter a goal name.",
       invalidTargetAmount: "Target amount must be greater than 0.",
@@ -1921,14 +1959,22 @@ export const en: TranslationShape<TranslationSchema> = {
     exportJsonBtn: "Export Backup (JSON)",
     exportExcelBtn: "Export Excel (.xlsx)",
     importCardTitle: "Import Backup",
-    importCardSub: "Restore data from a saved backup file",
+    importCardSub: "Restore data from a saved JSON or Excel (.xlsx) file",
     importCardDesc:
-      "Select a previously downloaded backup file. Before changes are saved, you will see a preview and choose whether to merge or replace your data.",
+      "Select a previously downloaded JSON backup or filled Excel (.xlsx) workbook. Before changes are saved, you will see a preview and choose whether to merge or replace your data.",
     dropzoneClick: "Click here to choose a file",
-    dropzoneSupports: "Supports {appName} backup files (.json)",
+    dropzoneSupports: "Supports {appName} backup (.json) and Excel (.xlsx) files",
     importSafetyBanner:
       "Accidental loss protection: preview records before restoring.",
     importJsonBtn: "Import Backup (JSON)",
+    importExcelBtn: "Import from Excel (.xlsx)",
+    downloadTemplateBtn: "Download Excel Template",
+    downloadTemplateSuccess:
+      "Excel template \"{filename}\" downloaded successfully (sheets: Expenses, Incomes, Savings, Budgets).",
+    downloadTemplateErr:
+      "An error occurred while generating the Excel template: {error}",
+    excelImportUnsupportedErr:
+      "Please select a valid .json or .xlsx file.",
     previewModal: {
       title: "Preview Backup Before Importing",
       backupDate: "Backup Date",
@@ -2445,5 +2491,21 @@ export const en: TranslationShape<TranslationSchema> = {
       "All data was replaced from backup successfully ({months} months, {savings} savings records, {electricity} electricity bills).",
     mergeSuccess:
       "Data merged successfully! Total {months} months, {savings} savings records, and {electricity} electricity bills.",
+    excelInvalidArchive:
+      "Invalid or corrupted Excel (.xlsx) file. The archive could not be read.",
+    excelEmptyWorkbook:
+      "The Excel workbook is empty and contains no worksheets.",
+    excelInvalidSheetName:
+      "Invalid sheet name: \"{sheet}\". Supported sheets: {allowed}.",
+    excelMissingColumn:
+      "Missing required column: {column} (sheet \"{sheet}\").",
+    excelInvalidDate:
+      "Invalid date format in sheet \"{sheet}\", row {row}: \"{value}\". Use YYYY-MM-DD or DD.MM.YYYY.",
+    excelInvalidAmount:
+      "Invalid amount in sheet \"{sheet}\", row {row}: \"{value}\".",
+    excelMissingCategory:
+      "Missing category in sheet \"{sheet}\", row {row}.",
+    excelNoDataRows:
+      "The Excel workbook does not contain any data rows to import.",
   },
 };

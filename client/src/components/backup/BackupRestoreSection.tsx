@@ -26,6 +26,10 @@ import {
   gatherApplicationData,
 } from "@/utils/backupRestore";
 import { exportExcelWorkbook } from "@/utils/excelExport";
+import {
+  downloadExcelTemplate,
+  validateAndParseExcelBuffer,
+} from "@/utils/excelImport";
 import { useCloudSync } from "@/utils/cloudSyncContext";
 import { BackupData } from "@/types";
 import { GoogleAuthCard } from "@/components/auth/GoogleAuthCard";
@@ -53,6 +57,8 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
 
   // File import state
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const excelFileInputRef = useRef<HTMLInputElement>(null);
+  const dropzoneInputRef = useRef<HTMLInputElement>(null);
   const [selectedFileName, setSelectedFileName] = useState<string>("");
   const [selectedFileSize, setSelectedFileSize] = useState<string>("");
   const [pendingBackup, setPendingBackup] = useState<BackupData | null>(null);
@@ -146,49 +152,147 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
     }
   };
 
-  // Handle File Selection for Import Backup (JSON)
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // Download Excel Template (.xlsx)
+  const handleDownloadExcelTemplate = () => {
     setErrorMessage(null);
     setSuccessMessage(null);
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
+    try {
+      const { filename } = downloadExcelTemplate();
+      setSuccessMessage(
+        t("backup.downloadTemplateSuccess", { filename })
+      );
+      setTimeout(() => setSuccessMessage(null), 8000);
+    } catch (err: any) {
+      setErrorMessage(
+        t("backup.downloadTemplateErr", {
+          error: err?.message || t("backup.unknownErr"),
+        })
+      );
+    }
+  };
 
-    const file = files[0];
+  const resetFileInputs = () => {
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (excelFileInputRef.current) excelFileInputRef.current.value = "";
+    if (dropzoneInputRef.current) dropzoneInputRef.current.value = "";
+  };
+
+  // Process selected JSON or Excel (.xlsx) file
+  const processSelectedFile = (file: File, expectedType?: "json" | "xlsx") => {
+    setErrorMessage(null);
+    setSuccessMessage(null);
     setSelectedFileName(file.name);
     setSelectedFileSize((file.size / 1024).toFixed(1) + " KB");
 
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const content = event.target?.result as string;
-      const result = validateAndParseBackupFile(content);
+    const lowerName = file.name.toLowerCase();
+    const isExcel =
+      lowerName.endsWith(".xlsx") ||
+      file.type ===
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const isJson =
+      lowerName.endsWith(".json") || file.type === "application/json";
 
-      if (!result.isValid || !result.backup) {
-        setErrorMessage(result.errorMessage || t("backup.fileValidationErr"));
-        if (fileInputRef.current) fileInputRef.current.value = "";
+    if (expectedType === "xlsx" || (!expectedType && isExcel)) {
+      if (!isExcel) {
+        setErrorMessage(t("backup.excelImportUnsupportedErr"));
+        resetFileInputs();
         return;
       }
 
-      const ownership = validateBackupOwnership(
-        result.backup,
-        user ? { uid: user.uid, email: user.email } : null
-      );
-      if (!ownership.allowed) {
-        setErrorMessage(ownership.reason || t("backup.fileOwnershipErr"));
-        if (fileInputRef.current) fileInputRef.current.value = "";
-        return;
-      }
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const buffer = event.target?.result as ArrayBuffer;
+        const result = validateAndParseExcelBuffer(buffer, currentSnapshot);
 
-      setPendingBackup(result.backup);
-      setImportMode("merge");
-      setConfirmReplaceChecked(false);
-      setIsPreviewOpen(true);
-    };
+        if (!result.isValid || !result.backup) {
+          setErrorMessage(result.errorMessage || t("backup.fileValidationErr"));
+          resetFileInputs();
+          return;
+        }
 
-    reader.onerror = () => {
-      setErrorMessage(t("backup.fileReadErr"));
-    };
+        setPendingBackup(result.backup);
+        setImportMode("merge");
+        setConfirmReplaceChecked(false);
+        setIsPreviewOpen(true);
+      };
 
-    reader.readAsText(file);
+      reader.onerror = () => {
+        setErrorMessage(t("backup.fileReadErr"));
+        resetFileInputs();
+      };
+
+      reader.readAsArrayBuffer(file);
+      return;
+    }
+
+    if (expectedType === "json" || isJson) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const content = event.target?.result as string;
+        const result = validateAndParseBackupFile(content);
+
+        if (!result.isValid || !result.backup) {
+          setErrorMessage(result.errorMessage || t("backup.fileValidationErr"));
+          resetFileInputs();
+          return;
+        }
+
+        const ownership = validateBackupOwnership(
+          result.backup,
+          user ? { uid: user.uid, email: user.email } : null
+        );
+        if (!ownership.allowed) {
+          setErrorMessage(ownership.reason || t("backup.fileOwnershipErr"));
+          resetFileInputs();
+          return;
+        }
+
+        setPendingBackup(result.backup);
+        setImportMode("merge");
+        setConfirmReplaceChecked(false);
+        setIsPreviewOpen(true);
+      };
+
+      reader.onerror = () => {
+        setErrorMessage(t("backup.fileReadErr"));
+        resetFileInputs();
+      };
+
+      reader.readAsText(file);
+      return;
+    }
+
+    setErrorMessage(t("backup.excelImportUnsupportedErr"));
+    resetFileInputs();
+  };
+
+  // Handle File Selection for Import Backup (JSON)
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    processSelectedFile(files[0], "json");
+  };
+
+  // Handle File Selection for Import from Excel (.xlsx)
+  const handleExcelFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    processSelectedFile(files[0], "xlsx");
+  };
+
+  // Handle File Selection from Dropzone (.json or .xlsx)
+  const handleDropzoneFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    processSelectedFile(files[0]);
+  };
+
+  const handleDropzoneDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    processSelectedFile(files[0]);
   };
 
   // Execute Import after user confirmation
@@ -204,7 +308,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
       const result = applyBackup(pendingBackup, importMode);
       setIsPreviewOpen(false);
       setPendingBackup(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      resetFileInputs();
 
       refreshSnapshot();
 
@@ -353,7 +457,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
               {t("backup.importCardDesc")}
             </p>
 
-            {/* Hidden real file input */}
+            {/* Hidden real file inputs */}
             <input
               type="file"
               ref={fileInputRef}
@@ -361,10 +465,29 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
               onChange={handleFileChange}
               className="hidden"
             />
+            <input
+              type="file"
+              ref={excelFileInputRef}
+              accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              onChange={handleExcelFileChange}
+              className="hidden"
+            />
+            <input
+              type="file"
+              ref={dropzoneInputRef}
+              accept=".json,.xlsx,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              onChange={handleDropzoneFileChange}
+              className="hidden"
+            />
 
             {/* Drop / Click Box */}
             <div
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => dropzoneInputRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onDrop={handleDropzoneDrop}
               className="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-indigo-50/30 dark:hover:bg-indigo-950/30 rounded-xl p-5 text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-2 group"
             >
               <div className="p-3 bg-white dark:bg-slate-800 rounded-full shadow-sm group-hover:scale-110 transition-transform text-indigo-600 dark:text-indigo-400">
@@ -386,13 +509,32 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
             </div>
           </div>
 
-          <div className="pt-6 mt-6 border-t border-slate-100 dark:border-slate-800">
+          <div className="pt-6 mt-6 border-t border-slate-100 dark:border-slate-800 flex flex-col gap-2.5">
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium text-sm shadow-md transition-all cursor-pointer"
+              >
+                <Upload className="w-4 h-4 shrink-0" />
+                <span>{t("backup.importJsonBtn")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => excelFileInputRef.current?.click()}
+                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-medium text-sm shadow-md transition-all cursor-pointer"
+              >
+                <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                <span>{t("backup.importExcelBtn")}</span>
+              </button>
+            </div>
             <button
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium text-sm shadow-md transition-all"
+              type="button"
+              onClick={handleDownloadExcelTemplate}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 border border-emerald-200 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 rounded-xl font-medium text-sm transition-all cursor-pointer"
             >
-              <Upload className="w-4 h-4" />
-              <span>{t("backup.importJsonBtn")}</span>
+              <Download className="w-4 h-4 shrink-0" />
+              <span>{t("backup.downloadTemplateBtn")}</span>
             </button>
           </div>
         </div>

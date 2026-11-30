@@ -23,6 +23,8 @@ import {
   loadSavingsGoals,
   SAVINGS_GOALS_UPDATED_EVENT,
   saveSavingsGoals,
+  syncTransactionsOnGoalAllocate,
+  syncTransactionsOnGoalRelease,
   unarchiveSavingsGoal,
   updateSavingsGoalDetails,
   withdrawFromSavingsGoal,
@@ -38,6 +40,7 @@ const STORAGE_BASE_SAVINGS_GOAL_CARD_ORDER = "SavingsGoalCardOrder";
 interface SavingsGoalsSectionProps {
   savingsData: IncomeItem[];
   monthlyData: Record<string, MonthlyRecord>;
+  onUpdateSavings?: (incomes: IncomeItem[]) => void;
   onTriggerSync?: () => void;
 }
 
@@ -46,6 +49,7 @@ type FundActionMode = "allocate" | "withdraw";
 export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
   savingsData,
   monthlyData,
+  onUpdateSavings,
   onTriggerSync,
 }) => {
   const { t, language } = useI18n();
@@ -170,8 +174,12 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
       return;
     }
     const deletedId = deleteGoalTarget.id;
+    const allocatedAmt = deleteGoalTarget.allocatedAmount;
     const prevIdx = orderedRegularGoals.findIndex((g) => g.id === deletedId);
     persistGoals(deleteSavingsGoalPermanently(goals, deletedId));
+    if (allocatedAmt > 0 && onUpdateSavings) {
+      onUpdateSavings(syncTransactionsOnGoalRelease(savingsData, deletedId, allocatedAmt));
+    }
 
     const nextOrder = cardOrderIds.filter((oid) => oid !== deletedId);
     if (nextOrder.length !== cardOrderIds.length) {
@@ -258,8 +266,15 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
     }
     persistGoals(res.goals);
     const createdGoal = res.goals[res.goals.length - 1];
-    if (createdGoal && !createdGoal.isEmergencyFund) {
-      setActiveGoalId(createdGoal.id);
+    if (createdGoal) {
+      if (parsedInitial > 0 && onUpdateSavings) {
+        onUpdateSavings(
+          syncTransactionsOnGoalAllocate(savingsData, createdGoal, parsedInitial)
+        );
+      }
+      if (!createdGoal.isEmergencyFund) {
+        setActiveGoalId(createdGoal.id);
+      }
     }
     setIsGoalModalOpen(false);
   };
@@ -292,6 +307,11 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
         return;
       }
       persistGoals(res.goals);
+      if (onUpdateSavings) {
+        onUpdateSavings(
+          syncTransactionsOnGoalAllocate(savingsData, fundModal.goal, parsed)
+        );
+      }
       setFundModal(null);
     } else {
       const res = withdrawFromSavingsGoal(goals, fundModal.goal.id, parsed);
@@ -300,6 +320,11 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
         return;
       }
       persistGoals(res.goals);
+      if (onUpdateSavings) {
+        onUpdateSavings(
+          syncTransactionsOnGoalRelease(savingsData, fundModal.goal.id, parsed)
+        );
+      }
       setFundModal(null);
     }
   };
@@ -750,7 +775,14 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
                   {!ag.isEmergencyFund && (
                     <button
                       type="button"
-                      onClick={() => persistGoals(deleteSavingsGoalPermanently(goals, ag.id))}
+                      onClick={() => {
+                        persistGoals(deleteSavingsGoalPermanently(goals, ag.id));
+                        if (ag.allocatedAmount > 0 && onUpdateSavings) {
+                          onUpdateSavings(
+                            syncTransactionsOnGoalRelease(savingsData, ag.id, ag.allocatedAmount)
+                          );
+                        }
+                      }}
                       className="p-1.5 text-slate-400 hover:text-red-500 rounded-lg hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
                       title={t("savings.deleteForeverTooltip")}
                     >

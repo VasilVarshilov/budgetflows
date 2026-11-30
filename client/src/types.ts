@@ -150,10 +150,21 @@ export interface SavingsGoal {
 
 export type RecurrenceFrequency = 'monthly' | 'weekly' | 'yearly';
 
+export type SavingsAllocationTargetType = 'goal' | 'emergency' | 'unallocated';
+
+export interface SavingsAllocationEntry {
+  id: string;
+  targetType: SavingsAllocationTargetType;
+  goalId?: string;
+  label: string;
+  amount: number;
+}
+
 export interface IncomeItem extends ExpenseItem {
   type?: 'income' | 'expense'; // 'income' adds to savings/income, 'expense' subtracts from savings
   frequency?: RecurrenceFrequency;
   recurringTemplateId?: string;
+  allocations?: SavingsAllocationEntry[];
 }
 
 export interface OpenRecordTarget {

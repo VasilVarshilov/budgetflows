@@ -1328,6 +1328,44 @@ export const es: TranslationShape<TranslationSchema> = {
     historyEmpty: "Aún no hay transacciones de ahorro registradas.",
     depositType: "Ingreso",
     withdrawalType: "Retiro",
+    detailsBtn: "Detalles",
+    editBtn: "Editar",
+    txAlloc: {
+      errExceedsTotal:
+        "La suma de asignaciones (€{sum}) supera el total de la transacción (€{total}).",
+      errMustEqualTotal:
+        "La suma de asignaciones (€{sum}) debe ser igual al total de la transacción (€{total}).",
+      detailsModalTitle: "Detalles de la transacción",
+      transactionSection: "Transacción",
+      breakdownSection: "Desglose de asignación",
+      totalLabel: "Total",
+      editAllocationsBtn: "Editar asignaciones",
+      editModalTitle: "Editar asignaciones",
+      txTotalLabel: "Total de transacción",
+      allocSumLabel: "Suma asignada",
+      remainingDiffLabel: "Diferencia",
+      addTargetLabel: "Añadir destino",
+      addTargetPlaceholder: "Elegir destino...",
+      addTargetBtn: "Añadir",
+      fillRemainderBtn: "A Sin asignar",
+      removeEntryTooltip: "Quitar",
+      withdrawalBadge: "Retiro",
+      deleteChoiceTitle: "¿Qué deseas eliminar?",
+      deleteWholeOptionTitle: "Eliminar toda la transacción",
+      deleteWholeOptionDesc:
+        "Elimina toda la transacción, revierte todas las asignaciones de metas y reduce los ahorros totales en €{amount}.",
+      deleteSpecificOptionTitle: "Eliminar asignación específica",
+      deleteSpecificOptionDesc:
+        "Selecciona qué partes eliminar. El importe restante se conserva en la transacción.",
+      selectEntriesHint: "Selecciona una o más asignaciones para eliminar:",
+      previewAfterDelete: "Después de eliminar: €{before} → €{after}",
+      previewWillDeleteWhole:
+        "Todas las asignaciones seleccionadas — se eliminará toda la transacción.",
+      selectAtLeastOneError:
+        "Selecciona al menos una asignación para eliminar.",
+      confirmDeleteBtn: "Confirmar eliminación",
+      allocCountBadge: "{count} asignaciones",
+    },
     errors: {
       emptyGoalName: "Introduce un nombre para la meta.",
       invalidTargetAmount: "El importe objetivo debe ser mayor que 0.",
@@ -1960,14 +1998,22 @@ export const es: TranslationShape<TranslationSchema> = {
     exportJsonBtn: "Exportar copia (JSON)",
     exportExcelBtn: "Exportar Excel (.xlsx)",
     importCardTitle: "Importar copia",
-    importCardSub: "Restaura datos desde un archivo de copia guardado",
+    importCardSub: "Restaura datos desde un archivo JSON o Excel (.xlsx) guardado",
     importCardDesc:
-      "Selecciona un archivo de copia descargado anteriormente. Antes de guardar cambios, verás una vista previa para elegir si combinar o reemplazar tus datos.",
+      "Selecciona una copia JSON descargada anteriormente o un libro Excel (.xlsx) completado. Antes de guardar cambios, verás una vista previa para elegir si combinar o reemplazar tus datos.",
     dropzoneClick: "Haz clic aquí para elegir un archivo",
-    dropzoneSupports: "Admite archivos de copia de {appName} (.json)",
+    dropzoneSupports: "Admite archivos de copia de {appName} (.json) y Excel (.xlsx)",
     importSafetyBanner:
       "Protección ante pérdida accidental: revisa los registros antes de restaurar.",
     importJsonBtn: "Importar copia (JSON)",
+    importExcelBtn: "Importar desde Excel (.xlsx)",
+    downloadTemplateBtn: "Descargar plantilla Excel",
+    downloadTemplateSuccess:
+      "Plantilla Excel \"{filename}\" descargada correctamente (hojas: Expenses, Incomes, Savings, Budgets).",
+    downloadTemplateErr:
+      "Error al generar la plantilla Excel: {error}",
+    excelImportUnsupportedErr:
+      "Por favor, selecciona un archivo .json o .xlsx válido.",
     previewModal: {
       title: "Vista previa de la copia antes de importar",
       backupDate: "Fecha de la copia",
@@ -2518,5 +2564,21 @@ export const es: TranslationShape<TranslationSchema> = {
       "Todos los datos se reemplazaron desde la copia correctamente ({months} meses, {savings} registros de ahorro, {electricity} facturas de luz).",
     mergeSuccess:
       "¡Datos combinados correctamente! Total: {months} meses, {savings} registros de ahorro y {electricity} facturas de luz.",
+    excelInvalidArchive:
+      "Archivo Excel (.xlsx) no válido o dañado. No se pudo leer el archivo.",
+    excelEmptyWorkbook:
+      "El libro Excel está vacío y no contiene hojas de cálculo.",
+    excelInvalidSheetName:
+      "Nombre de hoja no válido: \"{sheet}\". Hojas compatibles: {allowed}.",
+    excelMissingColumn:
+      "Falta la columna obligatoria: {column} (hoja \"{sheet}\").",
+    excelInvalidDate:
+      "Formato de fecha no válido en la hoja \"{sheet}\", fila {row}: \"{value}\". Usa YYYY-MM-DD o DD.MM.AAAA.",
+    excelInvalidAmount:
+      "Importe no válido en la hoja \"{sheet}\", fila {row}: \"{value}\".",
+    excelMissingCategory:
+      "Falta la categoría en la hoja \"{sheet}\", fila {row}.",
+    excelNoDataRows:
+      "El libro Excel no contiene filas de datos para importar.",
   },
 };

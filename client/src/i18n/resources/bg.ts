@@ -1305,6 +1305,44 @@ export const bg = {
     historyEmpty: "Все още няма записани операции по спестяванията.",
     depositType: "Вноска",
     withdrawalType: "Теглене",
+    detailsBtn: "Детайли",
+    editBtn: "Редактирай",
+    txAlloc: {
+      errExceedsTotal:
+        "Сборът на разпределенията (€{sum}) надвишава сумата на транзакцията (€{total}).",
+      errMustEqualTotal:
+        "Сборът на разпределенията (€{sum}) трябва да е точно равен на сумата на транзакцията (€{total}).",
+      detailsModalTitle: "Детайли на транзакцията",
+      transactionSection: "Транзакция",
+      breakdownSection: "Разпределение",
+      totalLabel: "Общо",
+      editAllocationsBtn: "Редактирай разпределението",
+      editModalTitle: "Редактиране на разпределението",
+      txTotalLabel: "Сума на транзакцията",
+      allocSumLabel: "Сбор на разпределенията",
+      remainingDiffLabel: "Разлика",
+      addTargetLabel: "Добави цел или категория",
+      addTargetPlaceholder: "Изберете цел...",
+      addTargetBtn: "Добави",
+      fillRemainderBtn: "В Неразпределени",
+      removeEntryTooltip: "Премахни",
+      withdrawalBadge: "Теглене",
+      deleteChoiceTitle: "Какво желаете да изтриете?",
+      deleteWholeOptionTitle: "Изтрий цялата транзакция",
+      deleteWholeOptionDesc:
+        "Премахва цялата транзакция, обръща всички разпределения по цели и намалява общите спестявания с €{amount}.",
+      deleteSpecificOptionTitle: "Изтрий конкретно разпределение",
+      deleteSpecificOptionDesc:
+        "Изберете кои части да премахнете. Останалата сума се запазва в транзакцията.",
+      selectEntriesHint: "Изберете едно или повече разпределения за изтриване:",
+      previewAfterDelete: "След изтриване: €{before} → €{after}",
+      previewWillDeleteWhole:
+        "Всички разпределения са избрани — цялата транзакция ще бъде изтрита.",
+      selectAtLeastOneError:
+        "Моля, изберете поне едно разпределение за изтриване.",
+      confirmDeleteBtn: "Потвърди изтриването",
+      allocCountBadge: "{count} разпределения",
+    },
     errors: {
       emptyGoalName: "Моля, въведете име на целта.",
       invalidTargetAmount: "Целевата сума трябва да е по-голяма от 0.",
@@ -1917,14 +1955,22 @@ export const bg = {
     exportJsonBtn: "Експорт архив (JSON)",
     exportExcelBtn: "Експорт Excel (.xlsx)",
     importCardTitle: "Импорт на архив",
-    importCardSub: "Възстановяване на данни от запазен архивен файл",
+    importCardSub: "Възстановяване на данни от запазен JSON или Excel (.xlsx) файл",
     importCardDesc:
-      "Изберете предварително изтеглен файл с архив. Преди да се запишат промените, ще видите преглед и ще изберете дали да обедините или замените данните.",
+      "Изберете предварително изтеглен JSON архив или попълнен Excel (.xlsx) файл. Преди да се запишат промените, ще видите преглед и ще изберете дали да обедините или замените данните.",
     dropzoneClick: "Кликнете тук за избор на файл",
-    dropzoneSupports: "Поддържа файлове с архив на {appName} (.json)",
+    dropzoneSupports: "Поддържа архивни файлове на {appName} (.json) и Excel (.xlsx)",
     importSafetyBanner:
       "Защита от случайна загуба: преглед на записите преди възстановяване.",
     importJsonBtn: "Импорт на архив (JSON)",
+    importExcelBtn: "Импорт от Excel (.xlsx)",
+    downloadTemplateBtn: "Изтегли Excel шаблон",
+    downloadTemplateSuccess:
+      "Готовият Excel шаблон \"{filename}\" беше изтеглен успешно (листове: Expenses, Incomes, Savings, Budgets).",
+    downloadTemplateErr:
+      "Възникна грешка при генерирането на Excel шаблона: {error}",
+    excelImportUnsupportedErr:
+      "Моля, изберете валиден .json или .xlsx файл.",
     previewModal: {
       title: "Преглед на архив преди импортиране",
       backupDate: "Дата на архива",
@@ -2446,6 +2492,22 @@ export const bg = {
       "Всички данни бяха успешно заменени с архива ({months} месеца, {savings} записа в спестявания, {electricity} сметки за ток).",
     mergeSuccess:
       "Данните бяха успешно обединени! Общо {months} месеца, {savings} спестявания и {electricity} сметки за ток.",
+    excelInvalidArchive:
+      "Невалиден или повреден Excel (.xlsx) файл. Файлът не може да бъде прочетен.",
+    excelEmptyWorkbook:
+      "Excel файлът е празен и не съдържа работни листове.",
+    excelInvalidSheetName:
+      "Невалидно име на лист: „{sheet}“. Поддържани листове: {allowed}.",
+    excelMissingColumn:
+      "Липсва задължителна колона: {column} (лист „{sheet}“).",
+    excelInvalidDate:
+      "Невалиден формат на дата в лист „{sheet}“, ред {row}: „{value}“. Използвайте YYYY-MM-DD или ДД.ММ.ГГГГ.",
+    excelInvalidAmount:
+      "Невалидна сума в лист „{sheet}“, ред {row}: „{value}“.",
+    excelMissingCategory:
+      "Липсва категория в лист „{sheet}“, ред {row}.",
+    excelNoDataRows:
+      "Excel файлът не съдържа редове с данни за импортиране.",
   },
 } as const;
 
