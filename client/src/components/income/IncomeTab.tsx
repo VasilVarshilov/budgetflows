@@ -196,10 +196,45 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
   const [pendingDeleteTemplate, setPendingDeleteTemplate] =
     useState<RecurringIncomeTemplate | null>(null);
 
+  // View Details Modal & Highlight State
+  const [detailsEntry, setDetailsEntry] =
+    useState<FlattenedIncomeEntry | null>(null);
+  const [highlightedIncomeId, setHighlightedIncomeId] = useState<string | null>(
+    null
+  );
+  const highlightTimerRef = useRef<number | null>(null);
+
   // Feedback toast & Upcoming collapse toggle
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [isUpcomingExpanded, setIsUpcomingExpanded] = useState<boolean>(true);
   const lastConsumedTargetNonceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!detailsEntry) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDetailsEntry(null);
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [detailsEntry]);
+
+  const focusHighlightedIncome = (id: string) => {
+    setHighlightedIncomeId(id);
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current);
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedIncomeId((cur) => (cur === id ? null : cur));
+    }, 4500);
+  };
 
   const showToast = (msg: string) => {
     setFeedbackMessage(msg);
@@ -645,10 +680,12 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
     setIsFormOpen(true);
   };
 
-  // Open specific income or recurring template when navigated from Calendar / Dashboard
+  // Open specific income or recurring template when navigated from Calendar / Dashboard / AI Chat
   useEffect(() => {
     if (!pendingRecordTarget || pendingRecordTarget.kind !== "income") return;
     if (lastConsumedTargetNonceRef.current === pendingRecordTarget.nonce) return;
+
+    const isDetailsMode = pendingRecordTarget.mode === "details";
 
     if (
       pendingRecordTarget.recordListType === "template" &&
@@ -660,7 +697,9 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
       if (tpl) {
         lastConsumedTargetNonceRef.current = pendingRecordTarget.nonce;
         setShowRecurringPanel(true);
-        handleOpenEditTemplate(tpl);
+        if (!isDetailsMode) {
+          handleOpenEditTemplate(tpl);
+        }
         onConsumeRecordTarget?.();
       }
       return;
@@ -672,7 +711,21 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
     );
     if (match) {
       lastConsumedTargetNonceRef.current = pendingRecordTarget.nonce;
-      handleOpenEditEntry({ item: match, monthKey: targetMonth });
+      if (isDetailsMode) {
+        setFilters(DEFAULT_INCOME_FILTERS);
+        setIsFormOpen(false);
+        setEditingEntry(null);
+        setEditingTemplateId(null);
+        setDetailsEntry({ item: match, monthKey: targetMonth });
+        focusHighlightedIncome(match.id);
+        setTimeout(() => {
+          document
+            .getElementById(`income-record-${match.id}`)
+            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 80);
+      } else {
+        handleOpenEditEntry({ item: match, monthKey: targetMonth });
+      }
       onConsumeRecordTarget?.();
     }
   }, [
@@ -1703,11 +1756,16 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                   const isCompleted = isRecordCompleted(item);
                   const localizedCategory = translateCategoryName(item.categoryName, language);
 
+                  const isHighlighted = highlightedIncomeId === item.id;
+
                   return (
                     <div
                       key={`${monthKey}_${item.id}`}
-                      className={`rounded-xl border px-3 py-2.5 sm:px-4 sm:py-3 transition-colors ${
-                        isCompleted
+                      id={`income-record-${item.id}`}
+                      className={`rounded-xl border px-3 py-2.5 sm:px-4 sm:py-3 transition-all ${
+                        isHighlighted
+                          ? "bg-emerald-50/45 dark:bg-emerald-950/25 border-emerald-400 dark:border-emerald-500 ring-2 ring-emerald-500 shadow-md"
+                          : isCompleted
                           ? "bg-white dark:bg-slate-900 border-slate-200/85 dark:border-slate-800 hover:border-indigo-200 dark:hover:border-indigo-800/80"
                           : "bg-amber-50/40 dark:bg-amber-950/20 border-amber-300/80 dark:border-amber-800/70"
                       }`}
@@ -1925,11 +1983,16 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                   const isCompleted = isRecordCompleted(item);
                   const localizedCategory = translateCategoryName(item.categoryName, language);
 
+                  const isHighlighted = highlightedIncomeId === item.id;
+
                   return (
                     <div
                       key={`${monthKey}_${item.id}`}
-                      className={`rounded-xl border px-3 py-2.5 sm:px-4 sm:py-3 transition-colors ${
-                        isCompleted
+                      id={`income-record-${item.id}`}
+                      className={`rounded-xl border px-3 py-2.5 sm:px-4 sm:py-3 transition-all ${
+                        isHighlighted
+                          ? "bg-emerald-50/45 dark:bg-emerald-950/25 border-emerald-400 dark:border-emerald-500 ring-2 ring-emerald-500 shadow-md"
+                          : isCompleted
                           ? "bg-white dark:bg-slate-900 border-slate-200/85 dark:border-slate-800 hover:border-emerald-200 dark:hover:border-emerald-800/80"
                           : "bg-amber-50/40 dark:bg-amber-950/20 border-amber-300/80 dark:border-amber-800/70"
                       }`}
@@ -2081,6 +2144,169 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
           </div>
         )}
       </div>
+
+      {/* Income Transaction Details Modal (Read-Only View Mode) */}
+      {detailsEntry && (() => {
+        const { item, monthKey } = detailsEntry;
+        const resolvedDateKey = resolveRecordDateKey(item, monthKey);
+        const formattedDate = formatLocalizedDate(
+          parseLocalDateKey(resolvedDateKey),
+          language
+        );
+        const isCompleted = isRecordCompleted(item);
+        const localizedCategory = translateCategoryName(item.categoryName, language);
+        const repeatText = formatRepeatLabel(item.repeat, item);
+
+        return (
+          <div
+            onClick={() => setDetailsEntry(null)}
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-xs sheet-backdrop-safe modal-backdrop-safe animate-in fade-in duration-150"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col modal-panel-safe sm:max-h-[90dvh]"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="income-details-modal-title"
+            >
+              {/* Header */}
+              <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                <h3
+                  id="income-details-modal-title"
+                  className="text-base sm:text-lg font-bold text-slate-900 dark:text-white min-w-0 flex-1 truncate"
+                >
+                  {t("savings.txAlloc.detailsModalTitle")}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDetailsEntry(null)}
+                  className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  aria-label={t("common.close")}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Read-Only Content */}
+              <div className="p-4 sm:p-5 space-y-4 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
+                <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      <div
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${getCategoryBadgeClasses(
+                          item.categoryColor || "bg-emerald-100 text-emerald-600"
+                        )}`}
+                      >
+                        {renderCategoryIcon(item.categoryIcon, "w-4 h-4")}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-900 dark:text-white text-base truncate">
+                          {localizedCategory}
+                        </p>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                              isCompleted
+                                ? "bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
+                                : "bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800"
+                            }`}
+                          >
+                            {isCompleted ? (
+                              <CheckCircle2 className="w-3 h-3" />
+                            ) : (
+                              <Clock className="w-3 h-3" />
+                            )}
+                            <span>
+                              {isCompleted
+                                ? t("calendar.statusCompleted")
+                                : t("income.plannedBadge")}
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-lg sm:text-xl font-extrabold tabular-nums shrink-0 ${
+                        isCompleted
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-amber-700 dark:text-amber-300"
+                      }`}
+                    >
+                      +€{Number(item.amount).toFixed(2)}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2.5 border-t border-slate-200/70 dark:border-slate-700/70 text-xs">
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">
+                        {t("common.date")}
+                      </span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-100 tabular-nums">
+                        {formattedDate}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">
+                        {t("common.month")}
+                      </span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-100">
+                        {formatLocalizedMonthYear(monthKey, language)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 dark:text-slate-400 block">
+                        {t("recurrence.repeatLabel")}
+                      </span>
+                      <span className="font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1">
+                        <Repeat className="w-3 h-3 text-indigo-500 shrink-0" />
+                        <span>{repeatText}</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {item.note && (
+                  <div className="p-3.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/25 border border-amber-200/70 dark:border-amber-800/60 space-y-1">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 block">
+                      {t("common.note")}
+                    </span>
+                    <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 whitespace-pre-line break-words leading-relaxed">
+                      {item.note}
+                    </p>
+                  </div>
+                )}
+
+                {(item.location?.placeName || item.location?.address) && (
+                  <LocationCard location={item.location} showHeading compact />
+                )}
+              </div>
+
+              {/* Footer: Optional Edit & Close */}
+              <div className="px-4 sm:px-5 py-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = detailsEntry;
+                    setDetailsEntry(null);
+                    handleOpenEditEntry(target);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-colors cursor-pointer"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  <span>{t("common.edit")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailsEntry(null)}
+                  className="px-4 py-2 min-h-[40px] rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                >
+                  {t("common.close")}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Add / Edit Income Modal */}
       {isFormOpen && (

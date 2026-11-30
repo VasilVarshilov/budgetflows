@@ -131,6 +131,9 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
     const match = savingsData.find((tx) => tx.id === pendingRecordTarget.recordId);
     if (match) {
       lastConsumedSavingsTargetNonceRef.current = pendingRecordTarget.nonce;
+      setIsAdding(false);
+      setEditingTx(null);
+      setPendingDeleteTx(null);
       setDetailsTx(match);
       onConsumeRecordTarget?.();
     }

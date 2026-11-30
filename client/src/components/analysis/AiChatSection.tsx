@@ -37,6 +37,7 @@ import {
   translateCategoryName,
 } from "@/i18n/helpers";
 import type { SupportedLanguage } from "@/i18n/types";
+import { AiChatTransactionDetailsModal } from "./AiChatTransactionDetailsModal";
 
 export interface AiChatOpenRecordTarget {
   kind: "fixed" | "additional" | "income" | "savings";
@@ -495,6 +496,8 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   const [menuOpen, setMenuOpen] = useState(false);
   const [uiStates, setUiStates] = useState<Record<string, MessageUiState>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [inspectingTarget, setInspectingTarget] =
+    useState<AiChatOpenRecordTarget | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -832,55 +835,41 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   };
 
   const buildChartRows = (res: AiChatResponse) => {
-    if (res.matchedExpenses.length >= 2) {
-      const grouped: Record<string, { value: number; categoryName: string }> = {};
-      const distinctLabels = new Set(
-        res.matchedExpenses.map((m) => m.merchantOrCategory || m.categoryName)
-      );
-      const groupByMonth = distinctLabels.size === 1;
-
-      res.matchedExpenses.forEach((m) => {
-        const key = groupByMonth
-          ? m.monthKey || m.date || m.merchantOrCategory
-          : m.merchantOrCategory || m.categoryName;
-        if (!grouped[key]) {
-          grouped[key] = { value: 0, categoryName: m.categoryName || key };
-        }
-        grouped[key].value += Math.abs(m.matchedAmount);
-      });
-
-      const rawRows = Object.entries(grouped)
-        .map(([label, info]) => ({
-          label: groupByMonth
-            ? formatLocalizedMonthYear(label, language)
-            : translateCategoryName(label, language),
-          value: parseFloat(info.value.toFixed(2)),
-          color: getCategoryColor(info.categoryName),
-        }))
-        .filter((x) => x.value > 0)
-        .sort((a, b) => b.value - a.value);
-
-      const total = rawRows.reduce((s, r) => s + r.value, 0);
-      return rawRows.slice(0, 8).map((r) => ({
-        ...r,
-        percentage: total > 0 ? parseFloat(((r.value / total) * 100).toFixed(1)) : 0,
-      }));
+    if (res.isZeroMatch || res.matchedExpenses.length === 0) {
+      return [];
     }
 
-    // Fallback: show current month's category breakdown with <3% grouping & stable colors
-    const activeKey = resolveActiveMonthKey(monthlyData, currentMonth);
-    const items = getAllExpensesFromRecord(monthlyData[activeKey]);
-    const prepared = prepareCategoryChartData(
-      items.map((it) => ({ name: it.categoryName, value: it.matchedAmount })),
-      { groupThresholdPercent: 3 }
+    const grouped: Record<string, { value: number; categoryName: string }> = {};
+    const distinctLabels = new Set(
+      res.matchedExpenses.map((m) => m.merchantOrCategory || m.categoryName)
     );
-    return prepared.segments.map((seg) => ({
-      label: seg.isOthersGroup
-        ? t("charts.otherGroup")
-        : translateCategoryName(seg.name, language),
-      value: seg.value,
-      color: seg.color,
-      percentage: seg.percentage,
+    const groupByMonth = distinctLabels.size === 1 && res.matchedExpenses.length >= 2;
+
+    res.matchedExpenses.forEach((m) => {
+      const key = groupByMonth
+        ? m.monthKey || m.date || m.merchantOrCategory
+        : m.merchantOrCategory || m.categoryName;
+      if (!grouped[key]) {
+        grouped[key] = { value: 0, categoryName: m.categoryName || key };
+      }
+      grouped[key].value += Math.abs(m.matchedAmount);
+    });
+
+    const rawRows = Object.entries(grouped)
+      .map(([label, info]) => ({
+        label: groupByMonth
+          ? formatLocalizedMonthYear(label, language)
+          : translateCategoryName(label, language),
+        value: parseFloat(info.value.toFixed(2)),
+        color: getCategoryColor(info.categoryName),
+      }))
+      .filter((x) => x.value > 0)
+      .sort((a, b) => b.value - a.value);
+
+    const total = rawRows.reduce((s, r) => s + r.value, 0);
+    return rawRows.slice(0, 8).map((r) => ({
+      ...r,
+      percentage: total > 0 ? parseFloat(((r.value / total) * 100).toFixed(1)) : 0,
     }));
   };
 
@@ -893,20 +882,9 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
         rows: res.matchedExpenses,
       };
     }
-    if (res.isZeroMatch || res.matchedScope) {
-      return {
-        label: t("ai.chat.allRecordsCount", { count: 0 }),
-        rows: [],
-      };
-    }
-    const activeKey = resolveActiveMonthKey(monthlyData, currentMonth);
-    const monthItems = getAllExpensesFromRecord(monthlyData[activeKey]);
     return {
-      label: t("ai.chat.expensesForPeriodCount", {
-        period: formatLocalizedMonthYear(activeKey, language),
-        count: monthItems.length,
-      }),
-      rows: monthItems,
+      label: t("ai.chat.allRecordsCount", { count: 0 }),
+      rows: [],
     };
   };
 
@@ -1069,7 +1047,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
                           </div>
                         )}
 
-                        <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed mt-2 break-words">
+                        <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed mt-2 break-words whitespace-pre-line">
                           {res?.answer || msg.text}
                         </p>
                       </div>
@@ -1229,20 +1207,18 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
                           ) : (
                             <div className="divide-y divide-slate-200/70 dark:divide-slate-700/60 bg-white dark:bg-slate-900/90 rounded-xl border border-slate-200/80 dark:border-slate-700/70 max-h-72 overflow-y-auto">
                               {recordsBundle.rows.map((item, idx) => {
-                                const recordTarget = onOpenRecord
-                                  ? resolveUnderlyingTransactionTarget(
-                                      item,
-                                      monthlyData,
-                                      globalSavings
-                                    )
-                                  : null;
+                                const recordTarget = resolveUnderlyingTransactionTarget(
+                                  item,
+                                  monthlyData,
+                                  globalSavings
+                                );
 
                                 return (
                                   <div
                                     key={`${item.id}_${idx}`}
                                     onClick={
                                       recordTarget
-                                        ? () => onOpenRecord?.(recordTarget)
+                                        ? () => setInspectingTarget(recordTarget)
                                         : undefined
                                     }
                                     className={`px-3 sm:px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-xs ${
@@ -1288,7 +1264,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
                                           type="button"
                                           onClick={(e) => {
                                             e.stopPropagation();
-                                            onOpenRecord?.(recordTarget);
+                                            setInspectingTarget(recordTarget);
                                           }}
                                           aria-label={`${t("common.details")}: ${translateCategoryName(
                                             item.merchantOrCategory,
@@ -1338,18 +1314,20 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
                           <span>{t("ai.chat.compareLastMonth")}</span>
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => toggleUiFlag(msg.id, "showChart")}
-                          className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer border ${
-                            state.showChart
-                              ? "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800"
-                              : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
-                          }`}
-                        >
-                          <BarChart3 className="w-3.5 h-3.5" />
-                          <span>{t("ai.chat.showChart")}</span>
-                        </button>
+                        {chartRows.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => toggleUiFlag(msg.id, "showChart")}
+                            className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer border ${
+                              state.showChart
+                                ? "bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800"
+                                : "bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            }`}
+                          >
+                            <BarChart3 className="w-3.5 h-3.5" />
+                            <span>{t("ai.chat.showChart")}</span>
+                          </button>
+                        )}
 
                         <button
                           type="button"
@@ -1431,6 +1409,15 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
           </p>
         </div>
       </form>
+
+      {/* In-Place Transaction Details Overlay (preserves exact AI Chat position & context) */}
+      <AiChatTransactionDetailsModal
+        target={inspectingTarget}
+        monthlyData={monthlyData}
+        globalSavings={globalSavings}
+        onClose={() => setInspectingTarget(null)}
+        onEdit={onOpenRecord}
+      />
     </section>
   );
 };
