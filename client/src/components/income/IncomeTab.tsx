@@ -48,7 +48,9 @@ import {
   daysInMonth,
   formatRepeatLabel,
   getItemRecurrenceSchedule,
+  hasRuleOccurrenceInMonth,
   isRepeatingFrequency,
+  isSubMonthlyFrequency,
   markRecurrenceDismissed,
   MONTH_NAMES_FULL_BG,
   normalizeRepeatValue,
@@ -1034,7 +1036,25 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
     };
 
     const existingList = allMonthlyData[targetMonthKey]?.incomes || [];
-    onSaveIncomesForMonth(targetMonthKey, [...existingList, confirmedIncome]);
+    const alreadyExistsInMonth = isSubMonthlyFrequency(template.frequency)
+      ? existingList.some(
+          (item) =>
+            (item.recurrenceSourceId === template.id ||
+              item.recurringTemplateId === template.id) &&
+            (item.recurrenceOccurrenceKey === occurrenceKey ||
+              item.expectedDate === dueDateIso)
+        )
+      : hasRuleOccurrenceInMonth(
+          existingList,
+          template.id,
+          dueDateObj.getFullYear(),
+          dueDateObj.getMonth(),
+          targetMonthKey
+        );
+
+    if (!alreadyExistsInMonth) {
+      onSaveIncomesForMonth(targetMonthKey, [...existingList, confirmedIncome]);
+    }
 
     const updatedTemplates = recurringTemplates.map((tpl) => {
       if (tpl.id !== template.id) return tpl;

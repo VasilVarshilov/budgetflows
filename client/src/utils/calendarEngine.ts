@@ -14,10 +14,14 @@ import {
   advanceOccurrenceDate,
   getDismissedRecurrenceKeys,
   getItemRecurrenceSchedule,
+  getItemRuleIds,
   isRecurringScheduleRoot,
   isRepeatingFrequency,
+  isSubMonthlyFrequency,
+  makeRuleMonthYearKey,
   normalizeRepeatValue,
   parseMonthKeyToYearMonth,
+  resolveItemOccurrenceYearMonth,
 } from "./recurrenceEngine";
 
 export type CalendarEventKind = "expense" | "income";
@@ -248,6 +252,7 @@ export function getCalendarEventsForRange(
   const dismissedKeys = getDismissedRecurrenceKeys();
   const events: CalendarEvent[] = [];
   const materializedOccurrencePairs = new Set<string>();
+  const materializedRuleMonthKeys = new Set<string>();
   const materializedDateCategoryPairs = new Set<string>();
 
   const recurringExpenseRoots: Array<{
@@ -280,6 +285,13 @@ export function getCalendarEventsForRange(
         materializedOccurrencePairs.add(`${item.recurrenceSourceId}::${item.recurrenceOccurrenceKey}`);
       }
       materializedOccurrencePairs.add(`${item.id}::${dateKey}`);
+      const expYm = resolveItemOccurrenceYearMonth(item, monthKey);
+      for (const rId of getItemRuleIds(item)) {
+        materializedOccurrencePairs.add(`${rId}::${dateKey}`);
+        if (expYm) {
+          materializedRuleMonthKeys.add(makeRuleMonthYearKey(rId, expYm.year, expYm.monthIndex));
+        }
+      }
       materializedDateCategoryPairs.add(`expense::${item.categoryName.toLowerCase()}::${dateKey}`);
 
       if (isRecurringScheduleRoot(item)) {
@@ -349,6 +361,13 @@ export function getCalendarEventsForRange(
         materializedOccurrencePairs.add(`${inc.recurrenceSourceId}::${inc.recurrenceOccurrenceKey}`);
       }
       materializedOccurrencePairs.add(`${inc.id}::${dateKey}`);
+      const incYm = resolveItemOccurrenceYearMonth(inc, monthKey);
+      for (const rId of getItemRuleIds(inc)) {
+        materializedOccurrencePairs.add(`${rId}::${dateKey}`);
+        if (incYm) {
+          materializedRuleMonthKeys.add(makeRuleMonthYearKey(rId, incYm.year, incYm.monthIndex));
+        }
+      }
       materializedDateCategoryPairs.add(`income::${inc.categoryName.toLowerCase()}::${dateKey}`);
       if (inc.recurringTemplateId) {
         materializedDateCategoryPairs.add(`tpl::${inc.recurringTemplateId}::${dateKey}`);
@@ -417,9 +436,18 @@ export function getCalendarEventsForRange(
     while (cursor <= rangeEndObj && stepIndex <= 240) {
       const occKey = toLocalDateKey(cursor);
       const pair = `${root.item.id}::${occKey}`;
+      const ruleMonthKey = makeRuleMonthYearKey(root.item.id, cursor.getFullYear(), cursor.getMonth());
+      const alreadyInMonth =
+        !isSubMonthlyFrequency(root.repeat) && materializedRuleMonthKeys.has(ruleMonthKey);
 
-      if (occKey >= rangeStartKey && !materializedOccurrencePairs.has(pair) && !dismissedKeys.has(pair)) {
+      if (
+        occKey >= rangeStartKey &&
+        !alreadyInMonth &&
+        !materializedOccurrencePairs.has(pair) &&
+        !dismissedKeys.has(pair)
+      ) {
         materializedOccurrencePairs.add(pair);
+        materializedRuleMonthKeys.add(ruleMonthKey);
         events.push({
           id: `proj_${root.item.id}_${occKey}`,
           sourceId: root.item.id,
@@ -483,9 +511,18 @@ export function getCalendarEventsForRange(
     while (cursor <= rangeEndObj && stepIndex <= 240) {
       const occKey = toLocalDateKey(cursor);
       const pair = `${root.item.id}::${occKey}`;
+      const ruleMonthKey = makeRuleMonthYearKey(root.item.id, cursor.getFullYear(), cursor.getMonth());
+      const alreadyInMonth =
+        !isSubMonthlyFrequency(root.repeat) && materializedRuleMonthKeys.has(ruleMonthKey);
 
-      if (occKey >= rangeStartKey && !materializedOccurrencePairs.has(pair) && !dismissedKeys.has(pair)) {
+      if (
+        occKey >= rangeStartKey &&
+        !alreadyInMonth &&
+        !materializedOccurrencePairs.has(pair) &&
+        !dismissedKeys.has(pair)
+      ) {
         materializedOccurrencePairs.add(pair);
+        materializedRuleMonthKeys.add(ruleMonthKey);
         events.push({
           id: `proj_${root.item.id}_${occKey}`,
           sourceId: root.item.id,
@@ -548,6 +585,15 @@ export function getCalendarEventsForRange(
       if (materializedDateCategoryPairs.has(`tpl::${tpl.id}::${dateKey}`)) continue;
       if (materializedDateCategoryPairs.has(`income::${tpl.categoryName.toLowerCase()}::${dateKey}`)) {
         continue;
+      }
+      if (tpl.frequency !== "weekly") {
+        const occDateObj = parseLocalDateKey(dateKey);
+        const tplRuleMonthKey = makeRuleMonthYearKey(
+          tpl.id,
+          occDateObj.getFullYear(),
+          occDateObj.getMonth()
+        );
+        if (materializedRuleMonthKeys.has(tplRuleMonthKey)) continue;
       }
 
       events.push({

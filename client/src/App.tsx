@@ -94,6 +94,8 @@ import {
 } from "@/utils/notificationsEngine";
 import {
   generateDueRecurringInstances,
+  hasRuleOccurrenceInMonth,
+  isSubMonthlyFrequency,
   normalizeMonthlyDataConsistency,
   partitionExpensesByRepeat,
   normalizeIncomeByRepeat,
@@ -1053,49 +1055,77 @@ const AppContent: React.FC = () => {
       const nowIso = new Date(nowMs).toISOString();
       const stableIso = dateKeyToStableIso(ev.dateKey);
 
-      if (ev.kind === "income") {
-        const newIncome: IncomeItem = {
-          id: `inc_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
-          categoryId: ev.categoryId,
-          categoryName: ev.categoryName,
-          categoryIcon: ev.categoryIcon,
-          categoryColor: ev.categoryColor,
-          amount: ev.amount,
-          note: ev.note,
-          ...(ev.location ? { location: ev.location } : {}),
-          date: stableIso,
-          expectedDate: ev.dateKey,
-          createdAt: nowIso,
-          timestamp: nowMs,
-          type: "income",
-          repeat: ev.repeat !== "never" ? ev.repeat : "monthly",
-          ...(typeof ev.recurrenceDayOfMonth === "number"
-            ? { recurrenceDayOfMonth: ev.recurrenceDayOfMonth }
-            : {}),
-          ...(typeof ev.recurrenceMonthOfYear === "number"
-            ? { recurrenceMonthOfYear: ev.recurrenceMonthOfYear }
-            : {}),
-          ...(typeof ev.recurrenceDayOfWeek === "number"
-            ? { recurrenceDayOfWeek: ev.recurrenceDayOfWeek }
-            : {}),
-          isRecurring: true,
-          isFixedItem: true,
-          recurringTemplateId: ev.templateId,
-          recurrenceSourceId: ev.recurrenceSourceId || ev.sourceId,
-          recurrenceOccurrenceKey: ev.recurrenceOccurrenceKey || ev.dateKey,
-          completed: true,
-          status: "completed",
-          completedAt: nowIso,
-        };
+      const ruleId = ev.recurrenceSourceId || ev.templateId || ev.sourceId;
+      const evMonthInfo = parseMonthKeyToYearMonth(monthKey);
+      const isSubMonthly = isSubMonthlyFrequency(ev.repeat);
 
-        const updated: MonthlyRecord = {
-          ...existing,
-          incomes: [...(existing.incomes || []), newIncome],
-        };
-        const newData = { ...prev, [monthKey]: updated };
-        monthlyDataRef.current = newData;
-        saveMonthlyToStorage(newData, targetUid);
-        setMonthlyData(newData);
+      if (ev.kind === "income") {
+        const existingIncomes = existing.incomes || [];
+        const alreadyMaterialized =
+          ruleId &&
+          (isSubMonthly
+            ? existingIncomes.some(
+                (item) =>
+                  (item.recurrenceSourceId === ruleId ||
+                    item.recurringTemplateId === ruleId ||
+                    item.id === ruleId) &&
+                  (item.expectedDate === ev.dateKey ||
+                    item.recurrenceOccurrenceKey === (ev.recurrenceOccurrenceKey || ev.dateKey))
+              )
+            : evMonthInfo
+            ? hasRuleOccurrenceInMonth(
+                existingIncomes,
+                ruleId,
+                evMonthInfo.year,
+                evMonthInfo.monthIndex,
+                monthKey
+              )
+            : false);
+
+        if (!alreadyMaterialized) {
+          const newIncome: IncomeItem = {
+            id: `inc_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+            categoryId: ev.categoryId,
+            categoryName: ev.categoryName,
+            categoryIcon: ev.categoryIcon,
+            categoryColor: ev.categoryColor,
+            amount: ev.amount,
+            note: ev.note,
+            ...(ev.location ? { location: ev.location } : {}),
+            date: stableIso,
+            expectedDate: ev.dateKey,
+            createdAt: nowIso,
+            timestamp: nowMs,
+            type: "income",
+            repeat: ev.repeat !== "never" ? ev.repeat : "monthly",
+            ...(typeof ev.recurrenceDayOfMonth === "number"
+              ? { recurrenceDayOfMonth: ev.recurrenceDayOfMonth }
+              : {}),
+            ...(typeof ev.recurrenceMonthOfYear === "number"
+              ? { recurrenceMonthOfYear: ev.recurrenceMonthOfYear }
+              : {}),
+            ...(typeof ev.recurrenceDayOfWeek === "number"
+              ? { recurrenceDayOfWeek: ev.recurrenceDayOfWeek }
+              : {}),
+            isRecurring: true,
+            isFixedItem: true,
+            recurringTemplateId: ev.templateId,
+            recurrenceSourceId: ev.recurrenceSourceId || ev.sourceId,
+            recurrenceOccurrenceKey: ev.recurrenceOccurrenceKey || ev.dateKey,
+            completed: true,
+            status: "completed",
+            completedAt: nowIso,
+          };
+
+          const updated: MonthlyRecord = {
+            ...existing,
+            incomes: [...existingIncomes, newIncome],
+          };
+          const newData = { ...prev, [monthKey]: updated };
+          monthlyDataRef.current = newData;
+          saveMonthlyToStorage(newData, targetUid);
+          setMonthlyData(newData);
+        }
 
         if (ev.templateId && ev.recurrenceOccurrenceKey) {
           const templates = loadRecurringIncomes();

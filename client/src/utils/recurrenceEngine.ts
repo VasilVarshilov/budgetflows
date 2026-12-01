@@ -400,14 +400,22 @@ export function resolveItemRepeat(
 }
 
 /**
- * Only root records (without recurrenceSourceId) with Repeat !== "never" spawn future instances.
- * Child occurrences keep repeat !== "never" for Fixed classification without creating duplicate chains.
+ * Only root records (without recurrenceSourceId or recurringTemplateId) with Repeat !== "never" spawn future instances.
+ * Child occurrences and confirmed RecurringIncomeTemplate occurrences keep repeat !== "never"
+ * for Fixed classification without creating duplicate generator chains.
  */
 export function isRecurringScheduleRoot(
-  item?: Pick<ExpenseItem, "repeat" | "recurrenceSourceId"> | null
+  item?: (Pick<ExpenseItem, "repeat" | "recurrenceSourceId"> & {
+    recurringTemplateId?: string;
+  }) | null
 ): boolean {
-  if (!item || item.recurrenceSourceId) return false;
+  if (!item || item.recurrenceSourceId || item.recurringTemplateId) return false;
   return isRepeatingFrequency(item.repeat);
+}
+
+export function isSubMonthlyFrequency(repeat?: RepeatFrequency | string | null): boolean {
+  const normalized = normalizeRepeatValue(repeat);
+  return normalized === "daily" || normalized === "weekly" || normalized === "biweekly";
 }
 
 type RepeatLabelSource =
@@ -741,7 +749,14 @@ export function normalizeMonthlyDataConsistency(
   Object.entries(monthlyData).forEach(([monthKey, rec]) => {
     if (!rec) return;
     const registerRoot = (item?: ExpenseItem | IncomeItem) => {
-      if (!item || !item.id || item.recurrenceSourceId) return;
+      if (
+        !item ||
+        !item.id ||
+        item.recurrenceSourceId ||
+        (item as IncomeItem).recurringTemplateId
+      ) {
+        return;
+      }
       const r = normalizeRepeatValue(item.repeat);
       if (r !== "never") {
         sourceRepeatById.set(item.id, r);
@@ -1001,6 +1016,90 @@ export interface GenerateRecurringResult {
 
 const MAX_OCCURRENCES_PER_SOURCE = 120;
 
+export function makeRuleMonthYearKey(
+  ruleId: string,
+  year: number,
+  monthIndex: number
+): string {
+  return `${ruleId}::${year}-${String(monthIndex + 1).padStart(2, "0")}`;
+}
+
+export function getItemRuleIds(
+  item?: (Pick<ExpenseItem, "id" | "recurrenceSourceId"> & {
+    recurringTemplateId?: string;
+  }) | null
+): string[] {
+  if (!item) return [];
+  const ids: string[] = [];
+  if (item.recurrenceSourceId) ids.push(item.recurrenceSourceId);
+  if (item.recurringTemplateId && item.recurringTemplateId !== item.recurrenceSourceId) {
+    ids.push(item.recurringTemplateId);
+  }
+  if (ids.length === 0 && item.id) {
+    ids.push(item.id);
+  }
+  return ids;
+}
+
+export function resolveItemOccurrenceYearMonth(
+  item?: Pick<ExpenseItem, "recurrenceOccurrenceKey" | "expectedDate" | "date"> | null,
+  fallbackMonthKey?: string
+): { year: number; monthIndex: number } | null {
+  if (item?.recurrenceOccurrenceKey) {
+    const match = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(item.recurrenceOccurrenceKey.trim());
+    if (match) {
+      const y = Number(match[1]);
+      const mIdx = Number(match[2]) - 1;
+      if (Number.isInteger(y) && mIdx >= 0 && mIdx <= 11) {
+        return { year: y, monthIndex: mIdx };
+      }
+    }
+  }
+  const parsedDate = parseSafeLocalDate(item?.expectedDate || item?.date);
+  if (parsedDate) {
+    return { year: parsedDate.getFullYear(), monthIndex: parsedDate.getMonth() };
+  }
+  return parseMonthKeyToYearMonth(fallbackMonthKey);
+}
+
+export function hasRuleOccurrenceInMonth(
+  items:
+    | Array<
+        Pick<
+          ExpenseItem,
+          "id" | "recurrenceSourceId" | "recurrenceOccurrenceKey" | "expectedDate" | "date"
+        > & { recurringTemplateId?: string }
+      >
+    | undefined,
+  ruleId: string,
+  year: number,
+  monthIndex: number,
+  monthKey?: string
+): boolean {
+  if (!ruleId || !Array.isArray(items) || items.length === 0) return false;
+  const targetRuleMonthKey = makeRuleMonthYearKey(ruleId, year, monthIndex);
+  const containerYm = monthKey ? parseMonthKeyToYearMonth(monthKey) : null;
+  const containerMatches =
+    Boolean(containerYm) &&
+    makeRuleMonthYearKey(ruleId, containerYm!.year, containerYm!.monthIndex) ===
+      targetRuleMonthKey;
+
+  for (const item of items) {
+    if (!item) continue;
+    const ruleIds = getItemRuleIds(item);
+    if (!ruleIds.includes(ruleId)) continue;
+    if (containerMatches) return true;
+    const itemYm = resolveItemOccurrenceYearMonth(item, monthKey);
+    if (
+      itemYm &&
+      makeRuleMonthYearKey(ruleId, itemYm.year, itemYm.monthIndex) === targetRuleMonthKey
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Generates due recurring instances (ALWAYS with completed = false) across all months
  * strictly up to the real-world date cutoff derived from `referenceDate` (`new Date()`):
@@ -1010,6 +1109,9 @@ const MAX_OCCURRENCES_PER_SOURCE = 120;
  * Every recurring Expense generates into Fixed Expenses (`fixed_expenses`), and every generated
  * child sets `expectedDate: occKey` and preserves `repeat` + schedule fields alongside
  * `recurrenceSourceId` without spawning duplicate chains.
+ * Enforces strict unique-key deduplication:
+ * - Monthly / quarterly / semiannual / yearly: at most one occurrence per `ruleId + month + year`.
+ * - Sub-monthly (`daily`, `weekly`, `biweekly`): at most one occurrence per `ruleId + YYYY-MM-DD`.
  */
 export function generateDueRecurringInstances(
   monthlyData: Record<string, MonthlyRecord>,
@@ -1031,26 +1133,55 @@ export function generateDueRecurringInstances(
   );
   const dismissed = options.dismissedKeys ?? getDismissedRecurrenceKeys();
 
-  // Track all existing occurrences across all records to prevent duplicates even across moves
+  // Track all existing occurrences across all records:
+  // 1) exact date key (`ruleId::YYYY-MM-DD`) for sub-monthly & exact tombstone matching
+  // 2) rule+month+year key (`ruleId::YYYY-MM`) to prevent >1 occurrence per rule/month/year
   const existingKeys = new Set<string>();
-  const registerItemKey = (item?: Pick<ExpenseItem, "recurrenceSourceId" | "recurrenceOccurrenceKey">) => {
-    if (item?.recurrenceSourceId && item?.recurrenceOccurrenceKey) {
-      existingKeys.add(
-        makeRecurrenceTombstoneKey(item.recurrenceSourceId, item.recurrenceOccurrenceKey)
-      );
+  const existingRuleMonthKeys = new Set<string>();
+  const registerItemKey = (
+    item?: (Pick<
+      ExpenseItem,
+      "id" | "recurrenceSourceId" | "recurrenceOccurrenceKey" | "expectedDate" | "date"
+    > & { recurringTemplateId?: string }) | null,
+    containerMonthKey?: string
+  ) => {
+    if (!item) return;
+    const ruleIds = getItemRuleIds(item);
+    if (ruleIds.length === 0) return;
+
+    const itemYm = resolveItemOccurrenceYearMonth(item, containerMonthKey);
+    const containerYm = containerMonthKey ? parseMonthKeyToYearMonth(containerMonthKey) : null;
+    const parsedExactDate = parseSafeLocalDate(item.expectedDate || item.date);
+    const exactDateStr = parsedExactDate ? toYyyyMmDd(parsedExactDate) : null;
+
+    for (const ruleId of ruleIds) {
+      if (item.recurrenceOccurrenceKey) {
+        existingKeys.add(makeRecurrenceTombstoneKey(ruleId, item.recurrenceOccurrenceKey));
+      }
+      if (exactDateStr) {
+        existingKeys.add(makeRecurrenceTombstoneKey(ruleId, exactDateStr));
+      }
+      if (itemYm) {
+        existingRuleMonthKeys.add(makeRuleMonthYearKey(ruleId, itemYm.year, itemYm.monthIndex));
+      }
+      if (containerYm) {
+        existingRuleMonthKeys.add(
+          makeRuleMonthYearKey(ruleId, containerYm.year, containerYm.monthIndex)
+        );
+      }
     }
   };
 
-  Object.values(monthlyData).forEach((rec) => {
+  Object.entries(monthlyData).forEach(([monthKey, rec]) => {
     if (!rec) return;
     if (Array.isArray(rec.expenses?.fixed_expenses)) {
-      rec.expenses.fixed_expenses.forEach(registerItemKey);
+      rec.expenses.fixed_expenses.forEach((item) => registerItemKey(item, monthKey));
     }
     if (Array.isArray(rec.expenses?.additional_expenses)) {
-      rec.expenses.additional_expenses.forEach(registerItemKey);
+      rec.expenses.additional_expenses.forEach((item) => registerItemKey(item, monthKey));
     }
     if (Array.isArray(rec.incomes)) {
-      rec.incomes.forEach(registerItemKey);
+      rec.incomes.forEach((item) => registerItemKey(item, monthKey));
     }
   });
 
@@ -1187,8 +1318,42 @@ export function generateDueRecurringInstances(
       const targetMonthKey = formatMonthKeyFromDate(occDate);
       const occKey = toYyyyMmDd(occDate);
       const compositeKey = makeRecurrenceTombstoneKey(src.item.id, occKey);
+      const ruleMonthKey = makeRuleMonthYearKey(
+        src.item.id,
+        occDate.getFullYear(),
+        occDate.getMonth()
+      );
 
       if (existingKeys.has(compositeKey) || dismissed.has(compositeKey)) {
+        continue;
+      }
+
+      if (!isSubMonthly && existingRuleMonthKeys.has(ruleMonthKey)) {
+        continue;
+      }
+
+      const targetRecord = ensureClonedRecord(targetMonthKey);
+
+      if (
+        !isSubMonthly &&
+        ((src.bucket === "fixed" &&
+          hasRuleOccurrenceInMonth(
+            targetRecord.expenses?.fixed_expenses,
+            src.item.id,
+            occDate.getFullYear(),
+            occDate.getMonth(),
+            targetMonthKey
+          )) ||
+          (src.bucket === "income" &&
+            hasRuleOccurrenceInMonth(
+              targetRecord.incomes,
+              src.item.id,
+              occDate.getFullYear(),
+              occDate.getMonth(),
+              targetMonthKey
+            )))
+      ) {
+        existingRuleMonthKeys.add(ruleMonthKey);
         continue;
       }
 
@@ -1199,8 +1364,6 @@ export function generateDueRecurringInstances(
       const generatedId = `${newIdPrefix}_${src.item.id}_${safeKey}_${Math.random()
         .toString(36)
         .substring(2, 6)}`;
-
-      const targetRecord = ensureClonedRecord(targetMonthKey);
 
       const baseGenerated: ExpenseItem = {
         ...src.item,
@@ -1251,6 +1414,7 @@ export function generateDueRecurringInstances(
       }
 
       existingKeys.add(compositeKey);
+      existingRuleMonthKeys.add(ruleMonthKey);
       generatedCount += 1;
       generatedItems.push({
         id: generatedId,
