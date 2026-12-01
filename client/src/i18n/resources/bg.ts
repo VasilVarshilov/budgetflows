@@ -346,6 +346,7 @@ export const bg = {
       Други: "Други",
       "Други приходи": "Други приходи",
       Приход: "Приход",
+      "Теглене от спестявания": "Теглене от спестявания",
     },
   },
   colors: {
@@ -1260,6 +1261,17 @@ export const bg = {
       upToGoalBtn: "До целта",
       allBtn: "Всичко",
       confirmBtn: "Потвърди",
+      withdrawTypeLabel: "Начин на изтегляне",
+      withdrawOptionUnallocatedTitle: "Премести в неразпределени спестявания",
+      withdrawOptionUnallocatedDesc:
+        "Парите остават в общите спестявания. Променя се само разпределението.",
+      withdrawOptionTotalTitle: "Изтегли от общите спестявания",
+      withdrawOptionTotalDesc:
+        "Парите се изваждат напълно от спестяванията и се записва транзакция за теглене.",
+      withdrawnFromGoalNote: "Изтеглено от {name}",
+      previewGoalBalance: "Цел:",
+      previewUnallocatedBalance: "Неразпределени спестявания:",
+      previewTotalSavings: "Общи спестявания:",
     },
     ledgerModal: {
       depositTitle: "Добави спестяване",

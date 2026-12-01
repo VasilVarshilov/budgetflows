@@ -1163,3 +1163,36 @@ export function syncTransactionsOnGoalRelease(
   return changed ? next : savingsData;
 }
 
+/**
+ * Records a withdrawal transaction in Savings History when the user withdraws
+ * funds directly from a Goal / Emergency Fund out of Total Savings (no Unallocated entry created).
+ */
+export function createGoalWithdrawalTransaction(
+  savingsData: IncomeItem[],
+  goal: Pick<SavingsGoal, "id" | "name" | "isEmergencyFund">,
+  amount: number,
+  note: string
+): IncomeItem[] {
+  const safeAmount = roundCurrency(Number(amount) || 0);
+  if (safeAmount <= 0) return savingsData;
+
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const withdrawalTx: IncomeItem = {
+    id: `sav_goal_wd_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+    categoryId: "savings_withdrawal",
+    categoryName: "Теглене от спестявания",
+    categoryIcon: "Wallet",
+    categoryColor: "bg-rose-100 text-rose-600",
+    amount: safeAmount,
+    note: note.trim(),
+    date: nowIso,
+    createdAt: nowIso,
+    timestamp: nowMs,
+    type: "expense",
+    allocations: buildSingleTransactionAllocations(safeAmount, goal),
+  };
+
+  return [...savingsData, withdrawalTx];
+}
+

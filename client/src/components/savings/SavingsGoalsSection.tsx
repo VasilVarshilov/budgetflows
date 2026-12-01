@@ -15,6 +15,7 @@ import { IncomeItem, MonthlyRecord, SavingsGoal } from "@/types";
 import {
   allocateToSavingsGoal,
   computeSavingsAllocationSummary,
+  createGoalWithdrawalTransaction,
   createSavingsGoal,
   deleteSavingsGoalPermanently,
   EMERGENCY_FUND_DEFAULT_DESCRIPTION,
@@ -45,6 +46,7 @@ interface SavingsGoalsSectionProps {
 }
 
 type FundActionMode = "allocate" | "withdraw";
+type GoalWithdrawDestination = "unallocated" | "total_savings";
 
 export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
   savingsData,
@@ -72,6 +74,8 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
     mode: FundActionMode;
   } | null>(null);
   const [fundAmount, setFundAmount] = useState("");
+  const [withdrawDestination, setWithdrawDestination] =
+    useState<GoalWithdrawDestination>("unallocated");
   const [fundError, setFundError] = useState<string | null>(null);
 
   // Delete Confirmation State (regular goals only)
@@ -282,6 +286,7 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
   const openFundModal = (goal: SavingsGoal, mode: FundActionMode) => {
     setFundModal({ goal, mode });
     setFundAmount("");
+    setWithdrawDestination("unallocated");
     setFundError(null);
   };
 
@@ -321,9 +326,28 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
       }
       persistGoals(res.goals);
       if (onUpdateSavings) {
-        onUpdateSavings(
-          syncTransactionsOnGoalRelease(savingsData, fundModal.goal.id, parsed)
-        );
+        if (withdrawDestination === "total_savings") {
+          const goalDisplayName = translateGoalName(
+            fundModal.goal.name,
+            Boolean(fundModal.goal.isEmergencyFund),
+            language
+          );
+          const noteText = t("savings.fundModal.withdrawnFromGoalNote", {
+            name: goalDisplayName,
+          });
+          onUpdateSavings(
+            createGoalWithdrawalTransaction(
+              savingsData,
+              fundModal.goal,
+              parsed,
+              noteText
+            )
+          );
+        } else {
+          onUpdateSavings(
+            syncTransactionsOnGoalRelease(savingsData, fundModal.goal.id, parsed)
+          );
+        }
       }
       setFundModal(null);
     }
@@ -926,150 +950,258 @@ export const SavingsGoalsSection: React.FC<SavingsGoalsSectionProps> = ({
       )}
 
       {/* Allocate / Withdraw Funds Modal */}
-      {fundModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-black/50 backdrop-blur-xs animate-in fade-in">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 max-w-sm w-full modal-panel-safe flex flex-col overflow-hidden">
-            <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white min-w-0 flex-1 truncate">
-                {fundModal.mode === "allocate"
-                  ? t("savings.fundModal.addTitle", {
-                      name: translateGoalName(
-                        fundModal.goal.name,
-                        Boolean(fundModal.goal.isEmergencyFund),
-                        language
-                      ),
-                    })
-                  : t("savings.fundModal.withdrawTitle", {
-                      name: translateGoalName(
-                        fundModal.goal.name,
-                        Boolean(fundModal.goal.isEmergencyFund),
-                        language
-                      ),
-                    })}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setFundModal(null)}
-                className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
-                aria-label={t("common.close")}
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {fundModal && (() => {
+        const parsedPreview = parseDecimalInput(fundAmount);
+        const hasValidWithdrawPreview =
+          fundModal.mode === "withdraw" &&
+          !isNaN(parsedPreview) &&
+          parsedPreview > 0 &&
+          parsedPreview <= fundModal.goal.allocatedAmount + 0.0001;
+        const nextGoalAmt = Math.max(
+          0,
+          fundModal.goal.allocatedAmount - (hasValidWithdrawPreview ? parsedPreview : 0)
+        );
 
-            <form onSubmit={handleSubmitFundAction} className="p-4 sm:p-5 space-y-3 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
-              <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                {fundModal.mode === "allocate" ? (
-                  <>
-                    {t("savings.fundModal.availableUnallocated")}{" "}
-                    <strong className="text-slate-900 dark:text-white">
-                      €{summary.unallocatedSavings.toFixed(2)}
-                    </strong>
-                  </>
-                ) : (
-                  <>
-                    {t("savings.fundModal.allocatedInGoal")}{" "}
-                    <strong className="text-slate-900 dark:text-white">
-                      €{fundModal.goal.allocatedAmount.toFixed(2)}
-                    </strong>
-                  </>
-                )}
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-black/50 backdrop-blur-xs animate-in fade-in">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 max-w-md w-full modal-panel-safe flex flex-col overflow-hidden">
+              <div className="px-4 sm:px-5 pt-4 pb-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 shrink-0">
+                <h3 className="text-base font-bold text-slate-900 dark:text-white min-w-0 flex-1 truncate">
+                  {fundModal.mode === "allocate"
+                    ? t("savings.fundModal.addTitle", {
+                        name: translateGoalName(
+                          fundModal.goal.name,
+                          Boolean(fundModal.goal.isEmergencyFund),
+                          language
+                        ),
+                      })
+                    : t("savings.fundModal.withdrawTitle", {
+                        name: translateGoalName(
+                          fundModal.goal.name,
+                          Boolean(fundModal.goal.isEmergencyFund),
+                          language
+                        ),
+                      })}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setFundModal(null)}
+                  className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                  aria-label={t("common.close")}
+                >
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  {t("savings.fundModal.amountLabel")}
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  required
-                  autoFocus
-                  value={fundAmount}
-                  onChange={(e) => setFundAmount(sanitizeDecimalInput(e.target.value))}
-                  placeholder="0.00"
-                  className="w-full px-3 py-2.5 min-h-[44px] bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
-                />
-              </div>
+              <form onSubmit={handleSubmitFundAction} className="p-4 sm:p-5 space-y-3.5 overflow-y-auto overflow-x-hidden flex-1 min-h-0">
+                <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {fundModal.mode === "allocate" ? (
+                    <>
+                      {t("savings.fundModal.availableUnallocated")}{" "}
+                      <strong className="text-slate-900 dark:text-white">
+                        €{summary.unallocatedSavings.toFixed(2)}
+                      </strong>
+                    </>
+                  ) : (
+                    <>
+                      {t("savings.fundModal.allocatedInGoal")}{" "}
+                      <strong className="text-slate-900 dark:text-white">
+                        €{fundModal.goal.allocatedAmount.toFixed(2)}
+                      </strong>
+                    </>
+                  )}
+                </div>
 
-              {/* Quick Preset Percentages */}
-              <div className="flex flex-wrap gap-1.5">
-                {fundModal.mode === "allocate" ? (
-                  <>
-                    {[0.25, 0.5, 1].map((ratio) => {
-                      const preset = Math.round(summary.unallocatedSavings * ratio * 100) / 100;
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    {t("savings.fundModal.amountLabel")}
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    autoFocus
+                    value={fundAmount}
+                    onChange={(e) => setFundAmount(sanitizeDecimalInput(e.target.value))}
+                    placeholder="0.00"
+                    className="w-full px-3 py-2.5 min-h-[44px] bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
+                  />
+                </div>
+
+                {/* Quick Preset Percentages */}
+                <div className="flex flex-wrap gap-1.5">
+                  {fundModal.mode === "allocate" ? (
+                    <>
+                      {[0.25, 0.5, 1].map((ratio) => {
+                        const preset = Math.round(summary.unallocatedSavings * ratio * 100) / 100;
+                        if (preset <= 0) return null;
+                        return (
+                          <button
+                            key={ratio}
+                            type="button"
+                            onClick={() => setFundAmount(preset.toFixed(2))}
+                            className="px-2.5 py-1.5 min-h-[34px] rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 tabular-nums cursor-pointer"
+                          >
+                            {ratio === 1 ? t("savings.fundModal.maxPreset") : `${ratio * 100}%`} (€{preset.toFixed(0)})
+                          </button>
+                        );
+                      })}
+                      {fundModal.goal.targetAmount > fundModal.goal.allocatedAmount &&
+                        summary.unallocatedSavings > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const needed = Math.min(
+                                summary.unallocatedSavings,
+                                fundModal.goal.targetAmount - fundModal.goal.allocatedAmount
+                              );
+                              setFundAmount(needed.toFixed(2));
+                            }}
+                            className="px-2.5 py-1.5 min-h-[34px] rounded-lg text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                          >
+                            {t("savings.fundModal.upToGoalBtn")}
+                          </button>
+                        )}
+                    </>
+                  ) : (
+                    [0.25, 0.5, 1].map((ratio) => {
+                      const preset = Math.round(fundModal.goal.allocatedAmount * ratio * 100) / 100;
                       if (preset <= 0) return null;
                       return (
                         <button
                           key={ratio}
                           type="button"
                           onClick={() => setFundAmount(preset.toFixed(2))}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 tabular-nums cursor-pointer"
+                          className="px-2.5 py-1.5 min-h-[34px] rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 tabular-nums cursor-pointer"
                         >
-                          {ratio === 1 ? t("savings.fundModal.maxPreset") : `${ratio * 100}%`} (€{preset.toFixed(0)})
+                          {ratio === 1 ? t("savings.fundModal.allBtn") : `${ratio * 100}%`} (€{preset.toFixed(0)})
                         </button>
                       );
-                    })}
-                    {fundModal.goal.targetAmount > fundModal.goal.allocatedAmount &&
-                      summary.unallocatedSavings > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const needed = Math.min(
-                              summary.unallocatedSavings,
-                              fundModal.goal.targetAmount - fundModal.goal.allocatedAmount
-                            );
-                            setFundAmount(needed.toFixed(2));
-                          }}
-                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
-                        >
-                          {t("savings.fundModal.upToGoalBtn")}
-                        </button>
-                      )}
-                  </>
-                ) : (
-                  [0.25, 0.5, 1].map((ratio) => {
-                    const preset = Math.round(fundModal.goal.allocatedAmount * ratio * 100) / 100;
-                    if (preset <= 0) return null;
-                    return (
-                      <button
-                        key={ratio}
-                        type="button"
-                        onClick={() => setFundAmount(preset.toFixed(2))}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 tabular-nums cursor-pointer"
-                      >
-                        {ratio === 1 ? t("savings.fundModal.allBtn") : `${ratio * 100}%`} (€{preset.toFixed(0)})
-                      </button>
-                    );
-                  })
+                    })
+                  )}
+                </div>
+
+                {/* Withdrawal Type Selector (only in withdraw mode) */}
+                {fundModal.mode === "withdraw" && (
+                  <div className="space-y-2 pt-1" role="radiogroup" aria-label={t("savings.fundModal.withdrawTypeLabel")}>
+                    <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      {t("savings.fundModal.withdrawTypeLabel")}
+                    </span>
+
+                    <label
+                      className={`flex items-start gap-2.5 p-3 min-h-[44px] rounded-xl border transition-colors cursor-pointer ${
+                        withdrawDestination === "unallocated"
+                          ? "border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 dark:border-emerald-600"
+                          : "border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/50 hover:bg-slate-100/70 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="goalWithdrawDestination"
+                        value="unallocated"
+                        checked={withdrawDestination === "unallocated"}
+                        onChange={() => setWithdrawDestination("unallocated")}
+                        className="mt-0.5 text-emerald-600 focus:ring-emerald-500 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white block leading-snug">
+                          {t("savings.fundModal.withdrawOptionUnallocatedTitle")}
+                        </span>
+                        <span className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 block mt-0.5 leading-snug">
+                          {t("savings.fundModal.withdrawOptionUnallocatedDesc")}
+                        </span>
+                      </div>
+                    </label>
+
+                    <label
+                      className={`flex items-start gap-2.5 p-3 min-h-[44px] rounded-xl border transition-colors cursor-pointer ${
+                        withdrawDestination === "total_savings"
+                          ? "border-rose-500 bg-rose-50/70 dark:bg-rose-950/30 dark:border-rose-600"
+                          : "border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/50 hover:bg-slate-100/70 dark:hover:bg-slate-800"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="goalWithdrawDestination"
+                        value="total_savings"
+                        checked={withdrawDestination === "total_savings"}
+                        onChange={() => setWithdrawDestination("total_savings")}
+                        className="mt-0.5 text-rose-600 focus:ring-rose-500 shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white block leading-snug">
+                          {t("savings.fundModal.withdrawOptionTotalTitle")}
+                        </span>
+                        <span className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 block mt-0.5 leading-snug">
+                          {t("savings.fundModal.withdrawOptionTotalDesc")}
+                        </span>
+                      </div>
+                    </label>
+
+                    {hasValidWithdrawPreview && (
+                      <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 space-y-1 text-xs tabular-nums">
+                        <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                          <span className="truncate">
+                            {t("savings.fundModal.previewGoalBalance")}
+                          </span>
+                          <strong className="text-slate-900 dark:text-white shrink-0">
+                            €{fundModal.goal.allocatedAmount.toFixed(2)} → €{nextGoalAmt.toFixed(2)}
+                          </strong>
+                        </div>
+                        {withdrawDestination === "unallocated" ? (
+                          <div className="flex items-center justify-between gap-2 text-emerald-700 dark:text-emerald-300">
+                            <span className="truncate">
+                              {t("savings.fundModal.previewUnallocatedBalance")}
+                            </span>
+                            <strong className="shrink-0">
+                              +€{parsedPreview.toFixed(2)} (€{(summary.unallocatedSavings + parsedPreview).toFixed(2)})
+                            </strong>
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2 text-rose-600 dark:text-rose-400">
+                            <span className="truncate">
+                              {t("savings.fundModal.previewTotalSavings")}
+                            </span>
+                            <strong className="shrink-0">
+                              -€{parsedPreview.toFixed(2)} (€{(summary.totalSavings - parsedPreview).toFixed(2)})
+                            </strong>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
-              </div>
 
-              {fundError && (
-                <p className="text-xs font-medium text-red-600 dark:text-red-400">
-                  {fundError}
-                </p>
-              )}
+                {fundError && (
+                  <p className="text-xs font-medium text-red-600 dark:text-red-400">
+                    {fundError}
+                  </p>
+                )}
 
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setFundModal(null)}
-                  className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                >
-                  {t("common.cancel")}
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
-                >
-                  {t("savings.fundModal.confirmBtn")}
-                </button>
-              </div>
-            </form>
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setFundModal(null)}
+                    className="px-4 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    {t("common.cancel")}
+                  </button>
+                  <button
+                    type="submit"
+                    className={`px-5 py-2.5 min-h-[44px] rounded-xl text-xs font-semibold text-white transition-colors cursor-pointer ${
+                      fundModal.mode === "withdraw" && withdrawDestination === "total_savings"
+                        ? "bg-rose-600 hover:bg-rose-700"
+                        : "bg-emerald-600 hover:bg-emerald-700"
+                    }`}
+                  >
+                    {t("savings.fundModal.confirmBtn")}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
       {/* Delete Goal Confirmation Dialog */}
       <ConfirmDeleteDialog
         isOpen={Boolean(deleteGoalTarget)}

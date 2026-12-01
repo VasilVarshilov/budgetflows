@@ -62,6 +62,10 @@ import {
   STORAGE_BASE_EXPENSES_MONTH,
   STORAGE_BASE_INCOME_MONTH,
 } from "@/utils/userStorage";
+import {
+  resolveStoredTabMonth,
+  saveSelectedTabMonth,
+} from "@/utils/tabMonthStorage";
 import { toggleRecordCompletion } from "@/utils/expenseStatus";
 import { upsertElectricityRecordFromExpense } from "@/utils/electricityStorage";
 import {
@@ -214,11 +218,7 @@ const MOBILE_PRIMARY_TABS = NAV_TAB_CONFIGS.slice(0, 5);
 const MOBILE_MORE_TABS = NAV_TAB_CONFIGS.slice(5);
 
 const readStoredTabMonth = (baseKey: string, specificUid?: string): string => {
-  const stored = userStorage.getItem(baseKey, specificUid);
-  if (stored && parseMonthKeyToYearMonth(stored)) {
-    return stored;
-  }
-  return getCurrentMonthBulgarian();
+  return resolveStoredTabMonth(baseKey, specificUid).monthKey;
 };
 
 const AppContent: React.FC = () => {
@@ -235,11 +235,11 @@ const AppContent: React.FC = () => {
   );
   const updateExpensesSelectedMonth = useCallback((nextMonth: string) => {
     setExpensesSelectedMonthState(nextMonth);
-    userStorage.setItem(STORAGE_BASE_EXPENSES_MONTH, nextMonth);
+    saveSelectedTabMonth(STORAGE_BASE_EXPENSES_MONTH, nextMonth);
   }, []);
   const updateIncomeSelectedMonth = useCallback((nextMonth: string) => {
     setIncomeSelectedMonthState(nextMonth);
-    userStorage.setItem(STORAGE_BASE_INCOME_MONTH, nextMonth);
+    saveSelectedTabMonth(STORAGE_BASE_INCOME_MONTH, nextMonth);
   }, []);
   const [workspaceRevision, setWorkspaceRevision] = useState(0);
   const [isMobileMoreOpen, setIsMobileMoreOpen] = useState(false);
@@ -408,6 +408,39 @@ const AppContent: React.FC = () => {
     }
     loadAccountWorkspaceData(activeUid);
   }, [activeUid, isAuthLoading, isSwitchingAccount, loadAccountWorkspaceData]);
+
+  // Automatically roll over Expenses & Income month selection if a new calendar month begins
+  // while the app was left open/backgrounded, without disturbing manual selections within the active month.
+  useEffect(() => {
+    if (isAuthLoading || isSwitchingAccount) return;
+    const applyRolloverIfNeeded = () => {
+      const targetUid = userStorage.getActiveUid();
+      const expensesResolution = resolveStoredTabMonth(STORAGE_BASE_EXPENSES_MONTH, targetUid);
+      if (expensesResolution.rolledOver) {
+        setExpensesSelectedMonthState(expensesResolution.monthKey);
+      }
+      const incomeResolution = resolveStoredTabMonth(STORAGE_BASE_INCOME_MONTH, targetUid);
+      if (incomeResolution.rolledOver) {
+        setIncomeSelectedMonthState(incomeResolution.monthKey);
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        applyRolloverIfNeeded();
+      }
+    };
+
+    window.addEventListener("focus", applyRolloverIfNeeded);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    const intervalId = window.setInterval(applyRolloverIfNeeded, 60_000);
+
+    return () => {
+      window.removeEventListener("focus", applyRolloverIfNeeded);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.clearInterval(intervalId);
+    };
+  }, [activeUid, isAuthLoading, isSwitchingAccount]);
 
   // Automatically normalize, materialize due recurring Expenses & Incomes, and sync notifications
   // Strictly independent of UI-selected month navigation (`currentMonth`): uses actual current date/time only.

@@ -352,6 +352,7 @@ export const es: TranslationShape<TranslationSchema> = {
       Други: "Otros",
       "Други приходи": "Otros ingresos",
       Приход: "Ingreso",
+      "Теглене от спестявания": "Retiro de ahorros",
     },
   },
   colors: {
@@ -1282,6 +1283,17 @@ export const es: TranslationShape<TranslationSchema> = {
       upToGoalBtn: "Hasta el objetivo",
       allBtn: "Todo",
       confirmBtn: "Confirmar",
+      withdrawTypeLabel: "Tipo de retiro",
+      withdrawOptionUnallocatedTitle: "Mover a ahorros sin asignar",
+      withdrawOptionUnallocatedDesc:
+        "El dinero permanece en los ahorros totales. Solo cambia la asignación.",
+      withdrawOptionTotalTitle: "Retirar de los ahorros totales",
+      withdrawOptionTotalDesc:
+        "El dinero se retira por completo de los ahorros y se registra en el historial.",
+      withdrawnFromGoalNote: "Retirado de {name}",
+      previewGoalBalance: "Meta:",
+      previewUnallocatedBalance: "Ahorros sin asignar:",
+      previewTotalSavings: "Ahorros totales:",
     },
     ledgerModal: {
       depositTitle: "Añadir ahorros",

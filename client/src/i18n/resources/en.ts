@@ -349,6 +349,7 @@ export const en: TranslationShape<TranslationSchema> = {
       Други: "Other",
       "Други приходи": "Other income",
       Приход: "Income",
+      "Теглене от спестявания": "Savings Withdrawal",
     },
   },
   colors: {
@@ -1262,6 +1263,17 @@ export const en: TranslationShape<TranslationSchema> = {
       upToGoalBtn: "Up to target",
       allBtn: "All",
       confirmBtn: "Confirm",
+      withdrawTypeLabel: "Withdrawal Type",
+      withdrawOptionUnallocatedTitle: "Move to Unallocated Savings",
+      withdrawOptionUnallocatedDesc:
+        "The money remains inside total savings. Only the allocation changes.",
+      withdrawOptionTotalTitle: "Withdraw from Total Savings",
+      withdrawOptionTotalDesc:
+        "The money is removed completely from savings and recorded in Savings History.",
+      withdrawnFromGoalNote: "Withdrawn from {name}",
+      previewGoalBalance: "Goal:",
+      previewUnallocatedBalance: "Unallocated Savings:",
+      previewTotalSavings: "Total Savings:",
     },
     ledgerModal: {
       depositTitle: "Add Savings",
