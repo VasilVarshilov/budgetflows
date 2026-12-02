@@ -612,6 +612,7 @@ function normalizeAddressSelectionKey(address: string): string {
   return address
     .toLowerCase()
     .replace(/№/g, " ")
+    .replace(/["'„“«»]/g, "")
     .replace(/[,.;:]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();

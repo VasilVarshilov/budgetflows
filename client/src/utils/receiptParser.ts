@@ -2976,19 +2976,19 @@ export function hasValidAddressIndicator(text: string): boolean {
   }
 
   // Settlement prefix must be followed by an actual >=3-letter settlement name (not digits or 1-2 char scrap)
-  if (/(?:^|[\s,;:(])(?:гр\.|с\.)\s+(?![0-9])[А-Яа-яA-Za-z]{3,}/i.test(trimmed)) {
+  if (/(?:^|[\s,;:(])(?:гр\.|с\.)\s*["„“«»']?\s*(?![0-9])[А-Яа-яA-Za-z]{3,}/i.test(trimmed)) {
     return true;
   }
-  // Street / boulevard / quarter / square / area prefix followed by >=2 letters or digit
+  // Street / boulevard / quarter / square / area prefix followed by >=2 letters or digit (supports quoted names like бул. "Кукленско шосе" 8Б)
   if (
-    /(?:^|[\s,;:(])(?:ул\.|улица|бул\.|булевард|ж\.к\.|жк\.|кв\.|квартал|пл\.|площад|шосе|местност|алея)\s*(?=[А-Яа-яA-Za-z0-9]{2,}|\d)/i.test(
+    /(?:^|[\s,;:(])(?:ул\.|улица|бул\.|булевард|ж\.к\.|жк\.|кв\.|квартал|пл\.|площад|шосе|местност|алея)\s*["„“«»']?\s*(?=[А-Яа-яA-Za-z0-9]{2,}|\d)/i.test(
       trimmed
     )
   ) {
     return true;
   }
   if (
-    /(?:^|[\s,;:(])(?:ул|бул)\s+(?=[А-Яа-яA-Za-z]{3,}|\d)/i.test(trimmed)
+    /(?:^|[\s,;:(])(?:ул|бул)\s+["„“«»']?\s*(?=[А-Яа-яA-Za-z]{3,}|\d)/i.test(trimmed)
   ) {
     return true;
   }
@@ -3588,7 +3588,7 @@ function isDisqualifiedAddressLine(line: string): boolean {
 }
 
 const STREET_INDICATOR_RE =
-  /(?:^|[\s,;:(])(?:ул\.|бул\.|ж\.к\.|жк\.|кв\.|пл\.|местност|шосе|улица|булевард|квартал|площад|ул\s+|бул\s+|str\.?|st\.?|blvd\.?|boulevard|street|ave\.?|avenue|rd\.?|road|zh\.k\.?|ul\.?|bul\.?|ulitsa|bulevard|shose|shosse|chaussee)(?:\s|$)/i;
+  /(?:^|[\s,;:(])(?:ул\.|бул\.|ж\.к\.|жк\.|кв\.|пл\.|местност|шосе|улица|булевард|квартал|площад|ул\s+|бул\s+|str\.?|st\.?|blvd\.?|boulevard|street|ave\.?|avenue|rd\.?|road|zh\.k\.?|ul\.?|bul\.?|ulitsa|bulevard|shose|shosse|chaussee)(?:[\s"„“«»']|$)/i;
 
 function hasStreetIndicator(line: string): boolean {
   if (STREET_INDICATOR_RE.test(line)) return true;
@@ -3940,18 +3940,23 @@ export function extractReceiptAddress(
     for (let j = idx - 1; j >= Math.max(0, idx - 4); j--) {
       const p = parsedHeader[j];
       if (!p) continue;
-      if ((p.hasStoreEntityKeyword || p.hasBranchContext) && !p.hasCompanyHeaderContext) break;
+      if ((p.hasStoreEntityKeyword || p.hasBranchContext || Boolean(p.storeDisplayName)) && !p.hasCompanyHeaderContext) break;
       if (p.singleLineSplit || p.isStreet || p.cityOnly) break;
       if (p.hasTaxIdContext && !p.hasCompanyHeaderContext) break;
       if (p.hasCompanyHeaderContext) return true;
     }
-    // Check 1-3 lines below for tax/EIK/BG VAT section immediately following HQ address
-    for (let j = idx + 1; j <= Math.min(parsedHeader.length - 1, idx + 3); j++) {
-      const p = parsedHeader[j];
-      if (!p) continue;
-      if ((p.hasStoreEntityKeyword || p.hasBranchContext) && !p.hasHqContext) break;
-      if (p.singleLineSplit || p.isStreet || p.cityOnly) break;
-      if (p.hasTaxIdContext) return true;
+    // Check 1-3 lines below for tax/EIK/BG VAT section ONLY if no prior tax-ID or branch block preceded this address
+    const precededByTaxOrBranch =
+      (firstTaxIdIdx >= 0 && firstTaxIdIdx < idx) ||
+      (firstStoreEntityIdx >= 0 && firstStoreEntityIdx < idx);
+    if (!precededByTaxOrBranch) {
+      for (let j = idx + 1; j <= Math.min(parsedHeader.length - 1, idx + 3); j++) {
+        const p = parsedHeader[j];
+        if (!p) continue;
+        if ((p.hasStoreEntityKeyword || p.hasBranchContext) && !p.hasHqContext) break;
+        if (p.singleLineSplit || p.isStreet || p.cityOnly) break;
+        if (p.hasTaxIdContext) return true;
+      }
     }
     return false;
   };
@@ -4352,6 +4357,8 @@ export function isReceiptHqAddressCandidate(
         (info.hasStoreEntityKeyword || info.hasBranchContext || Boolean(info.storeDisplayName))
     );
 
+    const firstTaxIdIdx = parsedInfos.findIndex((info) => info.hasTaxIdContext);
+
     for (let i = 0; i < lines.length; i++) {
       const lineLower = normalizeAddressOcrPrefixes(lines[i]).toLowerCase();
       const matchedTokens = candTokens.filter(
@@ -4361,10 +4368,25 @@ export function isReceiptHqAddressCandidate(
         const prevInfo = i > 0 ? parsedInfos[i - 1] : null;
         const curInfo = parsedInfos[i];
         const nextInfo = i + 1 < lines.length ? parsedInfos[i + 1] : null;
+        let hasBranchHeaderDirectlyAbove = false;
+        for (let b = i - 1; b >= Math.max(0, i - 4); b--) {
+          const bInfo = parsedInfos[b];
+          if (bInfo.hasHqContext || bInfo.hasTaxIdContext) break;
+          if (!bInfo.hasCompanyHeaderContext && (bInfo.hasBranchContext || bInfo.hasStoreEntityKeyword || Boolean(bInfo.storeDisplayName))) {
+            hasBranchHeaderDirectlyAbove = true;
+            break;
+          }
+        }
+        const taxBelowIsHq =
+          Boolean(nextInfo?.hasTaxIdContext) &&
+          !hasBranchHeaderDirectlyAbove &&
+          !(firstTaxIdIdx >= 0 && firstTaxIdIdx < i) &&
+          !(firstStoreEntityIdx >= 0 && firstStoreEntityIdx < i);
+
         if (
           curInfo.hasHqContext ||
           prevInfo?.hasCompanyHeaderContext ||
-          nextInfo?.hasTaxIdContext ||
+          taxBelowIsHq ||
           (isVillageCandidate && firstStoreEntityIdx >= 0 && i < firstStoreEntityIdx)
         ) {
           return true;
