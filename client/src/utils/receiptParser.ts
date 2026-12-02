@@ -1643,7 +1643,7 @@ export function extractItems(
 
   // Quantity x UnitPrice WITHOUT total on the same line (allows optional currency, unit rate, trailing VAT/margin OCR noise)
   const qtyCalculationOnlyRegex = new RegExp(
-    `^[*#•\\s]*\\(?\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:бр\\.?|кг\\.?|гр\\.?|г\\.?|л\\.?|мл\\.?|шт\\.?|оп\\.?|kg|g|l|ml|pcs)?\\s*[xхХX*×@]\\s*(?:EUR|BGN|USD|GBP|[$€£])?\\s*(\\d+[.,]\\d{2,3})${unitRateSuffix}\\s*\\)?\\s*=?\\s*(?:[([]?\\s*[*#]?\\s*[АБВГДЕабвгдеA-DSR685]\\s*[)\\]]?)?(?:\\s+[iIl!|•#;*])?\\s*[-.,|*_~/]*\\s*$`,
+    `^[*#•|\\s]*\\(?\\s*(\\d+(?:[.,]\\d+)?)\\s*(?:бр\\.?|кг\\.?|гр\\.?|г\\.?|л\\.?|мл\\.?|шт\\.?|оп\\.?|kg|g|l|ml|pcs)?\\s*[xхХX*×@]\\s*(?:EUR|BGN|USD|GBP|[$€£])?\\s*(\\d+[.,]\\d{2,3})${unitRateSuffix}\\s*\\)?\\s*=?\\s*(?:[([]?\\s*[*#]?\\s*[АБВГДЕабвгдеA-DSR685]\\s*[)\\]]?)?(?:\\s+[iIl!|•#;*])?\\s*[-.,|*_~/]*\\s*$`,
     "i"
   );
 
@@ -2315,6 +2315,14 @@ export function extractItems(
           const uVal = parsePrice(unitPriceHead[1]);
           if (uVal && getQtyPriceMatchError(qVal * uVal, price) !== null) {
             quantity = qVal;
+          } else if (uVal && qVal > 0) {
+            unmatchedQtyRows.push({
+              qty: qVal,
+              unitVal: uVal,
+              expectedTotal: qVal * uVal,
+              isDiscreteCount: Number.isInteger(qVal) && qVal >= 1 && qVal <= 999,
+              itemAnchorIdx: items.length,
+            });
           }
           cleanNameSource = (unitPriceHead[2] || "").trim();
         } else {
@@ -2479,6 +2487,14 @@ export function extractItems(
                 const uVal = parsePrice(unitPriceHead[1]);
                 if (uVal && Number.isInteger(qRaw) && qRaw >= 1 && qRaw <= 999 && getQtyPriceMatchError(qRaw * uVal, linePrice) !== null) {
                   quantity = qRaw;
+                } else if (uVal && qRaw > 0) {
+                  unmatchedQtyRows.push({
+                    qty: qRaw,
+                    unitVal: uVal,
+                    expectedTotal: qRaw * uVal,
+                    isDiscreteCount: Number.isInteger(qRaw) && qRaw >= 1 && qRaw <= 999,
+                    itemAnchorIdx: items.length,
+                  });
                 }
                 rawName = `${(unitPriceHead[2] || "").trim()} ${rawName}`.trim();
               } else if (Number.isInteger(qRaw) && qRaw >= 1 && qRaw <= 999) {
@@ -4435,6 +4451,51 @@ export function findStorePlaceNameNearAddress(
  * prevents mis-associating a standalone "4.000 x 0.15" row with an unrelated item (€2.04)
  * when the next/nearby item (€0.60) mathematically matches 4 * 0.15 = 0.60.
  */
+function translitBgToLatinForMatch(n: string): string {
+  const map: Record<string, string> = {
+    а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ж: "zh", з: "z",
+    и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
+    р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch",
+    ш: "sh", щ: "sht", ъ: "a", ь: "", ю: "yu", я: "ya",
+  };
+  return n
+    .toLowerCase()
+    .split("")
+    .map((ch) => map[ch] ?? ch)
+    .join("");
+}
+
+function tokenizeItemNameForMatch(n: string): string[] {
+  const repaired = repairCyrillicWordTokens(n, /[а-яА-Я]/.test(n));
+  const cyrNorm = toCyrillicMatchForm(repaired);
+  return translitBgToLatinForMatch(cyrNorm)
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length >= 2);
+}
+
+export function hasReceiptItemNameOverlap(a: string, b: string): boolean {
+  const tokA = tokenizeItemNameForMatch(a);
+  const tokB = tokenizeItemNameForMatch(b);
+  if (tokA.length === 0 || tokB.length === 0) return false;
+  let matches = 0;
+  for (const ta of tokA) {
+    if (
+      tokB.some(
+        (tb) =>
+          tb === ta ||
+          tb.startsWith(ta) ||
+          ta.startsWith(tb) ||
+          (ta.length >= 4 && tb.length >= 4 && ta.slice(0, 3) === tb.slice(0, 3))
+      )
+    ) {
+      matches++;
+    }
+  }
+  return matches >= Math.min(tokA.length, tokB.length, 2) && matches / Math.min(tokA.length, tokB.length) >= 0.5;
+}
+
 export function reconcileReceiptItemQuantities<
   T extends {
     name: string;
@@ -4454,7 +4515,7 @@ export function reconcileReceiptItemQuantities<
 
   const lines = rawOcrText ? cleanLines(rawOcrText) : [];
   const standaloneQtyRegex =
-    /^[*#•\s]*\(?\s*(\d+(?:[.,]\d+)?)\s*(?:бр\.?|шт\.?|оп\.?|pcs)?\s*[xхХX*×@]\s*(?:EUR|BGN|USD|GBP|[$€£])?\s*(\d+[.,]\d{2,3})(?:\s*(?:€|EUR|лв\.?|BGN|USD|GBP)?(?:\s*\/\s*1?\s*(?:бр\.?|шт\.?|оп\.?|pcs))?)?\s*\)?\s*(?:(?:=|\s)\s*(?:EUR|BGN|[$€£])?\s*\d+[.,]\d{2}\s*(?:лв\.?|BGN|EUR|USD|GBP|€|\$|£)?)?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?(?:\s+[iIl!|•#;*])?\s*[-.,|*_~/]*\s*$/i;
+    /^[*#•|\s]*\(?\s*(\d+(?:[.,]\d+)?)\s*(?:бр\.?|шт\.?|оп\.?|pcs)?\s*[xхХX*×@]\s*(?:EUR|BGN|USD|GBP|[$€£])?\s*(\d+[.,]\d{2,3})(?:\s*(?:€|EUR|лв\.?|BGN|USD|GBP)?(?:\s*\/\s*1?\s*(?:бр\.?|шт\.?|оп\.?|pcs))?)?\s*\)?\s*(?:(?:=|\s)\s*(?:EUR|BGN|[$€£])?\s*\d+[.,]\d{2}\s*(?:лв\.?|BGN|EUR|USD|GBP|€|\$|£)?)?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?(?:\s+[iIl!|•#;*])?\s*[-.,|*_~/]*\s*$/i;
 
   const standaloneQtyRows: Array<{
     qty: number;
@@ -4538,53 +4599,15 @@ export function reconcileReceiptItemQuantities<
     return Math.min(e1, e2);
   };
 
-  const translitBgToLatin = (n: string): string => {
-    const map: Record<string, string> = {
-      а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ж: "zh", з: "z",
-      и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
-      р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch",
-      ш: "sh", щ: "sht", ъ: "a", ь: "", ю: "yu", я: "ya",
-    };
-    return n
-      .toLowerCase()
-      .split("")
-      .map((ch) => map[ch] ?? ch)
-      .join("");
-  };
+  const hasNameOverlap = hasReceiptItemNameOverlap;
 
-  function transliterateCyrillicTokens(n: string): string {
-    const repaired = repairCyrillicWordTokens(n, /[а-яА-Я]/.test(n));
-    const cyrNorm = toCyrillicMatchForm(repaired);
-    return translitBgToLatin(cyrNorm);
-  }
-
-  const tokenizeName = (n: string): string[] =>
-    transliterateCyrillicTokens(n)
-      .replace(/[^a-z0-9]+/g, " ")
-      .trim()
-      .split(/\s+/)
-      .filter((t) => t.length >= 2);
-
-  const hasNameOverlap = (a: string, b: string): boolean => {
-    const tokA = tokenizeName(a);
-    const tokB = tokenizeName(b);
-    if (tokA.length === 0 || tokB.length === 0) return false;
-    let matches = 0;
-    for (const ta of tokA) {
-      if (
-        tokB.some(
-          (tb) =>
-            tb === ta ||
-            tb.startsWith(ta) ||
-            ta.startsWith(tb) ||
-            (ta.length >= 4 && tb.length >= 4 && ta.slice(0, 3) === tb.slice(0, 3))
-        )
-      ) {
-        matches++;
-      }
-    }
-    return matches >= Math.min(tokA.length, tokB.length, 2) && matches / Math.min(tokA.length, tokB.length) >= 0.5;
-  };
+  const detectedCurrency = rawOcrText ? extractCurrency(rawOcrText) : "€";
+  const effectiveLocalItems: ExtractedReceiptItem[] =
+    localItems.length > 0
+      ? localItems
+      : lines.length > 0
+      ? extractItems(lines, 0, detectedCurrency).items
+      : [];
 
   const result = items.map((it) => ({ ...it })) as Array<
     T & {
@@ -4596,12 +4619,64 @@ export function reconcileReceiptItemQuantities<
   const effPriceOf = (it: { finalPrice?: number; price: number }): number =>
     Number((it.finalPrice ?? it.price) || 0);
 
+  const buildNameAlignedPairs = (
+    targetItems: T[],
+    sourceItems: ExtractedReceiptItem[]
+  ): Array<{ rIdx: number; lIdx: number }> => {
+    const pairs: Array<{ rIdx: number; lIdx: number }> = [];
+    let searchStart = 0;
+    for (let rIdx = 0; rIdx < targetItems.length; rIdx++) {
+      for (let lIdx = searchStart; lIdx < sourceItems.length; lIdx++) {
+        if (hasNameOverlap(targetItems[rIdx].name, sourceItems[lIdx].name)) {
+          pairs.push({ rIdx, lIdx });
+          searchStart = lIdx + 1;
+          break;
+        }
+      }
+    }
+    // Fill 1-to-1 intermediate gaps ONLY between verified name-overlapping anchors (never equal-length blind matching)
+    const filled: Array<{ rIdx: number; lIdx: number }> = [];
+    for (let k = 0; k < pairs.length; k++) {
+      filled.push(pairs[k]);
+      if (k + 1 < pairs.length) {
+        const rGap = pairs[k + 1].rIdx - pairs[k].rIdx;
+        const lGap = pairs[k + 1].lIdx - pairs[k].lIdx;
+        if (rGap > 1 && rGap === lGap && rGap <= 3) {
+          for (let d = 1; d < rGap; d++) {
+            filled.push({ rIdx: pairs[k].rIdx + d, lIdx: pairs[k].lIdx + d });
+          }
+        }
+      }
+    }
+    return filled;
+  };
+
+  // Recover a direct line price from raw OCR text for an unpaired pivot item whose price was stolen by a shift
+  const findDirectOcrPriceForItem = (itemName: string, minLineIdx: number, maxLineIdx: number): number | null => {
+    if (lines.length === 0) return null;
+    const start = Math.max(0, minLineIdx);
+    const end = Math.min(lines.length - 1, maxLineIdx);
+    const standalonePriceRe =
+      /^(?:EUR|BGN|USD|GBP|[$€£])?\s*(\d{1,5}[.,]\d{2})\s*(?:лв\.?|BGN|EUR|USD|GBP|€|\$|£)?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*[-.,|*_~/]*\s*$/i;
+    for (let li = start; li <= end; li++) {
+      const line = lines[li];
+      if (!hasNameOverlap(itemName, line)) continue;
+      const trailing = extractTrailingItemPrice(line, detectedCurrency);
+      if (trailing && trailing.price > 0) return trailing.price;
+      if (li + 1 <= end) {
+        const nextM = lines[li + 1].match(standalonePriceRe);
+        const wrappedPrice = nextM ? parsePrice(nextM[1]) : null;
+        if (wrappedPrice && wrappedPrice > 0) return wrappedPrice;
+      }
+    }
+    return null;
+  };
+
   // Pre-Step A: Detect & repair price/quantity swaps OR off-by-one column shifts caused by AI grouping errors
-  // (e.g. AI skipped a price like €2.04 at a "4.000 x 0.15" calculation row and shifted all subsequent prices up by 1).
-  const applyLocalItemPricesAndQty = (targetIdx: number, src: ExtractedReceiptItem) => {
+  // (e.g. AI skipped a price like €1.68 on one row, attached "2.000 x 0.81 = €1.62" to it, and shifted subsequent prices up by 1).
+  const registerWrongUnitRowAndClear = (targetIdx: number, preserveUnitRow: boolean) => {
     const target = result[targetIdx];
-    const targetEff = effPriceOf(src);
-    if (target.quantity && target.quantity > 1 && target.unitPrice && target.unitPrice > 0) {
+    if (preserveUnitRow && target.quantity && target.quantity > 1 && target.unitPrice && target.unitPrice > 0) {
       const expected = target.quantity * target.unitPrice;
       if (getItemCandidatePriceError(expected, target) !== null) {
         const alreadyHasRow = standaloneQtyRows.some(
@@ -4619,6 +4694,14 @@ export function reconcileReceiptItemQuantities<
         }
       }
     }
+    target.quantity = 1;
+    delete target.unitPrice;
+  };
+
+  const applyLocalItemPricesAndQty = (targetIdx: number, src: ExtractedReceiptItem) => {
+    registerWrongUnitRowAndClear(targetIdx, true);
+    const target = result[targetIdx];
+    const targetEff = effPriceOf(src);
     target.price = targetEff;
     if (src.discount && src.discount > 0 && src.originalPrice !== undefined) {
       target.originalPrice = src.originalPrice;
@@ -4636,53 +4719,14 @@ export function reconcileReceiptItemQuantities<
   };
 
   const pendingTailInsertions: Array<{ afterIdx: number; item: ExtractedReceiptItem }> = [];
+  const confirmedByLocalQty = new Set<number>();
 
-  if (localItems.length >= 2 && result.length >= 2) {
-    // Build order-preserving alignment between Gemini items and local OCR items
-    const paired: Array<{ rIdx: number; lIdx: number }> = [];
-    if (localItems.length === result.length) {
-      let exactAlignedCount = 0;
-      for (let i = 0; i < result.length; i++) {
-        if (hasNameOverlap(result[i].name, localItems[i].name)) exactAlignedCount++;
-      }
-      if (exactAlignedCount >= Math.max(2, Math.floor(result.length * 0.6))) {
-        for (let i = 0; i < result.length; i++) {
-          paired.push({ rIdx: i, lIdx: i });
-        }
-      }
-    }
-    if (paired.length === 0) {
-      let searchStart = 0;
-      for (let rIdx = 0; rIdx < result.length; rIdx++) {
-        for (let lIdx = searchStart; lIdx < localItems.length; lIdx++) {
-          if (hasNameOverlap(result[rIdx].name, localItems[lIdx].name)) {
-            paired.push({ rIdx, lIdx });
-            searchStart = lIdx + 1;
-            break;
-          }
-        }
-      }
-      // Fill 1-to-1 intermediate gaps between strong anchors (handles single garbled OCR item name like "AYAA HAPA3AHA 500 Г")
-      const filled: Array<{ rIdx: number; lIdx: number }> = [];
-      for (let k = 0; k < paired.length; k++) {
-        filled.push(paired[k]);
-        if (k + 1 < paired.length) {
-          const rGap = paired[k + 1].rIdx - paired[k].rIdx;
-          const lGap = paired[k + 1].lIdx - paired[k].lIdx;
-          if (rGap > 1 && rGap === lGap && rGap <= 3) {
-            for (let d = 1; d < rGap; d++) {
-              filled.push({ rIdx: paired[k].rIdx + d, lIdx: paired[k].lIdx + d });
-            }
-          }
-        }
-      }
-      paired.length = 0;
-      paired.push(...filled);
-    }
+  if (effectiveLocalItems.length >= 2 && result.length >= 1) {
+    const paired = buildNameAlignedPairs(result, effectiveLocalItems);
 
     const isLegitimateDiscountMatch = (rIdx: number, lIdx: number): boolean => {
       const gItem = result[rIdx];
-      const lEff = effPriceOf(localItems[lIdx]);
+      const lEff = effPriceOf(effectiveLocalItems[lIdx]);
       if (Math.abs(effPriceOf(gItem) - lEff) <= 0.02) return true;
       return Boolean(
         gItem.discount &&
@@ -4702,10 +4746,13 @@ export function reconcileReceiptItemQuantities<
       for (let wLen = 2; wLen <= 5 && p + wLen <= paired.length; wLen++) {
         const win = paired.slice(p, p + wLen);
         const rWinPrices = win.map((w) => effPriceOf(result[w.rIdx])).sort((a, b) => a - b);
-        const lWinPrices = win.map((w) => effPriceOf(localItems[w.lIdx])).sort((a, b) => a - b);
+        const lWinPrices = win.map((w) => effPriceOf(effectiveLocalItems[w.lIdx])).sort((a, b) => a - b);
         if (rWinPrices.every((val, k) => Math.abs(val - lWinPrices[k]) <= 0.03)) {
           for (const w of win) {
-            applyLocalItemPricesAndQty(w.rIdx, localItems[w.lIdx]);
+            applyLocalItemPricesAndQty(w.rIdx, effectiveLocalItems[w.lIdx]);
+            if ((effectiveLocalItems[w.lIdx].quantity || 1) > 1) {
+              confirmedByLocalQty.add(w.rIdx);
+            }
           }
           p += wLen - 1;
           fixedByMultiset = true;
@@ -4714,44 +4761,85 @@ export function reconcileReceiptItemQuantities<
       }
       if (fixedByMultiset) continue;
 
-      // 2) Check systematic +1 / +2 skipped-price shift across >= 2 consecutive items
+      // 2) Check systematic +1 / +2 skipped-price shift across consecutive items
       let runEnd = p;
       while (runEnd + 1 < paired.length && !isLegitimateDiscountMatch(paired[runEnd + 1].rIdx, paired[runEnd + 1].lIdx)) {
         runEnd++;
       }
-      if (runEnd > p) {
+
+      const prevPairedRIdx = p > 0 ? paired[p - 1].rIdx : -1;
+      const firstRunLocalEff = effPriceOf(effectiveLocalItems[paired[p].lIdx]);
+      const hasUnpairedPivotStolenPrice =
+        paired[p].rIdx - prevPairedRIdx > 1 &&
+        result
+          .slice(prevPairedRIdx + 1, paired[p].rIdx)
+          .some((uIt) => Math.abs(effPriceOf(uIt) - firstRunLocalEff) <= 0.03);
+
+      let repairedShift = false;
+      if (runEnd > p || hasUnpairedPivotStolenPrice) {
         for (const shift of [1, 2]) {
           let shiftMatches = 0;
           for (let k = p; k <= runEnd; k++) {
             const targetLocalIdx = paired[k].lIdx + shift;
             if (
               targetLocalIdx >= 0 &&
-              targetLocalIdx < localItems.length &&
-              Math.abs(effPriceOf(result[paired[k].rIdx]) - effPriceOf(localItems[targetLocalIdx])) <= 0.03
+              targetLocalIdx < effectiveLocalItems.length &&
+              Math.abs(effPriceOf(result[paired[k].rIdx]) - effPriceOf(effectiveLocalItems[targetLocalIdx])) <= 0.03
             ) {
               shiftMatches++;
             }
           }
-          if (shiftMatches >= 2) {
+          const requiredShiftMatches = hasUnpairedPivotStolenPrice ? 1 : 2;
+          if (shiftMatches >= requiredShiftMatches) {
             const lastLocalIdx = paired[runEnd].lIdx;
             const lastResultIdx = paired[runEnd].rIdx;
             const lastResultEff = effPriceOf(result[lastResultIdx]);
             let detectedEndShift = shift;
             for (const endS of [1, 2]) {
               if (
-                lastLocalIdx + endS < localItems.length &&
-                Math.abs(lastResultEff - effPriceOf(localItems[lastLocalIdx + endS])) <= 0.03
+                lastLocalIdx + endS < effectiveLocalItems.length &&
+                Math.abs(lastResultEff - effPriceOf(effectiveLocalItems[lastLocalIdx + endS])) <= 0.03
               ) {
                 detectedEndShift = Math.max(detectedEndShift, endS);
               }
             }
 
+            // Repair any unpaired pivot item(s) immediately before paired[p] whose stolen price/qty kicked off the shift
+            if (paired[p].rIdx - prevPairedRIdx > 1) {
+              let minOcrLine = 0;
+              if (prevPairedRIdx >= 0 && lines.length > 0) {
+                const prevOcrLi = lines.findIndex((ln) => hasNameOverlap(result[prevPairedRIdx].name, ln));
+                if (prevOcrLi >= 0) minOcrLine = prevOcrLi + 1;
+              }
+              let maxOcrLine = lines.length - 1;
+              if (lines.length > 0) {
+                const runStartOcrLi = lines.findIndex(
+                  (ln, idx) => idx >= minOcrLine && hasNameOverlap(result[paired[p].rIdx].name, ln)
+                );
+                if (runStartOcrLi >= 0) maxOcrLine = runStartOcrLi - 1;
+              }
+              for (let u = prevPairedRIdx + 1; u < paired[p].rIdx; u++) {
+                registerWrongUnitRowAndClear(u, true);
+                const recoveredOcrPrice = findDirectOcrPriceForItem(result[u].name, minOcrLine, maxOcrLine);
+                if (recoveredOcrPrice !== null) {
+                  result[u].price = recoveredOcrPrice;
+                  delete result[u].originalPrice;
+                  delete result[u].discount;
+                  delete result[u].finalPrice;
+                  delete result[u].discountLabel;
+                }
+              }
+            }
+
             for (let k = p; k <= runEnd; k++) {
-              applyLocalItemPricesAndQty(paired[k].rIdx, localItems[paired[k].lIdx]);
+              applyLocalItemPricesAndQty(paired[k].rIdx, effectiveLocalItems[paired[k].lIdx]);
+              if ((effectiveLocalItems[paired[k].lIdx].quantity || 1) > 1) {
+                confirmedByLocalQty.add(paired[k].rIdx);
+              }
             }
             // Recover any trailing local OCR item right after runEnd whose price was consumed by the upward shift
-            for (let s = 1; s <= detectedEndShift && lastLocalIdx + s < localItems.length; s++) {
-              const tailLocal = localItems[lastLocalIdx + s];
+            for (let s = 1; s <= detectedEndShift && lastLocalIdx + s < effectiveLocalItems.length; s++) {
+              const tailLocal = effectiveLocalItems[lastLocalIdx + s];
               const alreadyInResultAfter = result
                 .slice(lastResultIdx + 1)
                 .some((rIt) => hasNameOverlap(rIt.name, tailLocal.name));
@@ -4760,9 +4848,27 @@ export function reconcileReceiptItemQuantities<
               }
             }
             p = runEnd;
+            repairedShift = true;
             break;
           }
         }
+      }
+
+      // 3) Single-item trailing shift (e.g. last item in result stole price of dropped final local item)
+      if (
+        !repairedShift &&
+        runEnd === p &&
+        p === paired.length - 1 &&
+        paired[p].rIdx + 1 === result.length &&
+        paired[p].lIdx + 1 < effectiveLocalItems.length &&
+        Math.abs(effPriceOf(result[paired[p].rIdx]) - effPriceOf(effectiveLocalItems[paired[p].lIdx + 1])) <= 0.03
+      ) {
+        applyLocalItemPricesAndQty(paired[p].rIdx, effectiveLocalItems[paired[p].lIdx]);
+        if ((effectiveLocalItems[paired[p].lIdx].quantity || 1) > 1) {
+          confirmedByLocalQty.add(paired[p].rIdx);
+        }
+        const tailLocal = effectiveLocalItems[paired[p].lIdx + 1];
+        pendingTailInsertions.push({ afterIdx: paired[p].rIdx, item: tailLocal });
       }
     }
 
@@ -4783,6 +4889,9 @@ export function reconcileReceiptItemQuantities<
               }
             : {}),
         } as T & { discount?: number; discountLabel?: string });
+        if ((ins.item.quantity || 1) > 1) {
+          confirmedByLocalQty.add(ins.afterIdx + 1);
+        }
       }
     }
   }
@@ -4813,60 +4922,49 @@ export function reconcileReceiptItemQuantities<
     }
   }
 
-  // Step 1: Transfer verified multi-quantities from local OCR to AI items
-  // and reset any AI quantity that contradicts local OCR + standalone OCR qty*unitPrice math.
-  const sameLengthAfterPreStep = localItems.length === result.length;
-  if (sameLengthAfterPreStep) {
-    for (let i = 0; i < result.length; i++) {
-      const gItem = result[i];
-      const lItem = localItems[i];
-      if (!lItem) continue;
+  // Step 1: Transfer verified multi-quantities from name-aligned local OCR items to AI items
+  // and reset ANY AI quantity that contradicts local OCR + standalone OCR qty*unitPrice math.
+  const step1AlignedByResult = new Map<number, ExtractedReceiptItem>();
+  if (effectiveLocalItems.length > 0) {
+    for (const pair of buildNameAlignedPairs(result, effectiveLocalItems)) {
+      step1AlignedByResult.set(pair.rIdx, effectiveLocalItems[pair.lIdx]);
+    }
+  }
+
+  for (let i = 0; i < result.length; i++) {
+    const gItem = result[i];
+    const lItem = step1AlignedByResult.get(i);
+    if (lItem) {
       const gEff = gItem.finalPrice ?? gItem.price;
       const lEff = lItem.finalPrice ?? lItem.price;
-
       if (Math.abs(gEff - lEff) <= 0.03) {
-        if ((lItem.quantity || 1) > 1 && (gItem.quantity || 1) === 1) {
-          const contradictsUnit =
-            gItem.unitPrice &&
-            gItem.unitPrice > 0 &&
-            getItemCandidatePriceError(lItem.quantity * gItem.unitPrice, gItem) === null;
-          if (!contradictsUnit) {
-            gItem.quantity = lItem.quantity;
+        if ((lItem.quantity || 1) > 1) {
+          if ((gItem.quantity || 1) === 1) {
+            const contradictsUnit =
+              gItem.unitPrice &&
+              gItem.unitPrice > 0 &&
+              getItemCandidatePriceError(lItem.quantity * gItem.unitPrice, gItem) === null;
+            if (!contradictsUnit) {
+              gItem.quantity = lItem.quantity;
+              confirmedByLocalQty.add(i);
+            }
+          } else if (gItem.quantity === lItem.quantity) {
+            confirmedByLocalQty.add(i);
           }
-        } else if ((gItem.quantity || 1) > 1 && (lItem.quantity || 1) === 1) {
-          const matchingRow = standaloneQtyRows.some(
-            (row) => row.qty === gItem.quantity && getItemCandidatePriceError(row.expectedTotal, gItem) !== null
-          );
-          const contradictingRow = standaloneQtyRows.some(
-            (row) => row.qty === gItem.quantity && getItemCandidatePriceError(row.expectedTotal, gItem) === null
-          );
-          if (!matchingRow && contradictingRow) {
-            gItem.quantity = 1;
-          }
-        }
-      } else if ((gItem.quantity || 1) > 1 && (lItem.quantity || 1) === 1) {
-        const matchingRow = standaloneQtyRows.some(
-          (row) => row.qty === gItem.quantity && getItemCandidatePriceError(row.expectedTotal, gItem) !== null
-        );
-        const contradictingRow = standaloneQtyRows.some(
-          (row) => row.qty === gItem.quantity && getItemCandidatePriceError(row.expectedTotal, gItem) === null
-        );
-        if (!matchingRow && contradictingRow) {
-          gItem.quantity = 1;
         }
       }
     }
-  } else if (localItems.length > 0) {
-    for (const lItem of localItems) {
-      if ((lItem.quantity || 1) <= 1) continue;
-      const lEff = lItem.finalPrice ?? lItem.price;
-      const matched = result.find((gItem) => {
-        if ((gItem.quantity || 1) !== 1) return false;
-        const gEff = gItem.finalPrice ?? gItem.price;
-        return Math.abs(gEff - lEff) <= 0.02 && hasNameOverlap(lItem.name, gItem.name);
-      });
-      if (matched) {
-        matched.quantity = lItem.quantity;
+
+    // Never allow an unconfirmed qty > 1 that contradicts known standaloneQtyRows (regardless of array length equality)
+    if ((gItem.quantity || 1) > 1 && !confirmedByLocalQty.has(i)) {
+      const matchingRow = standaloneQtyRows.some(
+        (row) => row.qty === gItem.quantity && getItemCandidatePriceError(row.expectedTotal, gItem) !== null
+      );
+      const contradictingRow = standaloneQtyRows.some(
+        (row) => row.qty === gItem.quantity && getItemCandidatePriceError(row.expectedTotal, gItem) === null
+      );
+      if (!matchingRow && contradictingRow) {
+        gItem.quantity = 1;
       }
     }
   }
@@ -4906,10 +5004,12 @@ export function reconcileReceiptItemQuantities<
   };
 
   // Step 2: Enforce price-consistency for every standalone qty x unitPrice row in OCR / Gemini,
-  // prioritizing exact price match over proximity (supports both qty-before and qty-after items).
+  // prioritizing exact price match + confirmed local OCR / OCR position over stale unconfirmed guesses.
   const claimedIndices = new Set<number>();
 
-  for (const row of standaloneQtyRows) {
+  for (let rowIdx = 0; rowIdx < standaloneQtyRows.length; rowIdx++) {
+    const row = standaloneQtyRows[rowIdx];
+
     // 2a. Reset any item holding row.qty whose price does NOT match row.expectedTotal (unless explained by another row)
     const wrongIndices: number[] = [];
     for (let i = 0; i < result.length; i++) {
@@ -4926,22 +5026,24 @@ export function reconcileReceiptItemQuantities<
       }
     }
 
-    // Check whether an unclaimed matching item already has row.qty
-    const alreadyExactMatchIdx = result.findIndex(
-      (it, idx) =>
-        !claimedIndices.has(idx) &&
-        (it.quantity || 1) === row.qty &&
-        getItemCandidatePriceError(row.expectedTotal, it) !== null
-    );
-
-    // Build all candidate items with quantity === 1 that mathematically match row.expectedTotal
-    const exactMatchCandidates: Array<{ idx: number; err: number }> = [];
+    const candidates: Array<{
+      idx: number;
+      err: number;
+      isIncumbent: boolean;
+      isConfirmed: boolean;
+    }> = [];
     for (let i = 0; i < result.length; i++) {
       if (claimedIndices.has(i)) continue;
-      if ((result[i].quantity || 1) !== 1) continue;
+      const itQty = result[i].quantity || 1;
+      if (itQty !== 1 && itQty !== row.qty) continue;
       const err = getItemCandidatePriceError(row.expectedTotal, result[i]);
       if (err !== null) {
-        exactMatchCandidates.push({ idx: i, err });
+        candidates.push({
+          idx: i,
+          err,
+          isIncumbent: itQty === row.qty,
+          isConfirmed: confirmedByLocalQty.has(i),
+        });
       }
     }
 
@@ -4950,13 +5052,7 @@ export function reconcileReceiptItemQuantities<
       result[wrongIdx].quantity = 1;
     }
 
-    if (alreadyExactMatchIdx !== -1) {
-      claimedIndices.add(alreadyExactMatchIdx);
-      row.used = true;
-      continue;
-    }
-
-    if (exactMatchCandidates.length > 0) {
+    if (candidates.length > 0) {
       const anchorIdx =
         wrongIndices.length > 0
           ? wrongIndices[0]
@@ -4971,16 +5067,40 @@ export function reconcileReceiptItemQuantities<
           ? anchorIdx
           : Math.round(row.approxFrac * Math.max(0, result.length - 1));
 
-      exactMatchCandidates.sort((a, b) => {
+      candidates.sort((a, b) => {
         const errDiff = a.err - b.err;
         if (Math.abs(errDiff) > 0.005) return errDiff;
-        return Math.abs(a.idx - targetPos) - Math.abs(b.idx - targetPos);
+        if (a.isConfirmed !== b.isConfirmed) return a.isConfirmed ? -1 : 1;
+        const distA = Math.abs(a.idx - targetPos);
+        const distB = Math.abs(b.idx - targetPos);
+        if (distA !== distB) return distA - distB;
+        if (a.isIncumbent !== b.isIncumbent) return a.isIncumbent ? -1 : 1;
+        return a.idx - b.idx;
       });
-      const chosen = exactMatchCandidates[0];
-      if (anchorIdx < 0 || Math.abs(chosen.idx - targetPos) <= 6 || chosen.err <= 0.01) {
+
+      const chosen = candidates[0];
+      if (chosen.isIncumbent || anchorIdx < 0 || Math.abs(chosen.idx - targetPos) <= 6 || chosen.err <= 0.01) {
         result[chosen.idx].quantity = row.qty;
         claimedIndices.add(chosen.idx);
         row.used = true;
+
+        // If a closer/confirmed candidate replaced an unconfirmed duplicate incumbent, clear excess incumbents
+        // only when no remaining unused qty row explains them
+        const unusedMatchingRowsCount = standaloneQtyRows.filter(
+          (other, oIdx) =>
+            oIdx > rowIdx &&
+            !other.used &&
+            other.qty === row.qty &&
+            Math.abs(other.expectedTotal - row.expectedTotal) <= 0.03
+        ).length;
+        const otherIncumbents = candidates.filter(
+          (c) => c.idx !== chosen.idx && c.isIncumbent && !c.isConfirmed
+        );
+        if (otherIncumbents.length > unusedMatchingRowsCount) {
+          for (const extra of otherIncumbents.slice(unusedMatchingRowsCount)) {
+            result[extra.idx].quantity = 1;
+          }
+        }
       }
     }
   }

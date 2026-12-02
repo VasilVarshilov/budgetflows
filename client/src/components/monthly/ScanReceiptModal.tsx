@@ -54,6 +54,7 @@ import {
   isReceiptHqAddressCandidate,
   findStorePlaceNameNearAddress,
   reconcileReceiptItemQuantities,
+  hasReceiptItemNameOverlap,
 } from "@/utils/receiptParser";
 import { runClientOcr } from "@/utils/tesseractOcr";
 import {
@@ -2167,9 +2168,11 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
             bestChoice.source === "gemini" && initialItems.length === bestChoice.items.length
               ? (bestChoice.items as ReconcileItemInput[]).map((gItem, idx) => {
                   const localMatch = initialItems[idx];
+                  const namesAlign = Boolean(localMatch && hasReceiptItemNameOverlap(localMatch.name, gItem.name));
                   let merged: ReconcileItemInput = gItem;
                   if (
                     localMatch &&
+                    namesAlign &&
                     (localMatch.quantity || 1) > 1 &&
                     (merged.quantity || 1) === 1 &&
                     Math.abs(localMatch.price - merged.price) <= 0.02
@@ -2178,6 +2181,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   }
                   if (
                     localMatch &&
+                    namesAlign &&
                     localMatch.discount &&
                     localMatch.discount > 0 &&
                     !merged.discount &&
@@ -2194,15 +2198,11 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   return merged;
                 })
               : (bestChoice.items as ReconcileItemInput[]);
-          const resolvedItems: ReceiptItemDetail[] = (
-            bestChoice.source === "gemini"
-              ? reconcileReceiptItemQuantities(
-                  mergedGeminiItems,
-                  gData.rawText || ocrRawText,
-                  localParsed.items,
-                  Array.isArray(gData.quantityLines) ? gData.quantityLines : []
-                )
-              : mergedGeminiItems
+          const resolvedItems: ReceiptItemDetail[] = reconcileReceiptItemQuantities(
+            mergedGeminiItems,
+            gData.rawText || ocrRawText,
+            localParsed.items,
+            Array.isArray(gData.quantityLines) ? gData.quantityLines : []
           ).map(({ unitPrice: _unitPrice, ...rest }) => rest);
           const totalAttachedDisc = parseFloat(
             resolvedItems.reduce((s, it) => s + (it.discount || 0), 0).toFixed(2)
