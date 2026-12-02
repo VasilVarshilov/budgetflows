@@ -79,6 +79,8 @@ export interface MetricExplanationData {
   title: string;
   displayValue: string;
   badgeText?: string;
+  periodLabel?: string;
+  plainReasons?: string[];
   formula: string;
   inputsUsed: MetricBreakdownInput[];
   calculationSteps: MetricBreakdownStep[];
@@ -88,12 +90,27 @@ export interface MetricExplanationData {
   targetActionLabel?: string;
 }
 
+export interface AnalysisPeriodMeta {
+  scope: "all" | "single" | "none";
+  monthsCount: number;
+  monthsWithCompletedDataCount: number;
+  emptyMonthsCount: number;
+  sortedMonthKeysAsc: string[];
+  earliestMonthKey?: string;
+  latestMonthKey?: string;
+  budgetEvalMonthKey?: string;
+  exceededCategoryBudgetsCount: number;
+  totalCategoryBudgetsCount: number;
+  electricityRecordsCount: number;
+}
+
 export interface FullAnalysisResult {
   healthScore: FinancialHealthScore;
   totalExpensesAnalyzed: number;
   totalIncomeAnalyzed: number;
   totalSavingsBalance: number;
   monthsAnalyzedCount: number;
+  analysisPeriodMeta: AnalysisPeriodMeta;
   insights: FinancialInsight[];
   topRecommendations: FinancialInsight[];
   metricBreakdowns: Record<AiMetricId, MetricExplanationData>;
@@ -1496,12 +1513,166 @@ export function generateLocalFinancialAnalysis(
   const recommended6MoFund = avgMonthlyExpenses * 6;
   const effectiveMonthsDenominator = monthsCount > 0 ? monthsCount : 1;
 
+  // Read-only period metadata for full calculation transparency (no impact on calculations)
+  const sortedMonthKeysAsc = [...sortedMonthKeysDesc].reverse();
+  const earliestMonthKey = sortedMonthKeysAsc[0];
+  const latestMonthKey = sortedMonthKeysAsc[sortedMonthKeysAsc.length - 1];
+  const hasCompletedIncome = (rec?: MonthlyRecord): boolean =>
+    Array.isArray(rec?.incomes) &&
+    rec!.incomes!.some(
+      (inc) => inc && inc.amount > 0 && inc.type !== "expense" && isRecordCompleted(inc)
+    );
+  const monthsWithCompletedDataCount = sortedMonthKeysAsc.filter(
+    (k) => hasCompletedExpenses(monthlyData[k]) || hasCompletedIncome(monthlyData[k])
+  ).length;
+  const emptyMonthsCount = Math.max(0, monthsCount - monthsWithCompletedDataCount);
+
+  const fmtMonthDisplay = (mk?: string): string =>
+    mk ? formatLocalizedMonthYear(mk, lang) : "";
+  const allDataRangeLabel =
+    monthsCount === 0
+      ? tr("Няма налични данни", "No data available", "Sin datos disponibles")
+      : monthsCount === 1
+      ? tr(
+          `1 месец (${fmtMonthDisplay(earliestMonthKey)})`,
+          `1 month (${fmtMonthDisplay(earliestMonthKey)})`,
+          `1 mes (${fmtMonthDisplay(earliestMonthKey)})`
+        )
+      : tr(
+          `Всички налични данни (${monthsCount} мес.: ${fmtMonthDisplay(earliestMonthKey)} – ${fmtMonthDisplay(latestMonthKey)})`,
+          `All Available Data (${monthsCount} months: ${fmtMonthDisplay(earliestMonthKey)} – ${fmtMonthDisplay(latestMonthKey)})`,
+          `Todos los datos disponibles (${monthsCount} meses: ${fmtMonthDisplay(earliestMonthKey)} – ${fmtMonthDisplay(latestMonthKey)})`
+        );
+  const budgetEvalMonthDisplay = latestMonthWithExpensesKey
+    ? fmtMonthDisplay(latestMonthWithExpensesKey)
+    : tr("Няма данни", "No data", "Sin datos");
+
+  const healthPlainReasons: string[] = [];
+  if (hasHealthData) {
+    if (savingsRate >= 20) {
+      healthPlainReasons.push(
+        tr(
+          `Нормата на спестяване (${roundedSavingsRate}%) е над целта от 20% (+20 т.).`,
+          `Savings rate (${roundedSavingsRate}%) is above the 20% target (+20 pts).`,
+          `La tasa de ahorro (${roundedSavingsRate}%) supera el objetivo del 20% (+20 pts).`
+        )
+      );
+    } else if (savingsRate >= 10) {
+      healthPlainReasons.push(
+        tr(
+          `Нормата на спестяване е умерена (${roundedSavingsRate}%, +10 т.).`,
+          `Savings rate is moderate at ${roundedSavingsRate}% (+10 pts).`,
+          `La tasa de ahorro es moderada (${roundedSavingsRate}%, +10 pts).`
+        )
+      );
+    } else if (avgMonthlyExpenses > avgMonthlyIncome && avgMonthlyExpenses > 0) {
+      healthPlainReasons.push(
+        tr(
+          `Средните разходи (€${avgMonthlyExpenses.toFixed(2)}) надвишават средните приходи (€${avgMonthlyIncome.toFixed(2)}) (−20 т.).`,
+          `Average monthly expenses (€${avgMonthlyExpenses.toFixed(2)}) exceed average income (€${avgMonthlyIncome.toFixed(2)}) (−20 pts).`,
+          `Los gastos mensuales medios (€${avgMonthlyExpenses.toFixed(2)}) superan los ingresos medios (€${avgMonthlyIncome.toFixed(2)}) (−20 pts).`
+        )
+      );
+    } else {
+      healthPlainReasons.push(
+        tr(
+          `Нормата на спестяване е ${roundedSavingsRate}% (под прага от 10% за бонус точки).`,
+          `Savings rate is ${roundedSavingsRate}% (below the 10% bonus threshold).`,
+          `La tasa de ahorro es del ${roundedSavingsRate}% (por debajo del umbral del 10%).`
+        )
+      );
+    }
+
+    if (runwayMonths >= 6) {
+      healthPlainReasons.push(
+        tr(
+          `Аварийният резерв покрива ${runwayMonths} месеца (надвишава 6 месеца, +20 т.).`,
+          `Emergency reserve covers ${runwayMonths} months (exceeds 6 months, +20 pts).`,
+          `El fondo de emergencia cubre ${runwayMonths} meses (supera 6 meses, +20 pts).`
+        )
+      );
+    } else if (runwayMonths >= 3) {
+      healthPlainReasons.push(
+        tr(
+          `Аварийният резерв покрива ${runwayMonths} месеца (над минимума от 3 месеца, +10 т.).`,
+          `Emergency reserve covers ${runwayMonths} months (meets 3+ month target, +10 pts).`,
+          `El fondo de emergencia cubre ${runwayMonths} meses (cumple el objetivo de 3+ meses, +10 pts).`
+        )
+      );
+    } else if (runwayMonths < 1) {
+      healthPlainReasons.push(
+        tr(
+          `Аварийният резерв покрива едва ${runwayMonths} месеца (под 1 месец, −15 т.).`,
+          `Emergency reserve covers only ${runwayMonths} months (under 1 month, −15 pts).`,
+          `El fondo de emergencia cubre solo ${runwayMonths} meses (menos de 1 mes, −15 pts).`
+        )
+      );
+    } else {
+      healthPlainReasons.push(
+        tr(
+          `Аварийният резерв покрива ${runwayMonths} месеца (под препоръчаните 3 месеца).`,
+          `Emergency reserve covers ${runwayMonths} months (below the 3-month guideline).`,
+          `El fondo de emergencia cubre ${runwayMonths} meses (por debajo de los 3 meses recomendados).`
+        )
+      );
+    }
+
+    if (totalMonthlyBudget > 0 && avgMonthlyExpenses > 0) {
+      if (avgMonthlyExpenses <= totalMonthlyBudget) {
+        healthPlainReasons.push(
+          tr(
+            `Средният разход (€${avgMonthlyExpenses.toFixed(2)}) е в рамките на общия месечен бюджет €${totalMonthlyBudget.toFixed(2)} (+10 т.).`,
+            `Average spending (€${avgMonthlyExpenses.toFixed(2)}) stays within the €${totalMonthlyBudget.toFixed(2)} monthly budget (+10 pts).`,
+            `El gasto medio (€${avgMonthlyExpenses.toFixed(2)}) se mantiene dentro del presupuesto mensual de €${totalMonthlyBudget.toFixed(2)} (+10 pts).`
+          )
+        );
+      } else {
+        healthPlainReasons.push(
+          tr(
+            `Средният разход (€${avgMonthlyExpenses.toFixed(2)}) надвишава общия месечен бюджет €${totalMonthlyBudget.toFixed(2)} (−15 т.).`,
+            `Average spending (€${avgMonthlyExpenses.toFixed(2)}) exceeds the €${totalMonthlyBudget.toFixed(2)} monthly budget (−15 pts).`,
+            `El gasto medio (€${avgMonthlyExpenses.toFixed(2)}) supera el presupuesto mensual de €${totalMonthlyBudget.toFixed(2)} (−15 pts).`
+          )
+        );
+      }
+    }
+
+    if (categoryBudgets.length > 0) {
+      if (exceededCategoryBudgets.length === 0) {
+        healthPlainReasons.push(
+          tr(
+            `Категорийните бюджети са спазени за ${budgetEvalMonthDisplay} (0 превишени категории).`,
+            `Category budgets are respected for ${budgetEvalMonthDisplay} (0 overruns).`,
+            `Los presupuestos por categoría se cumplen en ${budgetEvalMonthDisplay} (0 excesos).`
+          )
+        );
+      } else {
+        healthPlainReasons.push(
+          tr(
+            `${exceededCategoryBudgets.length} категорийни бюджета са превишени за ${budgetEvalMonthDisplay} (−${Math.min(10, exceededCategoryBudgets.length * 3)} т.).`,
+            `${exceededCategoryBudgets.length} category budget(s) exceeded for ${budgetEvalMonthDisplay} (−${Math.min(10, exceededCategoryBudgets.length * 3)} pts).`,
+            `${exceededCategoryBudgets.length} presupuesto(s) de categoría excedido(s) en ${budgetEvalMonthDisplay} (−${Math.min(10, exceededCategoryBudgets.length * 3)} pts).`
+          )
+        );
+      }
+    }
+  }
+
   const metricBreakdowns: Record<AiMetricId, MetricExplanationData> = {
     healthScore: {
       id: "healthScore",
       title: tr("Финансов здравен индекс", "Financial Health Index", "Índice de salud financiera"),
       displayValue: hasHealthData ? `${healthScoreVal}/100` : "—",
       badgeText: translateHealthRating(healthRating, lang),
+      periodLabel:
+        categoryBudgets.length > 0 && latestMonthWithExpensesKey
+          ? tr(
+              `${allDataRangeLabel} · Категорийни бюджети: ${budgetEvalMonthDisplay}`,
+              `${allDataRangeLabel} · Category budgets: ${budgetEvalMonthDisplay}`,
+              `${allDataRangeLabel} · Presupuestos por categoría: ${budgetEvalMonthDisplay}`
+            )
+          : allDataRangeLabel,
+      plainReasons: healthPlainReasons,
       formula: tr(
         "50 (База) ± Норма на спестяване (±20) ± Авариен буфер (±20/-15) ± Общ бюджет (+10/-15) − Надвишени категории (до -10) ± Цели (+5/-3), скала 10–100",
         "50 (Base) ± Savings Rate (±20) ± Emergency Buffer (±20/-15) ± Budget Limit (+10/-15) − Category Overspend (up to -10) ± Savings Goals (+5/-3), clamped 10–100",
@@ -1529,7 +1700,7 @@ export function generateLocalFinancialAnalysis(
         },
         {
           label: tr("Надвишени категорийни бюджети", "Exceeded category budgets", "Presupuestos de categoría excedidos"),
-          value: `${exceededCategoryBudgets.length}`,
+          value: `${exceededCategoryBudgets.length} (${budgetEvalMonthDisplay})`,
         },
       ],
       calculationSteps: hasHealthData ? healthScoreFactors : [],
@@ -1611,6 +1782,20 @@ export function generateLocalFinancialAnalysis(
         avgMonthlyIncome > 0
           ? `${savingsRate >= savingsTargetPercent ? "✓ " : ""}${tr("Цел", "Target", "Meta")}: ${savingsTargetPercent}%`
           : undefined,
+      periodLabel: allDataRangeLabel,
+      plainReasons: [
+        avgMonthlyIncome > 0
+          ? tr(
+              `За анализирания период остават средно ${avgNetMonthlySurplus >= 0 ? "+" : "-"}€${Math.abs(avgNetMonthlySurplus).toFixed(2)}/мес от €${avgMonthlyIncome.toFixed(2)} приход.`,
+              `Over the analyzed period, average monthly surplus is ${avgNetMonthlySurplus >= 0 ? "+" : "-"}€${Math.abs(avgNetMonthlySurplus).toFixed(2)} on €${avgMonthlyIncome.toFixed(2)} average income.`,
+              `En el período analizado, el superávit mensual medio es de ${avgNetMonthlySurplus >= 0 ? "+" : "-"}€${Math.abs(avgNetMonthlySurplus).toFixed(2)} sobre €${avgMonthlyIncome.toFixed(2)} de ingresos medios.`
+            )
+          : tr(
+              "Няма отчетени приходи за изчисляване на норма на спестяване.",
+              "No completed income recorded yet to calculate a savings rate.",
+              "Aún no hay ingresos completados para calcular la tasa de ahorro."
+            ),
+      ],
       formula: tr(
         "((Среден месечен приход − Среден месечен разход) ÷ Среден месечен приход) × 100  [в интервала 0% – 100%]",
         "((Avg Monthly Income − Avg Monthly Expenses) ÷ Avg Monthly Income) × 100  [clamped 0% – 100%]",
@@ -1716,6 +1901,18 @@ export function generateLocalFinancialAnalysis(
           : runwayMonths >= 3
           ? tr("Стабилен (3+ мес.)", "Stable (3+ mo.)", "Estable (3+ mes.)")
           : tr("Нужда от попълване", "Needs buildup", "Necesita refuerzo"),
+      periodLabel: tr(
+        `Общ баланс в Спестявания ÷ ${allDataRangeLabel}`,
+        `All-time Savings ledger ÷ ${allDataRangeLabel}`,
+        `Saldo total de Ahorros ÷ ${allDataRangeLabel}`
+      ),
+      plainReasons: [
+        tr(
+          `Разполагате с €${currentSavingsBalance.toFixed(2)} нето спестявания при среден месечен разход €${avgMonthlyExpenses.toFixed(2)}.`,
+          `You hold €${currentSavingsBalance.toFixed(2)} in net savings against €${avgMonthlyExpenses.toFixed(2)} in average monthly expenses.`,
+          `Dispones de €${currentSavingsBalance.toFixed(2)} de ahorro neto frente a €${avgMonthlyExpenses.toFixed(2)} de gasto mensual medio.`
+        ),
+      ],
       formula: tr(
         "Текущ баланс на спестяванията ÷ Среден месечен разход",
         "Current Total Savings Balance ÷ Avg Monthly Expenses",
@@ -1822,6 +2019,21 @@ export function generateLocalFinancialAnalysis(
       title: tr("Потенциал за икономия", "Savings Potential", "Potencial de ahorro"),
       displayValue: `~€${finalPotentialMonthlySavings}`,
       badgeText: tr("на месец", "per month", "al mes"),
+      periodLabel: tr(
+        `${allDataRangeLabel} · Ток: ${electricityHistory.length} отчета · Бюджети: ${budgetEvalMonthDisplay}`,
+        `${allDataRangeLabel} · Electricity: ${electricityHistory.length} bill(s) · Category budgets: ${budgetEvalMonthDisplay}`,
+        `${allDataRangeLabel} · Luz: ${electricityHistory.length} registro(s) · Presupuestos: ${budgetEvalMonthDisplay}`
+      ),
+      plainReasons:
+        savingsPotentialParts.length > 0
+          ? savingsPotentialParts.map((p) => `${p.label}: ${p.delta}`)
+          : [
+              tr(
+                "Не са засечени превишени лимити или висок дял за незабавна оптимизация.",
+                "No overspent limits or concentrated categories currently trigger extra savings.",
+                "No se detectan excesos ni categorías concentradas para recorte inmediato."
+              ),
+            ],
       formula: tr(
         "Сума на активните възможности за оптимизация (Водеща категория 15% + Заведения 25% + Доход 10% + Нощен ток 12% + Преразход по бюджети + Цели/Променливи)",
         "Sum of triggered optimization opportunities (Top Category 15% + Dining 25% + Low Savings Shift 10% + Night Electricity 12% + Budget Overspend + Variable/Goal Pace)",
@@ -1920,6 +2132,19 @@ export function generateLocalFinancialAnalysis(
     totalIncomeAnalyzed: parseFloat(totalIncome.toFixed(2)),
     totalSavingsBalance: parseFloat(currentSavingsBalance.toFixed(2)),
     monthsAnalyzedCount: monthsCount,
+    analysisPeriodMeta: {
+      scope: monthsCount === 0 ? "none" : monthsCount === 1 ? "single" : "all",
+      monthsCount,
+      monthsWithCompletedDataCount,
+      emptyMonthsCount,
+      sortedMonthKeysAsc,
+      earliestMonthKey,
+      latestMonthKey,
+      budgetEvalMonthKey: latestMonthWithExpensesKey,
+      exceededCategoryBudgetsCount: exceededCategoryBudgets.length,
+      totalCategoryBudgetsCount: categoryBudgets.length,
+      electricityRecordsCount: electricityHistory.length,
+    },
     insights: sortedByPriority,
     topRecommendations,
     metricBreakdowns,

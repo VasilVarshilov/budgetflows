@@ -21,6 +21,9 @@ import {
   Database,
   ListChecks,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Calendar,
 } from "lucide-react";
 import { MonthlyRecord, IncomeItem } from "@/types";
 import {
@@ -64,6 +67,11 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
   const [summaryScope, setSummaryScope] = useState<"current" | "all">("current");
   const [analysisRevision, setAnalysisRevision] = useState(0);
   const [selectedMetricId, setSelectedMetricId] = useState<AiMetricId | null>(null);
+  const [showFormula, setShowFormula] = useState(false);
+
+  useEffect(() => {
+    setShowFormula(false);
+  }, [selectedMetricId]);
 
   useEffect(() => {
     if (!selectedMetricId) return;
@@ -179,6 +187,52 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
             <p className="text-slate-300 text-xs sm:text-sm leading-relaxed break-words">
               {t("ai.heroDesc")}
             </p>
+
+            {/* Clear Analysis Period Disclosure */}
+            <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+              <div className="inline-flex flex-wrap items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 border border-white/15 text-indigo-100">
+                <Calendar className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                <span className="text-indigo-200 font-medium">
+                  {t("ai.analysisBasedOnLabel")}
+                </span>
+                <span className="font-bold text-white">
+                  {analysis.analysisPeriodMeta.scope === "none"
+                    ? t("ai.scopeNoDataYet")
+                    : analysis.analysisPeriodMeta.scope === "single" &&
+                      analysis.analysisPeriodMeta.earliestMonthKey
+                    ? t("ai.scopeSingleMonth", {
+                        period: formatLocalizedMonthYear(
+                          analysis.analysisPeriodMeta.earliestMonthKey,
+                          language
+                        ),
+                      })
+                    : t("ai.scopeAllAvailableData", {
+                        count: analysis.analysisPeriodMeta.monthsCount,
+                      })}
+                </span>
+                {analysis.analysisPeriodMeta.monthsCount > 1 &&
+                  analysis.analysisPeriodMeta.earliestMonthKey &&
+                  analysis.analysisPeriodMeta.latestMonthKey && (
+                    <span className="text-indigo-200/90">
+                      ({formatLocalizedMonthYear(analysis.analysisPeriodMeta.earliestMonthKey, language)}
+                      {" – "}
+                      {formatLocalizedMonthYear(analysis.analysisPeriodMeta.latestMonthKey, language)})
+                    </span>
+                  )}
+              </div>
+
+              {analysis.analysisPeriodMeta.totalCategoryBudgetsCount > 0 &&
+                analysis.analysisPeriodMeta.budgetEvalMonthKey && (
+                  <span className="text-[11px] text-indigo-200/90">
+                    {t("ai.budgetEvalNote", {
+                      period: formatLocalizedMonthYear(
+                        analysis.analysisPeriodMeta.budgetEvalMonthKey,
+                        language
+                      ),
+                    })}
+                  </span>
+                )}
+            </div>
           </div>
         </div>
 
@@ -295,6 +349,35 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
             </div>
           </button>
         </div>
+
+        {/* Plain-Language Score Explanation & Details Entry */}
+        {analysis.healthScore.hasData &&
+          analysis.healthScore.score !== null &&
+          (analysis.metricBreakdowns.healthScore.plainReasons?.length ?? 0) > 0 && (
+            <div className="relative z-10 mt-4 rounded-2xl bg-white/8 border border-white/12 p-3.5 sm:p-4 backdrop-blur-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <span className="text-xs font-bold text-white">
+                  {t("ai.whyScoreTitle", { score: analysis.healthScore.score })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMetricId("healthScore")}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-300 hover:text-sky-200 transition-colors cursor-pointer"
+                >
+                  <span>{t("ai.detailsBtn")}</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <ul className="space-y-1 text-xs text-slate-200">
+                {analysis.metricBreakdowns.healthScore.plainReasons!.map((reason, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="text-emerald-400 font-bold mt-0.5 shrink-0">•</span>
+                    <span className="break-words leading-relaxed">{reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
       </div>
 
       {/* Modern AI Chat Assistant */}
@@ -569,16 +652,39 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
 
               {/* Scrollable Content */}
               <div className="p-4 sm:p-5 overflow-y-auto overflow-x-hidden flex-1 min-h-0 space-y-4 text-xs sm:text-sm min-w-0">
-                {/* Formula */}
-                <div className="rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-900/70 p-3.5 min-w-0">
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 mb-1.5">
-                    <Calculator className="w-3.5 h-3.5 shrink-0" />
-                    <span>{t("ai.metricModal.formulaLabel")}</span>
+                {/* Analyzed Period Disclosure */}
+                {detail.periodLabel && (
+                  <div className="rounded-xl bg-slate-100/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 p-3 min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
+                      <Calendar className="w-3.5 h-3.5 shrink-0 text-indigo-500" />
+                      <span>{t("ai.metricModal.analyzedPeriodLabel")}</span>
+                    </div>
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 break-words">
+                      {detail.periodLabel}
+                    </p>
                   </div>
-                  <p className="text-xs font-mono text-slate-800 dark:text-slate-200 break-words leading-relaxed">
-                    {detail.formula}
-                  </p>
-                </div>
+                )}
+
+                {/* Plain-language Why Explanation */}
+                {detail.plainReasons && detail.plainReasons.length > 0 && (
+                  <div className="rounded-xl bg-emerald-50/70 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/60 p-3.5 min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300 mb-1.5">
+                      <Info className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t("ai.metricModal.whyValueTitle")}</span>
+                    </div>
+                    <ul className="space-y-1">
+                      {detail.plainReasons.map((reason, idx) => (
+                        <li
+                          key={idx}
+                          className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 leading-relaxed break-words"
+                        >
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold shrink-0">•</span>
+                          <span className="min-w-0 flex-1">{reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
 
                 {/* Inputs Used */}
                 <div className="space-y-2 min-w-0">
@@ -639,6 +745,40 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
                       </div>
                     ))}
                   </div>
+                </div>
+
+                {/* Collapsible Formula Section (Collapsed by Default) */}
+                <div className="min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowFormula((prev) => !prev)}
+                    aria-expanded={showFormula}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-50/90 hover:bg-indigo-100/90 dark:bg-indigo-950/40 dark:hover:bg-indigo-950/70 border border-indigo-200/80 dark:border-indigo-900/70 text-xs font-semibold text-indigo-700 dark:text-indigo-300 transition-colors cursor-pointer"
+                  >
+                    <Calculator className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {showFormula
+                        ? t("ai.metricModal.hideFormulaBtn")
+                        : t("ai.metricModal.showFormulaBtn")}
+                    </span>
+                    {showFormula ? (
+                      <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                  </button>
+
+                  {showFormula && (
+                    <div className="mt-2 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200/80 dark:border-indigo-900/70 p-3.5 min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-indigo-700 dark:text-indigo-300 mb-1.5">
+                        <Calculator className="w-3.5 h-3.5 shrink-0" />
+                        <span>{t("ai.metricModal.formulaLabel")}</span>
+                      </div>
+                      <p className="text-xs font-mono text-slate-800 dark:text-slate-200 break-words leading-relaxed">
+                        {detail.formula}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 {/* Interpretation */}
