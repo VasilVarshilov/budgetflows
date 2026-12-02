@@ -109,6 +109,7 @@ interface IncomeTabProps {
   allMonthlyData: Record<string, MonthlyRecord>;
   onMonthChange: (newMonth: string) => void;
   onSaveIncomesForMonth: (monthKey: string, incomes: IncomeItem[]) => void;
+  onPropagateRecurringTemplate?: (template: RecurringIncomeTemplate) => void;
   onAllocateIncomeToSavings?: (payload: IncomeToSavingsTransferInput) => void;
   onTriggerSync?: () => void;
   onOpenCalendar?: (dateKey?: string) => void;
@@ -126,6 +127,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
   allMonthlyData,
   onMonthChange,
   onSaveIncomesForMonth,
+  onPropagateRecurringTemplate,
   onAllocateIncomeToSavings,
   onTriggerSync,
   onOpenCalendar,
@@ -299,8 +301,8 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
 
   // Due / Expected Incomes computed from recurring templates
   const dueExpectedIncomes = useMemo(() => {
-    return getDueExpectedIncomes(recurringTemplates, new Date(), language);
-  }, [recurringTemplates, language]);
+    return getDueExpectedIncomes(recurringTemplates, new Date(), language, allMonthlyData);
+  }, [recurringTemplates, language, allMonthlyData]);
 
   // Available months & years across records
   const { availableMonths, availableYears } = useMemo(() => {
@@ -779,9 +781,10 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
 
     // Case A: Editing an existing Recurring Template
     if (editingTemplateId) {
+      let editedTemplate: RecurringIncomeTemplate | null = null;
       const updatedTemplates = recurringTemplates.map((tpl) => {
         if (tpl.id !== editingTemplateId) return tpl;
-        return {
+        editedTemplate = {
           ...tpl,
           categoryId: formCategory.id,
           categoryName: formCategory.name,
@@ -799,9 +802,13 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
             formFrequency === "weekly" ? Number(formDayOfWeek) : undefined,
           startDate: safeDateStr,
         };
+        return editedTemplate;
       });
       setRecurringTemplates(updatedTemplates);
       saveRecurringIncomes(updatedTemplates);
+      if (editedTemplate) {
+        onPropagateRecurringTemplate?.(editedTemplate);
+      }
       onTriggerSync?.();
       setIsFormOpen(false);
       showToast(t("income.toastTemplateUpdatedPlain"));

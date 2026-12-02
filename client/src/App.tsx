@@ -93,13 +93,18 @@ import {
   saveNotificationsStore,
 } from "@/utils/notificationsEngine";
 import {
+  filterOutNewlyInsertedRuleDuplicates,
   generateDueRecurringInstances,
   hasRuleOccurrenceInMonth,
+  haveRuleDefinitionFieldsChanged,
+  isRepeatingFrequency,
   isSubMonthlyFrequency,
   normalizeMonthlyDataConsistency,
   partitionExpensesByRepeat,
   normalizeIncomeByRepeat,
   parseMonthKeyToYearMonth,
+  propagateRecurringTemplateToMonthlyData,
+  propagateRuleUpdateAcrossMonthlyData,
 } from "@/utils/recurrenceEngine";
 import {
   AppNotification,
@@ -109,6 +114,7 @@ import {
   NotificationsStoreState,
   NotificationTarget,
   OpenRecordTarget,
+  RecurringIncomeTemplate,
 } from "@/types";
 
 type Tab = "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "budgets" | "ai-analysis" | "backup";
@@ -369,9 +375,20 @@ const AppContent: React.FC = () => {
       storedMonthly && typeof storedMonthly === "object" ? storedMonthly : {};
     const { updatedMonthlyData: migratedMonthly, migratedCount } =
       normalizeMonthlyDataConsistency(rawMonthly);
+    let templateSyncedData = migratedMonthly;
+    let templateSyncCount = 0;
+    const storedTemplates = loadRecurringIncomes();
+    for (const tpl of storedTemplates) {
+      if (!tpl?.active) continue;
+      const syncRes = propagateRecurringTemplateToMonthlyData(templateSyncedData, tpl);
+      if (syncRes.updatedCount > 0) {
+        templateSyncedData = syncRes.updatedMonthlyData;
+        templateSyncCount += syncRes.updatedCount;
+      }
+    }
     const { updatedMonthlyData: normalizedMonthly, generatedCount } =
-      generateDueRecurringInstances(migratedMonthly);
-    if (migratedCount > 0 || generatedCount > 0) {
+      generateDueRecurringInstances(templateSyncedData);
+    if (migratedCount > 0 || templateSyncCount > 0 || generatedCount > 0) {
       userStorage.setJSON(STORAGE_BASE_MONTHLY, normalizedMonthly, targetUid);
     }
 
@@ -765,12 +782,23 @@ const AppContent: React.FC = () => {
             : [],
           Array.isArray(expensesData.additional_expenses)
             ? expensesData.additional_expenses
-            : []
+            : [],
+          undefined,
+          undefined,
+          monthKey
         );
         normalizedExpensesData = {
           ...expensesData,
-          fixed_expenses: partitioned.fixedExpenses,
-          additional_expenses: partitioned.additionalExpenses,
+          fixed_expenses: filterOutNewlyInsertedRuleDuplicates(
+            partitioned.fixedExpenses,
+            existing.expenses?.fixed_expenses,
+            monthKey
+          ),
+          additional_expenses: filterOutNewlyInsertedRuleDuplicates(
+            partitioned.additionalExpenses,
+            existing.expenses?.additional_expenses,
+            monthKey
+          ),
         };
       }
 
@@ -780,7 +808,52 @@ const AppContent: React.FC = () => {
         incomes: existing.incomes || [],
       };
 
-      const newData = { ...prev, [monthKey]: updated };
+      let newData: Record<string, MonthlyRecord> = { ...prev, [monthKey]: updated };
+
+      // Single-Source-of-Truth Propagation: if any repeating expense rule was edited,
+      // propagate updated Name/Category, Amount, Note, Location, Budget & Schedule to all
+      // future UNCOMPLETED occurrences while leaving past COMPLETED occurrences untouched.
+      if (Array.isArray(normalizedExpensesData?.fixed_expenses)) {
+        const prevLookup = new Map<string, { item: ExpenseItem; month: string }>();
+        [
+          ...(existing.expenses?.fixed_expenses || []),
+          ...(existing.expenses?.additional_expenses || []),
+        ].forEach((it) => {
+          if (it?.id) prevLookup.set(it.id, { item: it, month: monthKey });
+        });
+
+        for (const item of normalizedExpensesData.fixed_expenses) {
+          if (!item?.id || !isRepeatingFrequency(item.repeat)) continue;
+          let foundPrev = prevLookup.get(item.id);
+          if (!foundPrev) {
+            for (const [mK, mRec] of Object.entries(prev)) {
+              if (!mRec?.expenses) continue;
+              const hit =
+                (mRec.expenses.fixed_expenses || []).find((i) => i.id === item.id) ||
+                (mRec.expenses.additional_expenses || []).find((i) => i.id === item.id);
+              if (hit) {
+                foundPrev = { item: hit, month: mK };
+                break;
+              }
+            }
+          }
+          if (
+            foundPrev &&
+            haveRuleDefinitionFieldsChanged(foundPrev.item, item, foundPrev.month, monthKey)
+          ) {
+            const propRes = propagateRuleUpdateAcrossMonthlyData(newData, {
+              editedItem: item,
+              editedMonthKey: monthKey,
+              kind: "expense",
+              prevItem: foundPrev.item,
+            });
+            if (propRes.updatedCount > 0 || propRes.updatedMonthlyData !== newData) {
+              newData = propRes.updatedMonthlyData;
+            }
+          }
+        }
+      }
+
       monthlyDataRef.current = newData;
       saveMonthlyToStorage(newData, targetUid);
       setMonthlyData(newData);
@@ -1147,6 +1220,35 @@ const AppContent: React.FC = () => {
         return;
       }
 
+      const existingExpenses = existing.expenses || {
+        saved_em2_eur: 0,
+        fixed_expenses: [],
+        additional_expenses: [],
+      };
+      const existingFixed = existingExpenses.fixed_expenses || [];
+      const alreadyMaterializedExpense =
+        ruleId &&
+        (isSubMonthly
+          ? existingFixed.some(
+              (item) =>
+                (item.recurrenceSourceId === ruleId || item.id === ruleId) &&
+                (item.expectedDate === ev.dateKey ||
+                  item.recurrenceOccurrenceKey === (ev.recurrenceOccurrenceKey || ev.dateKey))
+            )
+          : evMonthInfo
+          ? hasRuleOccurrenceInMonth(
+              existingFixed,
+              ruleId,
+              evMonthInfo.year,
+              evMonthInfo.monthIndex,
+              monthKey
+            )
+          : false);
+
+      if (alreadyMaterializedExpense) {
+        return;
+      }
+
       const newExpense: ExpenseItem = {
         id: `fix_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
         categoryId: ev.categoryId,
@@ -1181,16 +1283,11 @@ const AppContent: React.FC = () => {
         completedAt: nowIso,
       };
 
-      const existingExpenses = existing.expenses || {
-        saved_em2_eur: 0,
-        fixed_expenses: [],
-        additional_expenses: [],
-      };
       const updated: MonthlyRecord = {
         ...existing,
         expenses: {
           ...existingExpenses,
-          fixed_expenses: [...(existingExpenses.fixed_expenses || []), newExpense],
+          fixed_expenses: [...existingFixed, newExpense],
         },
       };
       const newData = { ...prev, [monthKey]: updated };
@@ -1213,7 +1310,13 @@ const AppContent: React.FC = () => {
       const existing = prev[monthKey] || createEmptyMonthlyRecord(monthKey);
 
       const normalizedIncomes = Array.isArray(incomes)
-        ? incomes.map((inc) => normalizeIncomeByRepeat(inc).item)
+        ? filterOutNewlyInsertedRuleDuplicates(
+            incomes.map((inc) =>
+              normalizeIncomeByRepeat(inc, undefined, undefined, monthKey).item
+            ),
+            existing.incomes,
+            monthKey
+          )
         : [];
 
       const updated: MonthlyRecord = {
@@ -1221,13 +1324,65 @@ const AppContent: React.FC = () => {
         incomes: normalizedIncomes,
       };
 
-      const newData = { ...prev, [monthKey]: updated };
+      let newData: Record<string, MonthlyRecord> = { ...prev, [monthKey]: updated };
+
+      // Single-Source-of-Truth Propagation for repeating Income rules:
+      const prevIncLookup = new Map<string, { item: IncomeItem; month: string }>();
+      (existing.incomes || []).forEach((it) => {
+        if (it?.id) prevIncLookup.set(it.id, { item: it, month: monthKey });
+      });
+
+      for (const inc of normalizedIncomes) {
+        if (!inc?.id || !isRepeatingFrequency(inc.repeat)) continue;
+        let foundPrev = prevIncLookup.get(inc.id);
+        if (!foundPrev) {
+          for (const [mK, mRec] of Object.entries(prev)) {
+            if (!mRec || !Array.isArray(mRec.incomes)) continue;
+            const hit = mRec.incomes.find((i) => i.id === inc.id);
+            if (hit) {
+              foundPrev = { item: hit, month: mK };
+              break;
+            }
+          }
+        }
+        if (
+          foundPrev &&
+          haveRuleDefinitionFieldsChanged(foundPrev.item, inc, foundPrev.month, monthKey)
+        ) {
+          const propRes = propagateRuleUpdateAcrossMonthlyData(newData, {
+            editedItem: inc,
+            editedMonthKey: monthKey,
+            kind: "income",
+            prevItem: foundPrev.item,
+          });
+          if (propRes.updatedCount > 0 || propRes.updatedMonthlyData !== newData) {
+            newData = propRes.updatedMonthlyData;
+          }
+        }
+      }
+
       monthlyDataRef.current = newData;
       saveMonthlyToStorage(newData, targetUid);
       setMonthlyData(newData);
       triggerAutoSync();
     },
     [incomeSelectedMonth, activeUid, saveMonthlyToStorage, triggerAutoSync]
+  );
+
+  // Propagate RecurringIncomeTemplate edits to all linked future uncompleted incomes
+  const handlePropagateRecurringTemplate = useCallback(
+    (template: RecurringIncomeTemplate) => {
+      const targetUid = userStorage.getActiveUid();
+      const prev = monthlyDataRef.current;
+      const res = propagateRecurringTemplateToMonthlyData(prev, template);
+      if (res.updatedCount > 0 && res.updatedMonthlyData !== prev) {
+        monthlyDataRef.current = res.updatedMonthlyData;
+        saveMonthlyToStorage(res.updatedMonthlyData, targetUid);
+        setMonthlyData(res.updatedMonthlyData);
+        triggerAutoSync();
+      }
+    },
+    [saveMonthlyToStorage, triggerAutoSync]
   );
 
   // Global Savings Save
@@ -1554,6 +1709,7 @@ const AppContent: React.FC = () => {
             allMonthlyData={monthlyData}
             onMonthChange={updateIncomeSelectedMonth}
             onSaveIncomesForMonth={handleSaveIncomesForMonth}
+            onPropagateRecurringTemplate={handlePropagateRecurringTemplate}
             onAllocateIncomeToSavings={handleAllocateIncomeToSavings}
             onTriggerSync={triggerAutoSync}
             onOpenCalendar={handleOpenCalendar}

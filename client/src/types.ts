@@ -130,6 +130,8 @@ export interface ExpenseItem {
   recurrenceSourceId?: string;
   /** Occurrence key (YYYY-MM-DD) for idempotent generation & dismissal tracking. */
   recurrenceOccurrenceKey?: string;
+  /** Date boundary (YYYY-MM-DD) from which a later continuation rule supersedes this root for future generation without mutating this record. */
+  recurrenceSupersededFromDate?: string;
   isFixedItem?: boolean;
   sourceMonth?: string;
   budgetCategoryId?: string; // Unique budget category ID (e.g. 'b_food', 'b_entertainment') or 'none'

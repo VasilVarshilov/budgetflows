@@ -420,7 +420,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     }
 
     const { fixedExpenses: normalizedFixed, additionalExpenses: normalizedAdditional } =
-      partitionExpensesByRepeat(rawFixed, savedAdditionalRaw);
+      partitionExpensesByRepeat(rawFixed, savedAdditionalRaw, undefined, undefined, currentMonth);
 
     return { fixed: normalizedFixed, additional: normalizedAdditional };
   }
@@ -434,31 +434,45 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     () => initialPartition.additional,
   );
 
-  // Refs to prevent phantom saves on initial mount or month switching
+  // Refs to prevent phantom saves on initial mount, month switching, or external propagation updates
   const hasInitializedSaveRef = useRef<boolean>(false);
   const lastMonthRef = useRef<string>(currentMonth);
+  const prevInitialPropRef = useRef<any>(initialData);
   const syncingMonthSnapshotRef = useRef<string | null>(null);
   const prevDataRef = useRef<string>("");
 
-  // Sync state if month changes (without triggering a phantom auto-save)
+  // Sync state if month changes OR initialData updates externally (e.g. recurring propagation / generation / Dashboard toggle)
   useEffect(() => {
-    if (lastMonthRef.current === currentMonth) return;
+    const monthChanged = lastMonthRef.current !== currentMonth;
+    const initialPropChanged = prevInitialPropRef.current !== initialData;
+    if (!monthChanged && !initialPropChanged) return;
+
     lastMonthRef.current = currentMonth;
+    prevInitialPropRef.current = initialData;
 
     const { fixed: nextFixed, additional: nextAdditional } =
       resolveMonthExpensesFromData(initialData);
 
-    syncingMonthSnapshotRef.current = JSON.stringify({
+    const nextSnapshot = JSON.stringify({
       saved_em2_eur: initialData?.expenses?.saved_em2_eur || 0,
       fixed_expenses: nextFixed,
       additional_expenses: nextAdditional,
     });
 
+    // If only our own save echoed back via initialData, do not reset state unnecessarily
+    if (!monthChanged && nextSnapshot === prevDataRef.current) {
+      return;
+    }
+
+    syncingMonthSnapshotRef.current = nextSnapshot;
     setFixedExpenses(nextFixed);
     setExpenses(nextAdditional);
-    const nextDefaultDate = getDefaultDateKeyForMonth(currentMonth);
-    setExpenseDate(nextDefaultDate);
-    setFixedDate(nextDefaultDate);
+
+    if (monthChanged) {
+      const nextDefaultDate = getDefaultDateKeyForMonth(currentMonth);
+      setExpenseDate(nextDefaultDate);
+      setFixedDate(nextDefaultDate);
+    }
   }, [currentMonth, initialData]);
 
   // UI State - initialized from persistent storage

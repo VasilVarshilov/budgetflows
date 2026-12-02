@@ -1,5 +1,14 @@
-import { ExpenseItem, IncomeItem, MonthlyRecord, RepeatFrequency } from "@/types";
+import {
+  ExpenseItem,
+  IncomeItem,
+  MonthlyRecord,
+  ReceiptItemDetail,
+  RecurringIncomeTemplate,
+  RepeatFrequency,
+  TransactionLocation,
+} from "@/types";
 import { MONTHS_BG } from "./comparisonStorage";
+import { isRecordCompleted } from "./expenseStatus";
 import { createEmptyMonthlyRecord } from "./incomeStorage";
 import { STORAGE_BASE_RECURRENCE_DISMISSED, userStorage } from "./userStorage";
 import {
@@ -722,18 +731,277 @@ export function normalizeIncomeByRepeat(
   };
 }
 
+function getYearMonthScore(ym?: { year: number; monthIndex: number } | null): number | null {
+  if (!ym) return null;
+  return ym.year * 12 + ym.monthIndex;
+}
+
+function getEffectiveOccurrenceDateKey(
+  item?: Pick<ExpenseItem, "expectedDate" | "date" | "createdAt" | "recurrenceOccurrenceKey"> | null,
+  fallbackMonthKey?: string
+): string | null {
+  if (!item) return null;
+  const parsed =
+    parseSafeLocalDate(item.expectedDate) ||
+    parseSafeLocalDate(item.recurrenceOccurrenceKey) ||
+    parseSafeLocalDate(item.date) ||
+    parseSafeLocalDate(item.createdAt);
+  if (parsed) {
+    return toYyyyMmDd(parsed);
+  }
+  const ym = parseMonthKeyToYearMonth(fallbackMonthKey);
+  if (ym) {
+    return `${ym.year}-${String(ym.monthIndex + 1).padStart(2, "0")}-01`;
+  }
+  return null;
+}
+
+function locationsEqual(
+  a?: TransactionLocation,
+  b?: TransactionLocation
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    (a.placeName || "") === (b.placeName || "") &&
+    (a.address || "") === (b.address || "") &&
+    a.lat === b.lat &&
+    a.lng === b.lng
+  );
+}
+
+function receiptItemsEqual(
+  a?: ReceiptItemDetail[],
+  b?: ReceiptItemDetail[]
+): boolean {
+  const arrA = Array.isArray(a) ? a : [];
+  const arrB = Array.isArray(b) ? b : [];
+  if (arrA.length === 0 && arrB.length === 0) return true;
+  if (arrA.length !== arrB.length) return false;
+  return JSON.stringify(arrA) === JSON.stringify(arrB);
+}
+
+function isOccurrenceAfterRule(
+  ruleItem: Pick<ExpenseItem, "expectedDate" | "date" | "createdAt" | "recurrenceOccurrenceKey" | "repeat">,
+  ruleMonthKey: string,
+  childItem: Pick<ExpenseItem, "expectedDate" | "date" | "createdAt" | "recurrenceOccurrenceKey">,
+  childMonthKey: string
+): boolean {
+  const ruleYmScore = getYearMonthScore(
+    resolveItemOccurrenceYearMonth(ruleItem, ruleMonthKey) ?? parseMonthKeyToYearMonth(ruleMonthKey)
+  );
+  const childYmScore = getYearMonthScore(
+    resolveItemOccurrenceYearMonth(childItem, childMonthKey) ?? parseMonthKeyToYearMonth(childMonthKey)
+  );
+  if (ruleYmScore !== null && childYmScore !== null) {
+    if (childYmScore > ruleYmScore) return true;
+    if (childYmScore < ruleYmScore) return false;
+  }
+  if (isSubMonthlyFrequency(ruleItem.repeat)) {
+    const ruleDateKey = getEffectiveOccurrenceDateKey(ruleItem, ruleMonthKey);
+    const childDateKey = getEffectiveOccurrenceDateKey(childItem, childMonthKey);
+    if (ruleDateKey && childDateKey) {
+      return childDateKey > ruleDateKey;
+    }
+  }
+  return false;
+}
+
+export function haveRuleDefinitionFieldsChanged(
+  prevItem?: ExpenseItem | IncomeItem | null,
+  nextItem?: ExpenseItem | IncomeItem | null,
+  prevMonthKey?: string,
+  nextMonthKey?: string
+): boolean {
+  if (!prevItem || !nextItem) return Boolean(nextItem);
+  if (prevItem.categoryId !== nextItem.categoryId) return true;
+  if (prevItem.categoryName !== nextItem.categoryName) return true;
+  if (prevItem.categoryIcon !== nextItem.categoryIcon) return true;
+  if (prevItem.categoryColor !== nextItem.categoryColor) return true;
+  if ((prevItem.merchantName || "") !== (nextItem.merchantName || "")) return true;
+  if (Number(prevItem.amount) !== Number(nextItem.amount)) return true;
+  if ((prevItem.note || "") !== (nextItem.note || "")) return true;
+  if (!receiptItemsEqual(prevItem.receiptItems, nextItem.receiptItems)) return true;
+  if (!locationsEqual(prevItem.location, nextItem.location)) return true;
+  if ((prevItem.budgetCategoryId || "") !== (nextItem.budgetCategoryId || "")) return true;
+  if ((prevItem.budgetCategoryName || "") !== (nextItem.budgetCategoryName || "")) return true;
+  if (normalizeRepeatValue(prevItem.repeat) !== normalizeRepeatValue(nextItem.repeat)) {
+    return true;
+  }
+
+  const prevSched = getItemRecurrenceSchedule(prevItem, prevMonthKey);
+  const nextSched = getItemRecurrenceSchedule(nextItem, nextMonthKey);
+  if (
+    prevSched.dayOfMonth !== nextSched.dayOfMonth ||
+    prevSched.monthOfYear !== nextSched.monthOfYear ||
+    prevSched.dayOfWeek !== nextSched.dayOfWeek
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Applies the current recurring rule definition (Name/Category, Amount, Note, Location, Budget, Repeat, Schedule)
+ * onto an UNCOMPLETED generated child occurrence while preserving child completion & audit metadata.
+ * Past completed occurrences are NEVER modified.
+ */
+export function applyRuleDefinitionToOccurrence<T extends ExpenseItem>(
+  rule: ExpenseItem | IncomeItem,
+  child: T,
+  ruleMonthKey: string,
+  childMonthKey: string,
+  options?: { newSourceId?: string }
+): { item: T; changed: boolean } {
+  if (isRecordCompleted(child)) {
+    return { item: child, changed: false };
+  }
+
+  const normalizedRepeat = normalizeRepeatValue(rule.repeat);
+  if (normalizedRepeat === "never") {
+    return { item: child, changed: false };
+  }
+
+  const schedule = getItemRecurrenceSchedule({ ...rule, repeat: normalizedRepeat }, ruleMonthKey);
+  const nextSourceId = options?.newSourceId ?? child.recurrenceSourceId;
+
+  let nextExpectedDate = child.expectedDate;
+  let nextDate = child.date;
+  let nextOccurrenceKey = child.recurrenceOccurrenceKey;
+
+  if (!isSubMonthlyFrequency(normalizedRepeat) && typeof schedule.dayOfMonth === "number") {
+    const childYm =
+      resolveItemOccurrenceYearMonth(child, childMonthKey) ??
+      parseMonthKeyToYearMonth(childMonthKey);
+    if (childYm) {
+      const targetDay = Math.min(
+        clampDayOfMonth(schedule.dayOfMonth),
+        daysInMonth(childYm.year, childYm.monthIndex)
+      );
+      const alignedDate = new Date(childYm.year, childYm.monthIndex, targetDay, 12, 0, 0, 0);
+      const alignedKey = toYyyyMmDd(alignedDate);
+      const currentEffective = getEffectiveOccurrenceDateKey(child, childMonthKey);
+      if (currentEffective !== alignedKey || child.expectedDate !== alignedKey) {
+        nextExpectedDate = alignedKey;
+        nextDate = alignedDate.toISOString();
+        if (child.recurrenceOccurrenceKey && /^\d{4}-\d{2}-\d{2}$/.test(child.recurrenceOccurrenceKey)) {
+          nextOccurrenceKey = alignedKey;
+        }
+      }
+    }
+  }
+
+  const nextNote = rule.note && rule.note.trim() ? rule.note : undefined;
+  const nextMerchant = rule.merchantName && rule.merchantName.trim() ? rule.merchantName : undefined;
+  const nextLocation = rule.location ? { ...rule.location } : undefined;
+  const nextBudgetId = rule.budgetCategoryId || undefined;
+  const nextBudgetName = rule.budgetCategoryName || undefined;
+  const nextReceiptItems =
+    Array.isArray(rule.receiptItems) && rule.receiptItems.length > 0
+      ? rule.receiptItems.map((it) => ({ ...it }))
+      : undefined;
+
+  const prevDom = child.recurrenceDayOfMonth;
+  const prevMoy = child.recurrenceMonthOfYear;
+  const prevDow = child.recurrenceDayOfWeek;
+  const nextDom = normalizedRepeat === "daily" || normalizedRepeat === "weekly" || normalizedRepeat === "biweekly"
+    ? undefined
+    : schedule.dayOfMonth;
+  const nextMoy = normalizedRepeat === "yearly" ? schedule.monthOfYear : undefined;
+  const nextDow =
+    normalizedRepeat === "weekly" || normalizedRepeat === "biweekly"
+      ? schedule.dayOfWeek
+      : undefined;
+
+  const hasChanges =
+    child.categoryId !== rule.categoryId ||
+    child.categoryName !== rule.categoryName ||
+    child.categoryIcon !== rule.categoryIcon ||
+    child.categoryColor !== rule.categoryColor ||
+    (child.merchantName || undefined) !== nextMerchant ||
+    Number(child.amount) !== Number(rule.amount) ||
+    (child.note || undefined) !== nextNote ||
+    !receiptItemsEqual(child.receiptItems, nextReceiptItems) ||
+    !locationsEqual(child.location, nextLocation) ||
+    (child.budgetCategoryId || undefined) !== nextBudgetId ||
+    (child.budgetCategoryName || undefined) !== nextBudgetName ||
+    child.repeat !== normalizedRepeat ||
+    child.isRecurring !== true ||
+    child.isFixedItem !== true ||
+    prevDom !== nextDom ||
+    prevMoy !== nextMoy ||
+    prevDow !== nextDow ||
+    child.expectedDate !== nextExpectedDate ||
+    child.date !== nextDate ||
+    child.recurrenceOccurrenceKey !== nextOccurrenceKey ||
+    child.recurrenceSourceId !== nextSourceId;
+
+  if (!hasChanges) {
+    return { item: child, changed: false };
+  }
+
+  const updated: T = {
+    ...child,
+    categoryId: rule.categoryId,
+    categoryName: rule.categoryName,
+    categoryIcon: rule.categoryIcon,
+    categoryColor: rule.categoryColor,
+    amount: rule.amount,
+    repeat: normalizedRepeat,
+    isRecurring: true,
+    isFixedItem: true,
+    date: nextDate,
+    expectedDate: nextExpectedDate,
+    recurrenceSourceId: nextSourceId,
+  };
+
+  if (nextNote !== undefined) updated.note = nextNote;
+  else delete updated.note;
+
+  if (nextMerchant !== undefined) updated.merchantName = nextMerchant;
+  else delete updated.merchantName;
+
+  if (nextLocation !== undefined) updated.location = nextLocation;
+  else delete updated.location;
+
+  if (nextBudgetId !== undefined) updated.budgetCategoryId = nextBudgetId;
+  else delete updated.budgetCategoryId;
+
+  if (nextBudgetName !== undefined) updated.budgetCategoryName = nextBudgetName;
+  else delete updated.budgetCategoryName;
+
+  if (nextReceiptItems !== undefined) updated.receiptItems = nextReceiptItems;
+  else delete updated.receiptItems;
+
+  if (nextOccurrenceKey !== undefined) updated.recurrenceOccurrenceKey = nextOccurrenceKey;
+  else delete updated.recurrenceOccurrenceKey;
+
+  if (typeof nextDom === "number") updated.recurrenceDayOfMonth = nextDom;
+  else delete updated.recurrenceDayOfMonth;
+
+  if (typeof nextMoy === "number") updated.recurrenceMonthOfYear = nextMoy;
+  else delete updated.recurrenceMonthOfYear;
+
+  if (typeof nextDow === "number") updated.recurrenceDayOfWeek = nextDow;
+  else delete updated.recurrenceDayOfWeek;
+
+  return { item: updated, changed: true };
+}
+
 export interface NormalizeMonthlyDataResult {
   updatedMonthlyData: Record<string, MonthlyRecord>;
   migratedCount: number;
 }
 
 /**
- * Audits all MonthlyRecord entries and enforces Repeat as Single Source of Truth:
+ * Audits all MonthlyRecord entries and enforces Repeat & Recurring Rules as Single Source of Truth:
  * 1. Fixed Expenses with Repeat = Never -> moved to Additional Expenses.
  * 2. Additional Expenses with Repeat != Never -> moved to Fixed Expenses.
  * 3. Legacy generated child occurrences inherit parent Repeat & Schedule.
- * 4. Existing recurring records automatically migrate sensible schedule defaults
- *    (e.g. Repeat=Monthly & Date=20.11.2026 -> recurrenceDayOfMonth=20).
+ * 4. Existing recurring records automatically migrate sensible schedule defaults.
+ * 5. Uncompleted future auto-generated occurrences always stay synced with their active recurring rule definition
+ *    (past completed occurrences are NEVER modified).
  * Strictly idempotent.
  */
 export function normalizeMonthlyDataConsistency(
@@ -745,10 +1013,17 @@ export function normalizeMonthlyDataConsistency(
 
   const sourceRepeatById = new Map<string, RepeatFrequency>();
   const sourceScheduleById = new Map<string, RecurrenceScheduleConfig>();
+  const sourceRootById = new Map<
+    string,
+    { item: ExpenseItem | IncomeItem; monthKey: string; kind: "expense" | "income" }
+  >();
 
   Object.entries(monthlyData).forEach(([monthKey, rec]) => {
     if (!rec) return;
-    const registerRoot = (item?: ExpenseItem | IncomeItem) => {
+    const registerRoot = (
+      item: ExpenseItem | IncomeItem | undefined,
+      kind: "expense" | "income"
+    ) => {
       if (
         !item ||
         !item.id ||
@@ -764,16 +1039,17 @@ export function normalizeMonthlyDataConsistency(
           item.id,
           getItemRecurrenceSchedule({ ...item, repeat: r }, monthKey)
         );
+        sourceRootById.set(item.id, { item, monthKey, kind });
       }
     };
     if (Array.isArray(rec.expenses?.fixed_expenses)) {
-      rec.expenses.fixed_expenses.forEach(registerRoot);
+      rec.expenses.fixed_expenses.forEach((item) => registerRoot(item, "expense"));
     }
     if (Array.isArray(rec.expenses?.additional_expenses)) {
-      rec.expenses.additional_expenses.forEach(registerRoot);
+      rec.expenses.additional_expenses.forEach((item) => registerRoot(item, "expense"));
     }
     if (Array.isArray(rec.incomes)) {
-      rec.incomes.forEach(registerRoot);
+      rec.incomes.forEach((item) => registerRoot(item, "income"));
     }
   });
 
@@ -799,11 +1075,42 @@ export function normalizeMonthlyDataConsistency(
           sourceScheduleById,
           monthKey
         );
-        if (partitioned.changed) {
+
+        let syncedFixedChanged = false;
+        const syncedFixed = partitioned.fixedExpenses.map((item) => {
+          if (!item.recurrenceSourceId || isRecordCompleted(item)) {
+            return item;
+          }
+          const rootMeta = sourceRootById.get(item.recurrenceSourceId);
+          if (!rootMeta || rootMeta.kind !== "expense") {
+            return item;
+          }
+          const occKey = getEffectiveOccurrenceDateKey(item, monthKey);
+          if (
+            rootMeta.item.recurrenceSupersededFromDate &&
+            occKey &&
+            occKey >= rootMeta.item.recurrenceSupersededFromDate
+          ) {
+            return item;
+          }
+          if (!isOccurrenceAfterRule(rootMeta.item, rootMeta.monthKey, item, monthKey)) {
+            return item;
+          }
+          const synced = applyRuleDefinitionToOccurrence(
+            rootMeta.item,
+            item,
+            rootMeta.monthKey,
+            monthKey
+          );
+          if (synced.changed) syncedFixedChanged = true;
+          return synced.item;
+        });
+
+        if (partitioned.changed || syncedFixedChanged) {
           recChanged = true;
           nextExpenses = {
             ...rec.expenses,
-            fixed_expenses: partitioned.fixedExpenses,
+            fixed_expenses: syncedFixed,
             additional_expenses: partitioned.additionalExpenses,
           };
         }
@@ -827,8 +1134,40 @@ export function normalizeMonthlyDataConsistency(
           sourceScheduleById,
           monthKey
         );
+        let finalInc = res.item;
         if (res.changed) incomesChanged = true;
-        normalizedList.push(res.item);
+
+        if (
+          finalInc.recurrenceSourceId &&
+          !finalInc.recurringTemplateId &&
+          !isRecordCompleted(finalInc)
+        ) {
+          const rootMeta = sourceRootById.get(finalInc.recurrenceSourceId);
+          if (rootMeta && rootMeta.kind === "income") {
+            const occKey = getEffectiveOccurrenceDateKey(finalInc, monthKey);
+            const superseded =
+              rootMeta.item.recurrenceSupersededFromDate &&
+              occKey &&
+              occKey >= rootMeta.item.recurrenceSupersededFromDate;
+            if (
+              !superseded &&
+              isOccurrenceAfterRule(rootMeta.item, rootMeta.monthKey, finalInc, monthKey)
+            ) {
+              const synced = applyRuleDefinitionToOccurrence(
+                rootMeta.item,
+                finalInc,
+                rootMeta.monthKey,
+                monthKey
+              );
+              if (synced.changed) {
+                finalInc = synced.item;
+                incomesChanged = true;
+              }
+            }
+          }
+        }
+
+        normalizedList.push(finalInc);
       }
 
       if (incomesChanged) {
@@ -853,6 +1192,397 @@ export function normalizeMonthlyDataConsistency(
   return {
     updatedMonthlyData: updatedMonthlyData ?? monthlyData,
     migratedCount,
+  };
+}
+
+export interface PropagateRuleUpdateParams {
+  editedItem: ExpenseItem | IncomeItem;
+  editedMonthKey: string;
+  kind: "expense" | "income";
+  prevItem?: ExpenseItem | IncomeItem | null;
+}
+
+/**
+ * Propagates edits from a recurring rule (root OR intermediate generated occurrence promoted into
+ * a continuation rule) to all future UNCOMPLETED occurrences while leaving past COMPLETED occurrences intact.
+ */
+export function propagateRuleUpdateAcrossMonthlyData(
+  monthlyData: Record<string, MonthlyRecord>,
+  params: PropagateRuleUpdateParams
+): { updatedMonthlyData: Record<string, MonthlyRecord>; updatedCount: number } {
+  const { editedItem, editedMonthKey, kind, prevItem } = params;
+  if (!monthlyData || typeof monthlyData !== "object" || !editedItem?.id) {
+    return { updatedMonthlyData: monthlyData, updatedCount: 0 };
+  }
+
+  const normalizedRepeat = normalizeRepeatValue(editedItem.repeat);
+  if (normalizedRepeat === "never") {
+    return { updatedMonthlyData: monthlyData, updatedCount: 0 };
+  }
+
+  // Only propagate when it's an edited existing rule (or rule fields changed vs prevItem)
+  if (prevItem && !haveRuleDefinitionFieldsChanged(prevItem, editedItem, editedMonthKey, editedMonthKey)) {
+    return { updatedMonthlyData: monthlyData, updatedCount: 0 };
+  }
+
+  const oldSourceId = editedItem.recurrenceSourceId;
+  const editedTemplateId = (editedItem as IncomeItem).recurringTemplateId;
+  const isChildPromotion = Boolean(oldSourceId && !editedTemplateId);
+
+  let activeRule: ExpenseItem | IncomeItem = editedItem;
+  let updatedCount = 0;
+  let nextMonthlyData: Record<string, MonthlyRecord> | null = null;
+
+  const ensureClonedMonth = (mKey: string): MonthlyRecord | null => {
+    const src = (nextMonthlyData ?? monthlyData)[mKey];
+    if (!src) return null;
+    if (!nextMonthlyData) {
+      nextMonthlyData = { ...monthlyData };
+    }
+    if (nextMonthlyData[mKey] === monthlyData[mKey]) {
+      nextMonthlyData[mKey] = {
+        ...src,
+        expenses: src.expenses
+          ? {
+              ...src.expenses,
+              fixed_expenses: Array.isArray(src.expenses.fixed_expenses)
+                ? [...src.expenses.fixed_expenses]
+                : [],
+              additional_expenses: Array.isArray(src.expenses.additional_expenses)
+                ? [...src.expenses.additional_expenses]
+                : [],
+            }
+          : {
+              saved_em2_eur: 0,
+              fixed_expenses: [],
+              additional_expenses: [],
+            },
+        incomes: Array.isArray(src.incomes) ? [...src.incomes] : [],
+      };
+    }
+    return nextMonthlyData[mKey];
+  };
+
+  // If user edited a generated child occurrence (e.g. November generated from October root),
+  // promote it to become the continuation rule from editedMonthKey onward without altering
+  // the past completed October root's own Name/Amount/Note/Category.
+  if (isChildPromotion && oldSourceId) {
+    const editedYm =
+      resolveItemOccurrenceYearMonth(editedItem, editedMonthKey) ??
+      parseMonthKeyToYearMonth(editedMonthKey);
+    const supersedeBoundary =
+      !isSubMonthlyFrequency(normalizedRepeat) && editedYm
+        ? `${editedYm.year}-${String(editedYm.monthIndex + 1).padStart(2, "0")}-01`
+        : getEffectiveOccurrenceDateKey(editedItem, editedMonthKey) || undefined;
+
+    const promotedRule: ExpenseItem | IncomeItem = { ...editedItem };
+    delete promotedRule.recurrenceSourceId;
+    delete promotedRule.recurrenceOccurrenceKey;
+    activeRule = promotedRule;
+
+    // Update promoted item in editedMonthKey
+    const editedRec = ensureClonedMonth(editedMonthKey);
+    if (editedRec) {
+      if (kind === "expense" && editedRec.expenses) {
+        editedRec.expenses.fixed_expenses = (editedRec.expenses.fixed_expenses || []).map((it) =>
+          it.id === promotedRule.id ? promotedRule : it
+        );
+      } else if (kind === "income" && Array.isArray(editedRec.incomes)) {
+        editedRec.incomes = editedRec.incomes.map((it) =>
+          it.id === promotedRule.id ? (promotedRule as IncomeItem) : it
+        );
+      }
+    }
+
+    // Mark predecessor root with recurrenceSupersededFromDate (leaving all financial/display fields intact)
+    if (supersedeBoundary) {
+      for (const [mKey, rec] of Object.entries(nextMonthlyData ?? monthlyData)) {
+        if (!rec) continue;
+        if (kind === "expense") {
+          const foundInFixed = (rec.expenses?.fixed_expenses || []).some((it) => it.id === oldSourceId);
+          const foundInAdd = (rec.expenses?.additional_expenses || []).some((it) => it.id === oldSourceId);
+          if (foundInFixed || foundInAdd) {
+            const cloned = ensureClonedMonth(mKey);
+            if (cloned?.expenses) {
+              if (foundInFixed) {
+                cloned.expenses.fixed_expenses = (cloned.expenses.fixed_expenses || []).map((it) =>
+                  it.id === oldSourceId
+                    ? { ...it, recurrenceSupersededFromDate: supersedeBoundary }
+                    : it
+                );
+              }
+              if (foundInAdd) {
+                cloned.expenses.additional_expenses = (cloned.expenses.additional_expenses || []).map((it) =>
+                  it.id === oldSourceId
+                    ? { ...it, recurrenceSupersededFromDate: supersedeBoundary }
+                    : it
+                );
+              }
+            }
+            break;
+          }
+        } else {
+          const foundInInc = (rec.incomes || []).some((it) => it.id === oldSourceId);
+          if (foundInInc) {
+            const cloned = ensureClonedMonth(mKey);
+            if (cloned && Array.isArray(cloned.incomes)) {
+              cloned.incomes = cloned.incomes.map((it) =>
+                it.id === oldSourceId
+                  ? { ...it, recurrenceSupersededFromDate: supersedeBoundary }
+                  : it
+              );
+            }
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const targetMatchSourceIds = new Set<string>([activeRule.id]);
+  if (isChildPromotion && oldSourceId) {
+    targetMatchSourceIds.add(oldSourceId);
+  }
+
+  for (const [mKey, rec] of Object.entries(nextMonthlyData ?? monthlyData)) {
+    if (!rec) continue;
+    if (kind === "expense" && rec.expenses) {
+      const lists: Array<"fixed_expenses" | "additional_expenses"> = [
+        "fixed_expenses",
+        "additional_expenses",
+      ];
+      for (const listName of lists) {
+        const arr = rec.expenses[listName];
+        if (!Array.isArray(arr) || arr.length === 0) continue;
+        arr.forEach((child, idx) => {
+          if (
+            !child ||
+            child.id === activeRule.id ||
+            !child.recurrenceSourceId ||
+            !targetMatchSourceIds.has(child.recurrenceSourceId)
+          ) {
+            return;
+          }
+          if (isRecordCompleted(child)) return;
+          if (!isOccurrenceAfterRule(activeRule, editedMonthKey, child, mKey)) return;
+
+          const res = applyRuleDefinitionToOccurrence(
+            activeRule,
+            child,
+            editedMonthKey,
+            mKey,
+            { newSourceId: activeRule.id }
+          );
+          if (res.changed) {
+            const cloned = ensureClonedMonth(mKey);
+            if (cloned?.expenses) {
+              cloned.expenses[listName][idx] = res.item;
+              updatedCount += 1;
+            }
+          }
+        });
+      }
+    } else if (kind === "income" && Array.isArray(rec.incomes)) {
+      rec.incomes.forEach((child, idx) => {
+        if (!child || child.id === activeRule.id) return;
+        const matchedSourceId =
+          (child.recurrenceSourceId && targetMatchSourceIds.has(child.recurrenceSourceId)) ||
+          (editedTemplateId && child.recurringTemplateId === editedTemplateId);
+        if (!matchedSourceId) return;
+        if (isRecordCompleted(child)) return;
+        if (!isOccurrenceAfterRule(activeRule, editedMonthKey, child, mKey)) return;
+
+        const res = applyRuleDefinitionToOccurrence(
+          activeRule,
+          child,
+          editedMonthKey,
+          mKey,
+          { newSourceId: activeRule.id }
+        );
+        if (res.changed) {
+          const cloned = ensureClonedMonth(mKey);
+          if (cloned && Array.isArray(cloned.incomes)) {
+            cloned.incomes[idx] = res.item as IncomeItem;
+            updatedCount += 1;
+          }
+        }
+      });
+    }
+  }
+
+  return {
+    updatedMonthlyData: nextMonthlyData ?? monthlyData,
+    updatedCount,
+  };
+}
+
+/**
+ * Prevents newly inserted generated/linked recurring items from creating a second occurrence
+ * for the same RecurringRuleID + Month + Year (or exact date for sub-monthly frequencies),
+ * while NEVER deleting or dropping pre-existing records already saved in `previousList`.
+ */
+export function filterOutNewlyInsertedRuleDuplicates<T extends ExpenseItem>(
+  incomingList: T[],
+  previousList: T[] | undefined,
+  monthKey: string
+): T[] {
+  if (!Array.isArray(incomingList) || incomingList.length === 0) {
+    return Array.isArray(incomingList) ? incomingList : [];
+  }
+
+  const prevArr = Array.isArray(previousList) ? previousList : [];
+  const prevIds = new Set(prevArr.map((it) => it?.id).filter(Boolean) as string[]);
+  const targetYm = parseMonthKeyToYearMonth(monthKey);
+
+  // Start by collecting existing items (those whose ID already existed in previousList)
+  // so existing user data is never removed, then vet newly added child/template items against them.
+  const kept: T[] = [];
+  const seenIds = new Set<string>();
+  const keptExistingForDedup: T[] = incomingList.filter(
+    (it) => it && it.id && prevIds.has(it.id)
+  );
+
+  for (const item of incomingList) {
+    if (!item) continue;
+    if (item.id && seenIds.has(item.id)) continue;
+
+    const isPreExisting = Boolean(item.id && prevIds.has(item.id));
+    if (isPreExisting) {
+      if (item.id) seenIds.add(item.id);
+      kept.push(item);
+      continue;
+    }
+
+    const linkedRuleIds: string[] = [];
+    if (item.recurrenceSourceId) linkedRuleIds.push(item.recurrenceSourceId);
+    const tplId = (item as IncomeItem).recurringTemplateId;
+    if (tplId && tplId !== item.recurrenceSourceId) linkedRuleIds.push(tplId);
+
+    if (linkedRuleIds.length > 0) {
+      const pool = [...keptExistingForDedup, ...kept];
+      const repeat = normalizeRepeatValue(item.repeat);
+      const isSubMonthly = isSubMonthlyFrequency(repeat);
+      const itemDateKey = getEffectiveOccurrenceDateKey(item, monthKey);
+      const itemYm = resolveItemOccurrenceYearMonth(item, monthKey) ?? targetYm;
+
+      const isDuplicate = linkedRuleIds.some((ruleId) => {
+        if (isSubMonthly) {
+          return pool.some((existing) => {
+            if (!getItemRuleIds(existing).includes(ruleId)) return false;
+            const exDateKey = getEffectiveOccurrenceDateKey(existing, monthKey);
+            return Boolean(itemDateKey && exDateKey && itemDateKey === exDateKey);
+          });
+        }
+        if (!itemYm) return false;
+        return hasRuleOccurrenceInMonth(
+          pool,
+          ruleId,
+          itemYm.year,
+          itemYm.monthIndex,
+          monthKey
+        );
+      });
+
+      if (isDuplicate) {
+        continue;
+      }
+    }
+
+    if (item.id) seenIds.add(item.id);
+    kept.push(item);
+  }
+
+  return kept;
+}
+
+/**
+ * Propagates edits on a RecurringIncomeTemplate to all linked future UNCOMPLETED IncomeItems.
+ * Past completed occurrences remain untouched.
+ */
+export function propagateRecurringTemplateToMonthlyData(
+  monthlyData: Record<string, MonthlyRecord>,
+  template: RecurringIncomeTemplate
+): { updatedMonthlyData: Record<string, MonthlyRecord>; updatedCount: number } {
+  if (!monthlyData || typeof monthlyData !== "object" || !template?.id) {
+    return { updatedMonthlyData: monthlyData, updatedCount: 0 };
+  }
+
+  const repeatMap: Record<RecurringIncomeTemplate["frequency"], RepeatFrequency> = {
+    weekly: "weekly",
+    monthly: "monthly",
+    yearly: "yearly",
+  };
+  const repeat = repeatMap[template.frequency] || "monthly";
+  const syntheticRule: IncomeItem = {
+    id: template.id,
+    categoryId: template.categoryId,
+    categoryName: template.categoryName,
+    categoryIcon: template.categoryIcon,
+    categoryColor: template.categoryColor,
+    amount: template.amount,
+    note: template.note || "",
+    ...(template.location ? { location: template.location } : {}),
+    date: template.startDate ? `${template.startDate}T12:00:00.000Z` : new Date().toISOString(),
+    expectedDate: template.startDate,
+    type: "income",
+    repeat,
+    frequency: template.frequency,
+    recurrenceDayOfMonth: template.frequency === "weekly" ? undefined : template.dayOfMonth,
+    recurrenceMonthOfYear: template.frequency === "yearly" ? template.monthOfYear : undefined,
+    recurrenceDayOfWeek: template.frequency === "weekly" ? template.dayOfWeek : undefined,
+    isRecurring: true,
+    isFixedItem: true,
+  };
+  const startMonthKey = template.startDate
+    ? (() => {
+        const d = parseSafeLocalDate(template.startDate);
+        return d ? formatMonthKeyFromDate(d) : "";
+      })()
+    : "";
+
+  let nextMonthlyData: Record<string, MonthlyRecord> | null = null;
+  let updatedCount = 0;
+
+  for (const [mKey, rec] of Object.entries(monthlyData)) {
+    if (!rec || !Array.isArray(rec.incomes) || rec.incomes.length === 0) continue;
+    const sourceIncomes = rec.incomes;
+    sourceIncomes.forEach((child, idx) => {
+      if (!child) return;
+      if (
+        child.recurringTemplateId !== template.id &&
+        child.recurrenceSourceId !== template.id
+      ) {
+        return;
+      }
+      if (isRecordCompleted(child)) return;
+
+      const res = applyRuleDefinitionToOccurrence(
+        syntheticRule,
+        child,
+        startMonthKey || mKey,
+        mKey
+      );
+      if (res.changed) {
+        if (!nextMonthlyData) nextMonthlyData = { ...monthlyData };
+        if (nextMonthlyData[mKey] === monthlyData[mKey]) {
+          nextMonthlyData[mKey] = {
+            ...rec,
+            incomes: [...sourceIncomes],
+          };
+        }
+        nextMonthlyData[mKey].incomes![idx] = {
+          ...(res.item as IncomeItem),
+          frequency: template.frequency,
+          recurringTemplateId: template.id,
+        };
+        updatedCount += 1;
+      }
+    });
+  }
+
+  return {
+    updatedMonthlyData: nextMonthlyData ?? monthlyData,
+    updatedCount,
   };
 }
 
@@ -1317,6 +2047,12 @@ export function generateDueRecurringInstances(
 
       const targetMonthKey = formatMonthKeyFromDate(occDate);
       const occKey = toYyyyMmDd(occDate);
+      if (
+        src.item.recurrenceSupersededFromDate &&
+        occKey >= src.item.recurrenceSupersededFromDate
+      ) {
+        break;
+      }
       const compositeKey = makeRecurrenceTombstoneKey(src.item.id, occKey);
       const ruleMonthKey = makeRuleMonthYearKey(
         src.item.id,

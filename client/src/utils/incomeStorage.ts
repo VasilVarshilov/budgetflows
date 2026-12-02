@@ -213,12 +213,13 @@ export interface DueExpectedIncome {
 
 /**
  * Returns all active recurring income templates whose current cycle due date has arrived
- * and has NOT yet been confirmed or skipped.
+ * and has NOT yet been confirmed, skipped, or already materialized in monthlyData.
  */
 export function getDueExpectedIncomes(
   templates: RecurringIncomeTemplate[],
   referenceDate: Date = new Date(),
-  lang: SupportedLanguage = getCurrentLanguage()
+  lang: SupportedLanguage = getCurrentLanguage(),
+  monthlyData?: Record<string, MonthlyRecord>
 ): DueExpectedIncome[] {
   const results: DueExpectedIncome[] = [];
 
@@ -229,6 +230,26 @@ export function getDueExpectedIncomes(
 
     const status = tpl.handledOccurrences?.[cycle.occurrenceKey];
     if (status === "confirmed" || status === "skipped") continue;
+
+    if (monthlyData) {
+      const targetMonthKey = getMonthKeyFromDate(cycle.dueDate);
+      const monthIncomes = monthlyData[targetMonthKey]?.incomes || [];
+      const alreadyInMonth = monthIncomes.some((inc) => {
+        if (!inc) return false;
+        const matchesTpl =
+          inc.recurringTemplateId === tpl.id || inc.recurrenceSourceId === tpl.id;
+        if (!matchesTpl) return false;
+        if (tpl.frequency === "weekly") {
+          return (
+            inc.expectedDate === cycle.dueDateIso ||
+            inc.recurrenceOccurrenceKey === cycle.occurrenceKey ||
+            inc.recurrenceOccurrenceKey === cycle.dueDateIso
+          );
+        }
+        return true;
+      });
+      if (alreadyInMonth) continue;
+    }
 
     results.push({
       template: tpl,

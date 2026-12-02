@@ -435,6 +435,12 @@ export function getCalendarEventsForRange(
 
     while (cursor <= rangeEndObj && stepIndex <= 240) {
       const occKey = toLocalDateKey(cursor);
+      if (
+        root.item.recurrenceSupersededFromDate &&
+        occKey >= root.item.recurrenceSupersededFromDate
+      ) {
+        break;
+      }
       const pair = `${root.item.id}::${occKey}`;
       const ruleMonthKey = makeRuleMonthYearKey(root.item.id, cursor.getFullYear(), cursor.getMonth());
       const alreadyInMonth =
@@ -510,6 +516,12 @@ export function getCalendarEventsForRange(
 
     while (cursor <= rangeEndObj && stepIndex <= 240) {
       const occKey = toLocalDateKey(cursor);
+      if (
+        root.item.recurrenceSupersededFromDate &&
+        occKey >= root.item.recurrenceSupersededFromDate
+      ) {
+        break;
+      }
       const pair = `${root.item.id}::${occKey}`;
       const ruleMonthKey = makeRuleMonthYearKey(root.item.id, cursor.getFullYear(), cursor.getMonth());
       const alreadyInMonth =
