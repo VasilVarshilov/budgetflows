@@ -10,6 +10,7 @@ import {
   CategoriesStore,
   BackupData,
   RecurringIncomeTemplate,
+  ShoppingChecklist,
 } from "@/types";
 import {
   userStorage,
@@ -22,8 +23,13 @@ import {
   STORAGE_BASE_TOTAL_BUDGET,
   STORAGE_BASE_SETTINGS,
   STORAGE_BASE_RECURRING_INCOMES,
+  STORAGE_BASE_SHOPPING_CHECKLISTS,
 } from "./userStorage";
 import { migrateAndSyncBudgets } from "./budgetStorage";
+import {
+  normalizeShoppingChecklist,
+  SHOPPING_CHECKLISTS_UPDATED_EVENT,
+} from "./shoppingChecklistStorage";
 import { t } from "@/i18n/helpers";
 
 // Legacy Storage Key Constants (kept exported for reference compatibility)
@@ -198,6 +204,12 @@ export function gatherApplicationData(owner?: {
     []
   );
 
+  // 8. Shopping Checklists
+  const shoppingChecklists = readStorageSafe<ShoppingChecklist[]>(
+    STORAGE_BASE_SHOPPING_CHECKLISTS,
+    []
+  );
+
   // Compute Income list strictly from per-month explicit incomes (Savings are NOT income)
   const incomeList: IncomeItem[] = [];
   const seenIncomeIds = new Set<string>();
@@ -255,6 +267,7 @@ export function gatherApplicationData(owner?: {
         categories.incomeCategories.length,
       budgetsCount: budgets.length,
       recurringIncomesCount: recurringIncomes.length,
+      shoppingChecklistsCount: shoppingChecklists.length,
       monthsCovered,
     },
     data: {
@@ -270,6 +283,7 @@ export function gatherApplicationData(owner?: {
       budgets,
       settings: updatedSettings,
       recurringIncomes,
+      shoppingChecklists,
     },
   };
 }
@@ -406,6 +420,15 @@ export function validateAndParseBackupFile(rawText: string): ValidationResult {
       ? d.recurringIncomes
       : [];
 
+    // Normalize shoppingChecklists
+    const shoppingChecklists: ShoppingChecklist[] = Array.isArray(
+      d.shoppingChecklists
+    )
+      ? d.shoppingChecklists
+          .map((item: any) => normalizeShoppingChecklist(item))
+          .filter((item: ShoppingChecklist | null): item is ShoppingChecklist => item !== null)
+      : [];
+
     let totalExpensesCount = 0;
     let totalMonthlyIncomesCount = 0;
     Object.values(monthlyRecords).forEach((record: any) => {
@@ -444,6 +467,7 @@ export function validateAndParseBackupFile(rawText: string): ValidationResult {
           categories.incomeCategories.length,
         budgetsCount: budgets.length,
         recurringIncomesCount: recurringIncomes.length,
+        shoppingChecklistsCount: shoppingChecklists.length,
         monthsCovered,
       },
       data: {
@@ -459,6 +483,7 @@ export function validateAndParseBackupFile(rawText: string): ValidationResult {
         budgets,
         settings,
         recurringIncomes,
+        shoppingChecklists,
       },
     };
 
@@ -616,6 +641,17 @@ export function applyBackup(
       STORAGE_BASE_RECURRING_INCOMES,
       incoming.recurringIncomes || []
     );
+
+    // 9. Shopping Checklists
+    const restoredChecklists = Array.isArray(incoming.shoppingChecklists)
+      ? incoming.shoppingChecklists
+          .map((item) => normalizeShoppingChecklist(item))
+          .filter((item): item is ShoppingChecklist => item !== null)
+      : [];
+    userStorage.setJSON(STORAGE_BASE_SHOPPING_CHECKLISTS, restoredChecklists);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(SHOPPING_CHECKLISTS_UPDATED_EVENT));
+    }
 
     // Reconcile restored budgets with restored categories immediately
     migrateAndSyncBudgets();
@@ -841,6 +877,39 @@ export function applyBackup(
     STORAGE_BASE_RECURRING_INCOMES,
     Array.from(recurringMap.values())
   );
+
+  // 9. Merge Shopping Checklists
+  const currentChecklists = readStorageSafe<ShoppingChecklist[]>(
+    STORAGE_BASE_SHOPPING_CHECKLISTS,
+    []
+  );
+  const checklistMap = new Map(currentChecklists.map((c) => [c.id, c]));
+  (incoming.shoppingChecklists || []).forEach((incomingList) => {
+    const normalizedIncoming = normalizeShoppingChecklist(incomingList);
+    if (!normalizedIncoming) return;
+    const existingList = checklistMap.get(normalizedIncoming.id);
+    if (!existingList) {
+      checklistMap.set(normalizedIncoming.id, normalizedIncoming);
+    } else {
+      const itemMap = new Map(existingList.items.map((item) => [item.id, item]));
+      normalizedIncoming.items.forEach((incItem) => {
+        if (!itemMap.has(incItem.id)) {
+          itemMap.set(incItem.id, incItem);
+        }
+      });
+      checklistMap.set(normalizedIncoming.id, {
+        ...existingList,
+        items: Array.from(itemMap.values()),
+      });
+    }
+  });
+  userStorage.setJSON(
+    STORAGE_BASE_SHOPPING_CHECKLISTS,
+    Array.from(checklistMap.values())
+  );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(SHOPPING_CHECKLISTS_UPDATED_EVENT));
+  }
 
   // Reconcile merged budgets with merged categories immediately
   migrateAndSyncBudgets();

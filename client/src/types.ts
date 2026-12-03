@@ -257,6 +257,30 @@ export interface CategoriesStore {
   incomeCategories: ExpenseCategory[];
 }
 
+export interface ShoppingChecklistItem {
+  id: string;
+  text: string;
+  checked: boolean;
+  createdAt: string;
+  updatedAt: string;
+  checkedAt?: string;
+  // Optional future-compatible fields for expense conversion & receipt linking
+  estimatedAmount?: number;
+  categoryId?: string;
+  linkedExpenseId?: string;
+  note?: string;
+}
+
+export interface ShoppingChecklist {
+  id: string;
+  name: string;
+  items: ShoppingChecklistItem[];
+  createdAt: string;
+  updatedAt: string;
+  // Optional future-compatible metadata (e.g. sharing)
+  shareToken?: string;
+}
+
 export interface BackupData {
   version: string;
   appName: string;
@@ -272,6 +296,7 @@ export interface BackupData {
     categoriesCount: number;
     budgetsCount: number;
     recurringIncomesCount?: number;
+    shoppingChecklistsCount?: number;
     monthsCovered: string[];
   };
   data: {
@@ -287,6 +312,7 @@ export interface BackupData {
     budgets: BudgetConfig[];
     settings: AppSettings;
     recurringIncomes?: RecurringIncomeTemplate[];
+    shoppingChecklists?: ShoppingChecklist[];
   };
 }
 

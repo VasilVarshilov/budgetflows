@@ -25,6 +25,7 @@ export const STORAGE_BASE_PENDING_SYNC = "PendingCloudSync";
 export const STORAGE_BASE_DISMISSED_RESTORE_PROMPT = "DismissedRestorePrompt";
 export const STORAGE_BASE_RECURRENCE_DISMISSED = "DismissedRecurrenceOccurrences";
 export const STORAGE_BASE_SAVINGS_GOALS = "SavingsGoals";
+export const STORAGE_BASE_SHOPPING_CHECKLISTS = "ShoppingChecklists";
 export const STORAGE_BASE_NOTIFICATIONS = "Notifications";
 export const STORAGE_BASE_EXPENSES_MONTH = "ExpensesSelectedMonth";
 export const STORAGE_BASE_INCOME_MONTH = "IncomeSelectedMonth";
@@ -273,7 +274,10 @@ export function isUserStorageEmpty(specificUid?: string): boolean {
     Array.isArray(recurring) &&
     recurring.some((r) => !String(r?.id || "").startsWith("rec_inc_default_"));
 
-  return !hasMonthly && !hasSavings && !hasElectricity && !hasRecurring;
+  const checklists = getUserJSON<unknown[]>(STORAGE_BASE_SHOPPING_CHECKLISTS, [], targetUid);
+  const hasChecklists = Array.isArray(checklists) && checklists.length > 0;
+
+  return !hasMonthly && !hasSavings && !hasElectricity && !hasRecurring && !hasChecklists;
 }
 
 /**

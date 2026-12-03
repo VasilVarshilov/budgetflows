@@ -48,6 +48,7 @@ import {
   Layers,
   Clock,
   StickyNote,
+  ShoppingCart,
 } from "lucide-react";
 import {
   ExpenseCategory,
@@ -104,6 +105,7 @@ import { InputGroup } from "@/components/ui/InputGroup";
 import { CategoryPicker } from "@/components/ui/CategoryPicker";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { ScanReceiptModal } from "@/components/monthly/ScanReceiptModal";
+import { ShoppingChecklistModal } from "@/components/monthly/ShoppingChecklistModal";
 import { MonthPickerControl } from "@/components/ui/MonthPickerControl";
 import {
   AVAILABLE_ICONS_MAP,
@@ -639,8 +641,9 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   );
   const [editFixedIsGenerated, setEditFixedIsGenerated] = useState<boolean>(false);
 
-  // Receipt Scan & Notification State & Delete Confirmation State
+  // Receipt Scan & Shopping Checklist & Notification State & Delete Confirmation State
   const [isScanModalOpen, setIsScanModalOpen] = useState(false);
+  const [isChecklistModalOpen, setIsChecklistModalOpen] = useState(false);
   const [importNotification, setImportNotification] = useState<{
     message: string;
     type: "success" | "info";
@@ -1940,6 +1943,18 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
             <Camera className="w-4 h-4" />
             <span className="hidden sm:inline">{t("expenses.scanReceiptLongBtn")}</span>
             <span className="sm:hidden">{t("expenses.scanReceiptBtn")}</span>
+          </button>
+
+          {/* Shopping Checklist Button - Positioned directly next to Scan Receipt */}
+          <button
+            type="button"
+            onClick={() => setIsChecklistModalOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-sm active:scale-95 cursor-pointer"
+            title={t("expenses.shoppingChecklistTooltip")}
+          >
+            <ShoppingCart className="w-4 h-4" />
+            <span className="hidden sm:inline">{t("expenses.shoppingChecklistLongBtn")}</span>
+            <span className="sm:hidden">{t("expenses.shoppingChecklistBtn")}</span>
           </button>
 
           <div className="text-right pl-2 border-l border-slate-100 dark:border-slate-800">
@@ -3461,6 +3476,12 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
         categories={categories}
         currentMonth={currentMonth}
         onExpenseCreated={handleExpenseFromReceipt}
+      />
+
+      {/* Shopping Checklist Modal */}
+      <ShoppingChecklistModal
+        isOpen={isChecklistModalOpen}
+        onClose={() => setIsChecklistModalOpen(false)}
       />
 
       {/* Category Pickers Modals */}
