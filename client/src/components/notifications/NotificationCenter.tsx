@@ -11,6 +11,7 @@ import {
   Clock,
   Cloud,
   ExternalLink,
+  Package,
   Repeat,
   Target,
   Trash2,
@@ -146,6 +147,24 @@ function getNotificationMeta(
         iconBoxClass:
           "bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300",
         labelClass: "text-indigo-700 dark:text-indigo-300",
+      };
+    case "inventory_expiring":
+      return {
+        typeLabel: t("notifications.meta.inventoryExpiring"),
+        datePrefix: t("notifications.meta.expiresOnPrefix"),
+        icon: Package,
+        iconBoxClass:
+          "bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300",
+        labelClass: "text-amber-700 dark:text-amber-300",
+      };
+    case "inventory_expired":
+      return {
+        typeLabel: t("notifications.meta.inventoryExpired"),
+        datePrefix: t("notifications.meta.expiredOnPrefix"),
+        icon: AlertTriangle,
+        iconBoxClass:
+          "bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400",
+        labelClass: "text-rose-600 dark:text-rose-400",
       };
     case "backup_success":
       return {
@@ -339,7 +358,8 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             !isResolved &&
             n.status !== "dismissed" &&
             Boolean(n.target?.monthKey && n.target?.recordId && n.target?.recordListType);
-          const calendarDate = n.target?.dateKey || n.dueDateKey;
+          const calendarDate =
+            n.target?.kind === "inventory" ? undefined : n.target?.dateKey || n.dueDateKey;
           const displayDateValue = n.dueDateKey
             ? formatNotificationDueDate(n.dueDateKey, language)
             : formatLocalizedDateTime(n.updatedAt || n.createdAt, language);

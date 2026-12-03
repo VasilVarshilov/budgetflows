@@ -282,6 +282,30 @@ export interface ShoppingChecklist {
   shareToken?: string;
 }
 
+export type InventoryUnit =
+  | "pcs"
+  | "pack"
+  | "box"
+  | "bottle"
+  | "kg"
+  | "g"
+  | "l"
+  | "ml"
+  | (string & {});
+
+export interface HomeInventoryItem {
+  id: string;
+  name: string;
+  quantity: number;
+  unit: InventoryUnit;
+  expirationDate?: string; // YYYY-MM-DD (optional)
+  notes?: string;
+  sourceExpenseId?: string;
+  sourceMerchant?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface BackupData {
   version: string;
   appName: string;
@@ -298,6 +322,7 @@ export interface BackupData {
     budgetsCount: number;
     recurringIncomesCount?: number;
     shoppingChecklistsCount?: number;
+    homeInventoryCount?: number;
     monthsCovered: string[];
   };
   data: {
@@ -314,6 +339,7 @@ export interface BackupData {
     settings: AppSettings;
     recurringIncomes?: RecurringIncomeTemplate[];
     shoppingChecklists?: ShoppingChecklist[];
+    homeInventory?: HomeInventoryItem[];
   };
 }
 
@@ -322,6 +348,8 @@ export type NotificationType =
   | "upcoming_income"
   | "overdue_expense"
   | "overdue_income"
+  | "inventory_expiring"
+  | "inventory_expired"
   | "goal_milestone"
   | "recurring_generated"
   | "backup_success";
@@ -329,12 +357,13 @@ export type NotificationType =
 export type NotificationStatus = "unread" | "read" | "dismissed" | "resolved";
 
 export interface NotificationTarget {
-  kind: "expense" | "income" | "calendar" | "savings" | "backup";
+  kind: "expense" | "income" | "calendar" | "savings" | "backup" | "inventory";
   monthKey?: string;
   recordId?: string;
   recordListType?: "fixed" | "additional" | "income";
   dateKey?: string;
   goalId?: string;
+  inventoryItemId?: string;
 }
 
 export interface AppNotification {

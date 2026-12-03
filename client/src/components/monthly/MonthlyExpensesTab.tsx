@@ -49,6 +49,7 @@ import {
   Clock,
   StickyNote,
   ShoppingCart,
+  Package,
 } from "lucide-react";
 import {
   ExpenseCategory,
@@ -77,6 +78,7 @@ import {
 import { LocationCard } from "@/components/common/LocationCard";
 import { LocationPickerField } from "@/components/common/LocationPickerField";
 import { ReceiptItemsEditor } from "@/components/monthly/ReceiptItemsEditor";
+import { AddFromExpenseToInventoryModal } from "@/components/inventory/AddToInventoryModal";
 import { normalizeLocation } from "@/utils/locationUtils";
 import {
   buildScheduleFieldsForRepeat,
@@ -598,6 +600,12 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [isFullWidthMode, setIsFullWidthMode] = useState<boolean>(false);
   const [expandedExpenseIds, setExpandedExpenseIds] = useState<Set<string>>(new Set());
+  const [inventoryTargetExpense, setInventoryTargetExpense] =
+    useState<ExpenseItem | null>(null);
+  const [inventoryAddedFeedback, setInventoryAddedFeedback] = useState<{
+    expenseId: string;
+    count: number;
+  } | null>(null);
   const [highlightedRecordId, setHighlightedRecordId] = useState<string | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const PAGE_SIZE = 25; // Optimize for large datasets: 25 items per page
@@ -3718,6 +3726,29 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                         <LocationCard location={expense.location} showHeading compact />
                       </div>
                     )}
+
+                    {/* Quick Action: Add Expense Products to Home Inventory */}
+                    <div className="pl-0 sm:pl-13 flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setInventoryTargetExpense(expense)}
+                        className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50/90 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 border border-emerald-200/80 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        <Package className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span>{t("inventory.addFromExpenseBtn")}</span>
+                      </button>
+
+                      {inventoryAddedFeedback?.expenseId === expense.id && (
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {t("inventory.addedFromExpenseBanner", {
+                              count: inventoryAddedFeedback.count,
+                            })}
+                          </span>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 );
               })
@@ -3759,6 +3790,25 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Add Expense Products to Home Inventory Modal */}
+      <AddFromExpenseToInventoryModal
+        expense={inventoryTargetExpense}
+        onClose={() => setInventoryTargetExpense(null)}
+        onAdded={(count) => {
+          if (inventoryTargetExpense && count > 0) {
+            setInventoryAddedFeedback({
+              expenseId: inventoryTargetExpense.id,
+              count,
+            });
+            window.setTimeout(() => {
+              setInventoryAddedFeedback((cur) =>
+                cur?.expenseId === inventoryTargetExpense.id ? null : cur
+              );
+            }, 4000);
+          }
+        }}
+      />
 
       {/* Delete Confirmation Modals */}
       <ConfirmDeleteDialog

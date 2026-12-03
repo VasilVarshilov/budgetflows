@@ -11,6 +11,7 @@ import {
   BackupData,
   RecurringIncomeTemplate,
   ShoppingChecklist,
+  HomeInventoryItem,
 } from "@/types";
 import {
   userStorage,
@@ -24,12 +25,17 @@ import {
   STORAGE_BASE_SETTINGS,
   STORAGE_BASE_RECURRING_INCOMES,
   STORAGE_BASE_SHOPPING_CHECKLISTS,
+  STORAGE_BASE_HOME_INVENTORY,
 } from "./userStorage";
 import { migrateAndSyncBudgets } from "./budgetStorage";
 import {
   normalizeShoppingChecklist,
   SHOPPING_CHECKLISTS_UPDATED_EVENT,
 } from "./shoppingChecklistStorage";
+import {
+  normalizeHomeInventoryItem,
+  HOME_INVENTORY_UPDATED_EVENT,
+} from "./homeInventoryStorage";
 import { t } from "@/i18n/helpers";
 
 // Legacy Storage Key Constants (kept exported for reference compatibility)
@@ -210,6 +216,12 @@ export function gatherApplicationData(owner?: {
     []
   );
 
+  // 9. Home Inventory
+  const homeInventory = readStorageSafe<HomeInventoryItem[]>(
+    STORAGE_BASE_HOME_INVENTORY,
+    []
+  );
+
   // Compute Income list strictly from per-month explicit incomes (Savings are NOT income)
   const incomeList: IncomeItem[] = [];
   const seenIncomeIds = new Set<string>();
@@ -268,6 +280,7 @@ export function gatherApplicationData(owner?: {
       budgetsCount: budgets.length,
       recurringIncomesCount: recurringIncomes.length,
       shoppingChecklistsCount: shoppingChecklists.length,
+      homeInventoryCount: homeInventory.length,
       monthsCovered,
     },
     data: {
@@ -284,6 +297,7 @@ export function gatherApplicationData(owner?: {
       settings: updatedSettings,
       recurringIncomes,
       shoppingChecklists,
+      homeInventory,
     },
   };
 }
@@ -429,6 +443,13 @@ export function validateAndParseBackupFile(rawText: string): ValidationResult {
           .filter((item: ShoppingChecklist | null): item is ShoppingChecklist => item !== null)
       : [];
 
+    // Normalize homeInventory
+    const homeInventory: HomeInventoryItem[] = Array.isArray(d.homeInventory)
+      ? d.homeInventory
+          .map((item: any) => normalizeHomeInventoryItem(item))
+          .filter((item: HomeInventoryItem | null): item is HomeInventoryItem => item !== null)
+      : [];
+
     let totalExpensesCount = 0;
     let totalMonthlyIncomesCount = 0;
     Object.values(monthlyRecords).forEach((record: any) => {
@@ -468,6 +489,7 @@ export function validateAndParseBackupFile(rawText: string): ValidationResult {
         budgetsCount: budgets.length,
         recurringIncomesCount: recurringIncomes.length,
         shoppingChecklistsCount: shoppingChecklists.length,
+        homeInventoryCount: homeInventory.length,
         monthsCovered,
       },
       data: {
@@ -484,6 +506,7 @@ export function validateAndParseBackupFile(rawText: string): ValidationResult {
         settings,
         recurringIncomes,
         shoppingChecklists,
+        homeInventory,
       },
     };
 
@@ -651,6 +674,17 @@ export function applyBackup(
     userStorage.setJSON(STORAGE_BASE_SHOPPING_CHECKLISTS, restoredChecklists);
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent(SHOPPING_CHECKLISTS_UPDATED_EVENT));
+    }
+
+    // 10. Home Inventory
+    const restoredInventory = Array.isArray(incoming.homeInventory)
+      ? incoming.homeInventory
+          .map((item) => normalizeHomeInventoryItem(item))
+          .filter((item): item is HomeInventoryItem => item !== null)
+      : [];
+    userStorage.setJSON(STORAGE_BASE_HOME_INVENTORY, restoredInventory);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(HOME_INVENTORY_UPDATED_EVENT));
     }
 
     // Reconcile restored budgets with restored categories immediately
@@ -909,6 +943,27 @@ export function applyBackup(
   );
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(SHOPPING_CHECKLISTS_UPDATED_EVENT));
+  }
+
+  // 10. Merge Home Inventory
+  const currentInventory = readStorageSafe<HomeInventoryItem[]>(
+    STORAGE_BASE_HOME_INVENTORY,
+    []
+  );
+  const inventoryMap = new Map(currentInventory.map((item) => [item.id, item]));
+  (incoming.homeInventory || []).forEach((incomingItem) => {
+    const normalized = normalizeHomeInventoryItem(incomingItem);
+    if (!normalized) return;
+    if (!inventoryMap.has(normalized.id)) {
+      inventoryMap.set(normalized.id, normalized);
+    }
+  });
+  userStorage.setJSON(
+    STORAGE_BASE_HOME_INVENTORY,
+    Array.from(inventoryMap.values())
+  );
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(HOME_INVENTORY_UPDATED_EVENT));
   }
 
   // Reconcile merged budgets with merged categories immediately

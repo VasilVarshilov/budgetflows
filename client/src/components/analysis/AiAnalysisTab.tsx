@@ -68,6 +68,10 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
   const [analysisRevision, setAnalysisRevision] = useState(0);
   const [selectedMetricId, setSelectedMetricId] = useState<AiMetricId | null>(null);
   const [showFormula, setShowFormula] = useState(false);
+  const [monthlyReviewRequest, setMonthlyReviewRequest] = useState<{
+    text: string;
+    nonce: number;
+  } | null>(null);
 
   useEffect(() => {
     setShowFormula(false);
@@ -234,6 +238,21 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
                 )}
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setMonthlyReviewRequest({
+                  text: t("ai.monthlyReviewPrompt"),
+                  nonce: Date.now(),
+                })
+              }
+              className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white hover:bg-indigo-50 text-indigo-900 font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition-all cursor-pointer active:scale-[0.98]"
+            >
+              <span>{t("ai.monthlyReviewBtn")}</span>
+            </button>
+          </div>
         </div>
 
         {/* Financial Health Scorecard Strip */}
@@ -386,6 +405,8 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
         globalSavings={globalSavings}
         currentMonth={currentMonth}
         onOpenRecord={onOpenRecord}
+        externalPromptRequest={monthlyReviewRequest}
+        onConsumeExternalPrompt={() => setMonthlyReviewRequest(null)}
       />
 
       {/* Visual Category Summary */}

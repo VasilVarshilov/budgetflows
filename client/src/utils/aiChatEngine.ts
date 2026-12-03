@@ -1580,6 +1580,303 @@ export function answerFinancialChatQuestion(
     : undefined;
 
   // ------------------------------------------------------------------
+  // INTENT 00_MONTHLY_REVIEW: Automated Monthly Financial Review
+  // ------------------------------------------------------------------
+  const isMonthlyReviewQuery =
+    /(?:monthly\s+(?:financial\s+)?review|month\s+review|generate\s+my\s+monthly|месечен\s+(?:финансов\s+)?преглед|месечен\s+отчет|генерирай.*месечен|revisi[oó]n\s+(?:financiera\s+)?mensual|resumen\s+mensual)/.test(
+      norm
+    );
+
+  if (isMonthlyReviewQuery) {
+    // Resolve target month: if user named a specific month, honor it; otherwise prefer activeMonth or latest populated month
+    const resolvedRange = parseQueryTimeRange(trimmed, entries, activeMonth, false, en, lang);
+    let targetMonthInfo = resolvedRange.targetMonth || activeMonth;
+    if (
+      !monthlyData[targetMonthInfo.key] ||
+      (calculateMonthExpenses(monthlyData[targetMonthInfo.key]) === 0 &&
+        calculateMonthIncome(targetMonthInfo.month, targetMonthInfo.year, monthlyData[targetMonthInfo.key]) === 0)
+    ) {
+      const latestWithData = entries
+        .slice()
+        .sort((a, b) => b.year * 12 + b.monthIndex - (a.year * 12 + a.monthIndex))
+        .find(
+          (e) =>
+            calculateMonthExpenses(e.record) > 0 ||
+            calculateMonthIncome(e.month, e.year, e.record) > 0
+        );
+      if (latestWithData) {
+        targetMonthInfo = {
+          month: latestWithData.month,
+          year: latestWithData.year,
+          monthIndex: latestWithData.monthIndex,
+          key: latestWithData.key,
+        };
+      }
+    }
+
+    const curRecord = monthlyData[targetMonthInfo.key];
+    const prevMeta = getPreviousMonthAndYear(targetMonthInfo.month, targetMonthInfo.year);
+    const prevKey = `${prevMeta.prevMonth} ${prevMeta.prevYear}`;
+    const prevRecord = monthlyData[prevKey];
+    const curLabel = formatLocalizedMonthYear(targetMonthInfo.key, lang);
+    const prevLabel = formatLocalizedMonthYear(prevKey, lang);
+
+    const curIncome = calculateMonthIncome(
+      targetMonthInfo.month,
+      targetMonthInfo.year,
+      curRecord
+    );
+    const curExpenses = calculateMonthExpenses(curRecord);
+    const curSavingsDeposits = calculateMonthSavings(
+      targetMonthInfo.month,
+      targetMonthInfo.year,
+      globalSavings
+    );
+    const netCashflow = parseFloat((curIncome - curExpenses).toFixed(2));
+    const displaySavedAmount =
+      curSavingsDeposits > 0 ? curSavingsDeposits : Math.max(0, netCashflow);
+
+    // Budget compliance for target month
+    const budgetStatuses =
+      categoryBudgets.length > 0 && curRecord
+        ? calculateAllBudgetsStatus(curRecord, totalMonthlyBudget, categoryBudgets).categoryStatuses
+        : [];
+    const withinBudgetCount = budgetStatuses.filter((b) => !b.isExceeded).length;
+    const exceededBudgets = budgetStatuses.filter((b) => b.isExceeded);
+
+    // Category MoM spending changes
+    const curCatTotals = new Map<string, number>();
+    completedExpenses
+      .filter((e) => e.monthKey === targetMonthInfo.key)
+      .forEach((e) => {
+        const key = e.categoryName;
+        curCatTotals.set(key, (curCatTotals.get(key) || 0) + e.amount);
+      });
+
+    const prevCatTotals = new Map<string, number>();
+    completedExpenses
+      .filter((e) => e.monthKey === prevKey)
+      .forEach((e) => {
+        const key = e.categoryName;
+        prevCatTotals.set(key, (prevCatTotals.get(key) || 0) + e.amount);
+      });
+
+    let topSpike: { name: string; pct: number; curAmt: number; prevAmt: number } | null = null;
+    for (const [catName, curAmt] of Array.from(curCatTotals.entries())) {
+      const prevAmt = prevCatTotals.get(catName) || 0;
+      if (prevAmt > 0) {
+        const pct = ((curAmt - prevAmt) / prevAmt) * 100;
+        if (pct >= 5 && curAmt - prevAmt >= 5) {
+          if (!topSpike || pct > topSpike.pct) {
+            topSpike = { name: catName, pct, curAmt, prevAmt };
+          }
+        }
+      }
+    }
+
+    // Energy / Electricity cost comparison
+    const curElec = calculateMonthElectricity(
+      targetMonthInfo.month,
+      targetMonthInfo.year,
+      curRecord
+    );
+    const prevElec = calculateMonthElectricity(
+      prevMeta.prevMonth,
+      prevMeta.prevYear,
+      prevRecord
+    );
+
+    // Best savings goal progress
+    const reviewGoals = loadSavingsGoals();
+    const goalSummary = computeSavingsAllocationSummary(
+      globalSavings,
+      reviewGoals,
+      monthlyData
+    );
+    const activeReviewGoals = goalSummary.activeGoals.filter(
+      (g) => !g.archived && g.targetAmount > 0
+    );
+    const bestGoal = activeReviewGoals
+      .slice()
+      .sort((a, b) => {
+        if (b.allocatedAmount !== a.allocatedAmount) {
+          return b.allocatedAmount - a.allocatedAmount;
+        }
+        return getGoalProgressPercent(b) - getGoalProgressPercent(a);
+      })[0];
+
+    const lines: string[] = [];
+    // 1. Savings status line
+    if (displaySavedAmount > 0) {
+      lines.push(
+        tr(
+          `✅ Спестени ${fmtEur(displaySavedAmount)} (${curLabel})`,
+          `✅ Saved ${fmtEur(displaySavedAmount)} (${curLabel})`,
+          `✅ Ahorrados ${fmtEur(displaySavedAmount)} (${curLabel})`
+        )
+      );
+    } else if (curIncome > 0 || curExpenses > 0) {
+      lines.push(
+        netCashflow >= 0
+          ? tr(
+              `✅ Положителен баланс: +${fmtEur(netCashflow)}`,
+              `✅ Positive net balance: +${fmtEur(netCashflow)}`,
+              `✅ Balance neto positivo: +${fmtEur(netCashflow)}`
+            )
+          : tr(
+              `⚠ Дефицит за периода: -${fmtEur(Math.abs(netCashflow))}`,
+              `⚠ Monthly deficit: -${fmtEur(Math.abs(netCashflow))}`,
+              `⚠ Déficit mensual: -${fmtEur(Math.abs(netCashflow))}`
+            )
+      );
+    }
+
+    // 2. Budgets status line
+    if (budgetStatuses.length > 0) {
+      if (exceededBudgets.length === 0) {
+        lines.push(
+          tr(
+            `✅ В рамките на ${withinBudgetCount} ${withinBudgetCount === 1 ? "бюджет" : "бюджета"}`,
+            `✅ Stayed within ${withinBudgetCount} ${withinBudgetCount === 1 ? "budget" : "budgets"}`,
+            `✅ Dentro de ${withinBudgetCount} ${withinBudgetCount === 1 ? "presupuesto" : "presupuestos"}`
+          )
+        );
+      } else {
+        const exceededNames = exceededBudgets
+          .slice(0, 2)
+          .map((b) => translateBudgetName(b.budget.categoryName, lang))
+          .join(", ");
+        lines.push(
+          tr(
+            `✅ В рамките на ${withinBudgetCount} бюджета · ⚠ Надвишени (${exceededBudgets.length}): ${exceededNames}`,
+            `✅ Stayed within ${withinBudgetCount} budgets · ⚠ Exceeded (${exceededBudgets.length}): ${exceededNames}`,
+            `✅ Dentro de ${withinBudgetCount} presupuestos · ⚠ Superados (${exceededBudgets.length}): ${exceededNames}`
+          )
+        );
+      }
+    }
+
+    // 3. Category spike line
+    if (topSpike) {
+      const catDisp = tCat((topSpike as { name: string }).name);
+      const pctRound = Math.round((topSpike as { pct: number }).pct);
+      lines.push(
+        tr(
+          `⚠ Разходите за ${catDisp} са се увеличили с ${pctRound}% спрямо ${prevLabel}`,
+          `⚠ ${catDisp} spending increased ${pctRound}% vs ${prevLabel}`,
+          `⚠ El gasto en ${catDisp} subió un ${pctRound}% frente a ${prevLabel}`
+        )
+      );
+    } else if (curExpenses > 0 && curCatTotals.size > 0) {
+      const topCatEntry = Array.from(curCatTotals.entries()).sort((a, b) => b[1] - a[1])[0];
+      lines.push(
+        tr(
+          `📊 Водеща категория: ${tCat(topCatEntry[0])} (${fmtEur(topCatEntry[1])})`,
+          `📊 Top category: ${tCat(topCatEntry[0])} (${fmtEur(topCatEntry[1])})`,
+          `📊 Categoría principal: ${tCat(topCatEntry[0])} (${fmtEur(topCatEntry[1])})`
+        )
+      );
+    }
+
+    // 4. Energy / Electricity MoM line
+    if (curElec > 0 && prevElec > 0) {
+      const elecDiffPct = Math.round(((curElec - prevElec) / prevElec) * 100);
+      if (elecDiffPct > 0) {
+        lines.push(
+          tr(
+            `⚠ Разходите за електроенергия са се увеличили с ${elecDiffPct}% (${fmtEur(curElec)})`,
+            `⚠ Energy costs increased ${elecDiffPct}% (${fmtEur(curElec)})`,
+            `⚠ El coste de energía subió un ${elecDiffPct}% (${fmtEur(curElec)})`
+          )
+        );
+      } else if (elecDiffPct < 0) {
+        lines.push(
+          tr(
+            `✅ Разходите за електроенергия са намалели с ${Math.abs(elecDiffPct)}% (${fmtEur(curElec)})`,
+            `✅ Energy costs decreased ${Math.abs(elecDiffPct)}% (${fmtEur(curElec)})`,
+            `✅ El coste de energía bajó un ${Math.abs(elecDiffPct)}% (${fmtEur(curElec)})`
+          )
+        );
+      } else {
+        lines.push(
+          tr(
+            `⚡ Електроенергия: ${fmtEur(curElec)} (без промяна спрямо ${prevLabel})`,
+            `⚡ Energy costs: ${fmtEur(curElec)} (unchanged vs ${prevLabel})`,
+            `⚡ Coste de energía: ${fmtEur(curElec)} (sin cambios frente a ${prevLabel})`
+          )
+        );
+      }
+    } else if (curElec > 0) {
+      lines.push(
+        tr(
+          `⚡ Електроенергия за периода: ${fmtEur(curElec)}`,
+          `⚡ Energy costs this month: ${fmtEur(curElec)}`,
+          `⚡ Coste de energía este mes: ${fmtEur(curElec)}`
+        )
+      );
+    }
+
+    // 5. Best goal progress line
+    if (bestGoal) {
+      const goalTitle = translateGoalName(bestGoal.name, bestGoal.isEmergencyFund, lang);
+      const goalPct = Math.round(getGoalProgressPercent(bestGoal));
+      lines.push(
+        tr(
+          `⭐ Най-добър напредък: ${goalTitle} (${fmtEur(bestGoal.allocatedAmount)} / ${fmtEur(bestGoal.targetAmount)} · ${goalPct}%)`,
+          `⭐ Best progress: ${goalTitle} (${fmtEur(bestGoal.allocatedAmount)} / ${fmtEur(bestGoal.targetAmount)} · ${goalPct}%)`,
+          `⭐ Mejor progreso: ${goalTitle} (${fmtEur(bestGoal.allocatedAmount)} / ${fmtEur(bestGoal.targetAmount)} · ${goalPct}%)`
+        )
+      );
+    }
+
+    if (lines.length === 0) {
+      lines.push(
+        tr(
+          `Все още няма достатъчно приходи или разходи за ${curLabel}. Добавете трансакции, за да видите пълен месечен преглед.`,
+          `No completed income or expense records found for ${curLabel} yet. Add transactions to see your monthly review.`,
+          `Aún no hay ingresos o gastos registrados para ${curLabel}. Añade transacciones para ver tu revisión mensual.`
+        )
+      );
+    }
+
+    const monthMatchedExpenses: AiChatMatchedExpense[] = completedExpenses
+      .filter((e) => e.monthKey === targetMonthInfo.key)
+      .slice()
+      .sort((a, b) => b.amount - a.amount)
+      .slice(0, 10)
+      .map((e) => ({
+        id: e.id,
+        monthKey: e.monthKey,
+        date: formatDateShort(e.date, en, lang),
+        merchantOrCategory: e.merchantName || tCat(e.categoryName),
+        categoryName: tCat(e.categoryName),
+        expenseAmount: e.amount,
+        matchedAmount: e.amount,
+        matchedKind: e.isFixed ? "fixed" : "category",
+        matchedSnippet: e.note ? e.note.split("\n").slice(0, 2).join(", ") : undefined,
+      }));
+
+    return {
+      answer: lines.join("\n"),
+      calculation: tr(
+        `Приходи: ${fmtEur(curIncome)} · Разходи: ${fmtEur(curExpenses)} · Спестявания: ${fmtEur(displaySavedAmount)} · Бюджети в норма: ${withinBudgetCount}/${budgetStatuses.length}`,
+        `Income: ${fmtEur(curIncome)} · Expenses: ${fmtEur(curExpenses)} · Saved: ${fmtEur(displaySavedAmount)} · Budgets on track: ${withinBudgetCount}/${budgetStatuses.length}`,
+        `Ingresos: ${fmtEur(curIncome)} · Gastos: ${fmtEur(curExpenses)} · Ahorro: ${fmtEur(displaySavedAmount)} · Presupuestos en regla: ${withinBudgetCount}/${budgetStatuses.length}`
+      ),
+      timeRangeLabel: curLabel,
+      matchedExpenses: monthMatchedExpenses,
+      totalMatchedAmount: parseFloat(curExpenses.toFixed(2)),
+      matchedScope: {
+        kind: "type",
+        label: tr("Месечен преглед", "Monthly Review", "Revisión mensual"),
+        count: monthMatchedExpenses.length,
+        total: parseFloat(curExpenses.toFixed(2)),
+      },
+      followUpSuggestions: buildSuggestions(en, lang),
+    };
+  }
+
+  // ------------------------------------------------------------------
   // INTENT 00A: Savings Goals ("Jars"), Emergency Fund & Unallocated Savings
   // ------------------------------------------------------------------
   const savingsGoals = loadSavingsGoals();

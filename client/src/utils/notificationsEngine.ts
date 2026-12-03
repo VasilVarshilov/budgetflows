@@ -1,6 +1,7 @@
 import {
   AppNotification,
   ExpenseItem,
+  HomeInventoryItem,
   IncomeItem,
   MonthlyRecord,
   NotificationStatus,
@@ -9,6 +10,7 @@ import {
 } from "@/types";
 import { parseLocalDateKey, resolveRecordDateKey, toLocalDateKey } from "./calendarEngine";
 import { isRecordCompleted } from "./expenseStatus";
+import { getInventoryExpirationInfo } from "./homeInventoryStorage";
 import { areLocationsEqual, normalizeLocation } from "./locationUtils";
 import { GeneratedRecurringItemMeta } from "./recurrenceEngine";
 import { STORAGE_BASE_NOTIFICATIONS, userStorage } from "./userStorage";
@@ -271,6 +273,7 @@ export function reconcileAllNotifications(
   params: {
     monthlyData: Record<string, MonthlyRecord>;
     goals?: SavingsGoal[];
+    inventoryItems?: HomeInventoryItem[];
     referenceDate?: Date;
   }
 ): { nextState: NotificationsStoreState; changed: boolean } {
@@ -551,6 +554,144 @@ export function reconcileAllNotifications(
     }
   }
 
+  // D. Home Inventory Expiration Alerts (Rule 1: <= 3 days before expiration, Rule 2: expiration reached/passed)
+  if (Array.isArray(params.inventoryItems)) {
+    const invById = new Map<string, HomeInventoryItem>();
+    for (const inv of params.inventoryItems) {
+      if (inv && inv.id) {
+        invById.set(inv.id, inv);
+      }
+    }
+
+    // D1. Resolve/dismiss stale active inventory notifications
+    for (let i = 0; i < nextNotifications.length; i++) {
+      const n = nextNotifications[i];
+      if (n.type !== "inventory_expiring" && n.type !== "inventory_expired") continue;
+      if (n.status !== "unread" && n.status !== "read") continue;
+
+      const invId = n.target?.inventoryItemId;
+      const item = invId ? invById.get(invId) : undefined;
+
+      // Item deleted from inventory
+      if (!item) {
+        nextNotifications[i] = {
+          ...n,
+          status: "dismissed",
+          dismissedAt: nowIso,
+          updatedAt: nowIso,
+          resolvedNote: "Записът е изтрит",
+        };
+        changed = true;
+        continue;
+      }
+
+      const expInfo = getInventoryExpirationInfo(item.expirationDate, refDate);
+      // Date cleared or moved beyond 3-day threshold
+      if (expInfo.status === "none" || expInfo.status === "ok") {
+        nextNotifications[i] = {
+          ...n,
+          status: "resolved",
+          resolvedAt: nowIso,
+          updatedAt: nowIso,
+          resolvedNote: expInfo.normalizedDateKey
+            ? `Пренасрочен за ${formatBgDateFromIsoOrKey(expInfo.normalizedDateKey)}`
+            : "Записът е изтрит",
+        };
+        changed = true;
+        continue;
+      }
+
+      // Expiring alert superseded by expired alert when date reached/passed
+      if (n.type === "inventory_expiring" && expInfo.status === "expired") {
+        nextNotifications[i] = {
+          ...n,
+          status: "resolved",
+          resolvedAt: nowIso,
+          updatedAt: nowIso,
+          resolvedNote: "Изтекъл срок",
+        };
+        changed = true;
+        continue;
+      }
+
+      // Expired alert resolved if user extended date to expiring_soon
+      if (n.type === "inventory_expired" && expInfo.status === "expiring_soon") {
+        nextNotifications[i] = {
+          ...n,
+          status: "resolved",
+          resolvedAt: nowIso,
+          updatedAt: nowIso,
+          resolvedNote: expInfo.normalizedDateKey
+            ? `Пренасрочен за ${formatBgDateFromIsoOrKey(expInfo.normalizedDateKey)}`
+            : undefined,
+        };
+        changed = true;
+      }
+    }
+
+    // D2. Create/refresh active expiration alerts
+    for (const item of params.inventoryItems) {
+      if (!item || !item.id || !item.expirationDate) continue;
+      const expInfo = getInventoryExpirationInfo(item.expirationDate, refDate);
+      if (expInfo.status !== "expiring_soon" && expInfo.status !== "expired") continue;
+      if (!expInfo.normalizedDateKey) continue;
+
+      const isExpired = expInfo.status === "expired";
+      const notifType: AppNotification["type"] = isExpired
+        ? "inventory_expired"
+        : "inventory_expiring";
+      const dedupeKey = isExpired
+        ? `inv_expired:${item.id}:${expInfo.normalizedDateKey}`
+        : `inv_expiring:${item.id}:${expInfo.normalizedDateKey}`;
+
+      if (nextSuppressed[dedupeKey]) continue;
+
+      const days = Math.max(0, expInfo.daysRemaining ?? 0);
+      const title = item.name;
+      const message = isExpired
+        ? `❌ Изтекъл срок (${formatBgDateFromIsoOrKey(expInfo.normalizedDateKey)})`
+        : `⚠ Изтича след ${days} ${days === 1 ? "ден" : "дни"}`;
+
+      const existingIdx = findIndexByDedupe(dedupeKey);
+      if (existingIdx === -1) {
+        nextNotifications.unshift({
+          id: makeNotificationId("notif"),
+          dedupeKey,
+          type: notifType,
+          status: "unread",
+          title,
+          message,
+          categoryName: item.name,
+          dueDateKey: expInfo.normalizedDateKey,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          target: {
+            kind: "inventory",
+            inventoryItemId: item.id,
+            dateKey: expInfo.normalizedDateKey,
+          },
+        });
+        changed = true;
+      } else {
+        const existing = nextNotifications[existingIdx];
+        if (
+          (existing.status === "unread" || existing.status === "read") &&
+          (existing.title !== title || existing.message !== message)
+        ) {
+          nextNotifications[existingIdx] = {
+            ...existing,
+            title,
+            message,
+            categoryName: item.name,
+            dueDateKey: expInfo.normalizedDateKey,
+            updatedAt: nowIso,
+          };
+          changed = true;
+        }
+      }
+    }
+  }
+
   if (!changed) {
     return { nextState: prevState, changed: false };
   }
@@ -775,11 +916,13 @@ export function getUnreadNotificationsCount(state: NotificationsStoreState): num
 const ACTIVE_PRIORITY: Record<AppNotification["type"], number> = {
   overdue_expense: 0,
   overdue_income: 1,
-  upcoming_expense: 2,
-  upcoming_income: 3,
-  goal_milestone: 4,
-  recurring_generated: 5,
-  backup_success: 6,
+  inventory_expired: 2,
+  upcoming_expense: 3,
+  inventory_expiring: 4,
+  upcoming_income: 5,
+  goal_milestone: 6,
+  recurring_generated: 7,
+  backup_success: 8,
 };
 
 export function getActiveNotifications(state: NotificationsStoreState): AppNotification[] {

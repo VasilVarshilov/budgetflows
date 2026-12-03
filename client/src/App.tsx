@@ -14,6 +14,7 @@ import {
   X,
   SlidersHorizontal,
   Banknote,
+  Package,
 } from "lucide-react";
 
 // Components
@@ -27,6 +28,7 @@ import { SavingsTab } from "@/components/savings/SavingsTab";
 import { BackupRestoreSection } from "@/components/backup/BackupRestoreSection";
 import { BudgetManagementTab } from "@/components/budgets/BudgetManagementTab";
 import { AiAnalysisTab } from "@/components/analysis/AiAnalysisTab";
+import { HomeInventoryTab } from "@/components/inventory/HomeInventoryTab";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { NotificationCenter } from "@/components/notifications/NotificationCenter";
@@ -75,6 +77,10 @@ import {
   SAVINGS_GOALS_UPDATED_EVENT,
   saveSavingsGoals,
 } from "@/utils/savingsGoalsStorage";
+import {
+  HOME_INVENTORY_UPDATED_EVENT,
+  loadHomeInventory,
+} from "@/utils/homeInventoryStorage";
 import { ensureNewUserDefaults } from "@/utils/newUserDefaults";
 import { resetPageScrollToTop, smoothScrollToTop } from "@/utils/scrollUtils";
 import {
@@ -117,7 +123,7 @@ import {
   RecurringIncomeTemplate,
 } from "@/types";
 
-type Tab = "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "budgets" | "ai-analysis" | "backup";
+type Tab = "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "budgets" | "inventory" | "ai-analysis" | "backup";
 
 interface NavTabConfig {
   id: Tab;
@@ -183,6 +189,15 @@ const NAV_TAB_CONFIGS: NavTabConfig[] = [
     accentColor: "text-rose-600 dark:text-rose-400",
     drawerActiveClass: "bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 font-bold border border-rose-200 dark:border-rose-900",
     drawerIconClass: "bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300",
+  },
+  {
+    id: "inventory",
+    labelKey: "nav.inventory",
+    descriptionKey: "nav.descriptions.inventory",
+    icon: Package,
+    accentColor: "text-teal-600 dark:text-teal-400",
+    drawerActiveClass: "bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 font-bold border border-teal-200 dark:border-teal-900",
+    drawerIconClass: "bg-teal-100 dark:bg-teal-900/60 text-teal-600 dark:text-teal-300",
   },
   {
     id: "reports",
@@ -397,6 +412,7 @@ const AppContent: React.FC = () => {
     const reconciled = reconcileAllNotifications(nextNotifState, {
       monthlyData: normalizedMonthly,
       goals: loadSavingsGoals(targetUid),
+      inventoryItems: loadHomeInventory(targetUid),
     });
     if (reconciled.changed) {
       saveNotificationsStore(reconciled.nextState, targetUid);
@@ -482,6 +498,7 @@ const AppContent: React.FC = () => {
     const recAll = reconcileAllNotifications(notificationsStoreRef.current, {
       monthlyData: updatedMonthlyData,
       goals: loadSavingsGoals(targetUid),
+      inventoryItems: loadHomeInventory(targetUid),
     });
     if (recAll.changed) {
       notificationsStoreRef.current = recAll.nextState;
@@ -516,6 +533,7 @@ const AppContent: React.FC = () => {
       const res = reconcileAllNotifications(notificationsStoreRef.current, {
         monthlyData: updatedMonthlyData,
         goals: loadSavingsGoals(uid),
+        inventoryItems: loadHomeInventory(uid),
       });
       if (res.changed) {
         notificationsStoreRef.current = res.nextState;
@@ -524,10 +542,12 @@ const AppContent: React.FC = () => {
       }
     };
     window.addEventListener(SAVINGS_GOALS_UPDATED_EVENT, syncGoalAndTimeNotifications);
+    window.addEventListener(HOME_INVENTORY_UPDATED_EVENT, syncGoalAndTimeNotifications);
     window.addEventListener("focus", syncGoalAndTimeNotifications);
     const timer = window.setInterval(syncGoalAndTimeNotifications, 60_000);
     return () => {
       window.removeEventListener(SAVINGS_GOALS_UPDATED_EVENT, syncGoalAndTimeNotifications);
+      window.removeEventListener(HOME_INVENTORY_UPDATED_EVENT, syncGoalAndTimeNotifications);
       window.removeEventListener("focus", syncGoalAndTimeNotifications);
       window.clearInterval(timer);
     };
@@ -1091,6 +1111,10 @@ const AppContent: React.FC = () => {
     (target: NotificationTarget, notification: AppNotification) => {
       if (target.kind === "savings") {
         setActiveTab("savings");
+        return;
+      }
+      if (target.kind === "inventory") {
+        setActiveTab("inventory");
         return;
       }
       if (target.kind === "backup") {
@@ -1763,6 +1787,10 @@ const AppContent: React.FC = () => {
             monthlyData={monthlyData}
             onNavigateTab={handleSelectTab}
           />
+        )}
+
+        {activeTab === "inventory" && (
+          <HomeInventoryTab onInventoryChanged={triggerAutoSync} />
         )}
 
         {activeTab === "ai-analysis" && (

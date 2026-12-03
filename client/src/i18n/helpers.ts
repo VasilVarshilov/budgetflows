@@ -395,6 +395,18 @@ export function localizeNotification(
       title = t("notifications.templates.backupTitle", undefined, lang);
       message = t("notifications.templates.backupMsg", undefined, lang);
     }
+  } else if (n.type === "inventory_expiring") {
+    title = n.categoryName || n.title;
+    const daysMatch = n.message.match(/(\d+)/);
+    const days = daysMatch ? Number(daysMatch[1]) : 1;
+    const dayWord =
+      days === 1
+        ? t("common.daysSingular", undefined, lang)
+        : t("common.daysPlural", undefined, lang);
+    message = t("notifications.templates.inventoryExpiringIn", { days, dayWord }, lang);
+  } else if (n.type === "inventory_expired") {
+    title = n.categoryName || n.title;
+    message = t("notifications.templates.inventoryExpired", undefined, lang);
   } else if (n.type === "recurring_generated") {
     title = t("notifications.templates.recurringTitle", undefined, lang);
     const countMatch = n.message.match(/(\d+)/);

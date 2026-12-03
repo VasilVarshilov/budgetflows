@@ -51,6 +51,8 @@ interface AiChatSectionProps {
   globalSavings: IncomeItem[];
   currentMonth?: string;
   onOpenRecord?: (target: AiChatOpenRecordTarget) => void;
+  externalPromptRequest?: { text: string; nonce: number } | null;
+  onConsumeExternalPrompt?: () => void;
 }
 
 interface ChatMessage {
@@ -214,6 +216,12 @@ function deriveResponsePresentation(
 
   let title = tr("ai.chat.titles.default");
   if (
+    /monthly\s+(?:financial\s+)?review|месечен\s+(?:финансов\s+)?преглед|revisi[oó]n\s+(?:financiera\s+)?mensual/.test(
+      qLower
+    )
+  ) {
+    title = tr("ai.chat.titles.monthlyReview");
+  } else if (
     /emergency\s*fund|fondo\s+de\s+emergencia|авариен\s*фонд|аварийния\s*фонд|авариен\s*резерв/.test(
       qLower
     )
@@ -489,6 +497,8 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   globalSavings,
   currentMonth,
   onOpenRecord,
+  externalPromptRequest,
+  onConsumeExternalPrompt,
 }) => {
   const { t, language } = useI18n();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -499,6 +509,8 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   const [inspectingTarget, setInspectingTarget] =
     useState<AiChatOpenRecordTarget | null>(null);
 
+  const sectionRef = useRef<HTMLElement>(null);
+  const lastExternalNonceRef = useRef<number | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -704,6 +716,27 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (!externalPromptRequest) return;
+    if (lastExternalNonceRef.current === externalPromptRequest.nonce) return;
+    lastExternalNonceRef.current = externalPromptRequest.nonce;
+
+    const q = externalPromptRequest.text.trim();
+    if (q) {
+      const { response, titleOverride } = runChatQuerySafely(
+        q,
+        monthlyData,
+        globalSavings,
+        language,
+        currentMonth
+      );
+      appendConversationTurn(q, response, titleOverride);
+      sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+    onConsumeExternalPrompt?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalPromptRequest?.nonce]);
+
   const handleCompareWithLastMonth = (sourceMsg: ChatMessage) => {
     const baseQuestion = sourceMsg.questionAsked || "";
     const activeKey = resolveActiveMonthKey(monthlyData, currentMonth);
@@ -895,11 +928,13 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
 
   return (
     <section
+      ref={sectionRef}
+      id="ai-chat-section"
       aria-label={t("ai.chat.sectionAria")}
       className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs flex flex-col overflow-hidden transition-colors"
     >
       {/* Clean Minimal Top Bar */}
-      <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+      <div className="px-4 sm:px-6 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2.5">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-100 dark:border-indigo-900/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
             <Sparkles className="w-4 h-4" />
@@ -918,18 +953,27 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
           </div>
         </div>
 
-        {/* Unobtrusive Chat Menu */}
-        <div className="relative shrink-0" ref={menuRef}>
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            aria-label={t("ai.chat.chatOptionsAria")}
-            aria-expanded={menuOpen}
-            aria-haspopup="menu"
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            onClick={() => handleSubmitChat(t("ai.monthlyReviewPrompt"))}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
-            <MoreHorizontal className="w-5 h-5" />
+            <span>{t("ai.monthlyReviewBtn")}</span>
           </button>
+
+          {/* Unobtrusive Chat Menu */}
+          <div className="relative shrink-0" ref={menuRef}>
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-label={t("ai.chat.chatOptionsAria")}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
+              className="w-10 h-10 rounded-xl flex items-center justify-center text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <MoreHorizontal className="w-5 h-5" />
+            </button>
 
           {menuOpen && (
             <div
@@ -952,6 +996,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
               </button>
             </div>
           )}
+          </div>
         </div>
       </div>
 
