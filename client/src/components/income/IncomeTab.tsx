@@ -35,6 +35,18 @@ import { MonthPickerControl } from "@/components/ui/MonthPickerControl";
 import { LocationCard } from "@/components/common/LocationCard";
 import { LocationPickerField } from "@/components/common/LocationPickerField";
 import {
+  FieldErrorText,
+  FormValidationAlert,
+} from "@/components/common/FormValidationFeedback";
+import {
+  clearFieldError,
+  focusFirstInvalidElement,
+  FormFieldErrors,
+  getFormSummaryError,
+  INVALID_FIELD_CLASSES,
+  validatePositiveAmountField,
+} from "@/utils/formValidation";
+import {
   RecurrenceCompletionRows,
   CompletionSwitch,
 } from "@/components/ui/RecurrenceCompletionRows";
@@ -184,6 +196,13 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
     loadSavingsGoals()
   );
   const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<
+    FormFieldErrors<"amount" | "category" | "date" | "savingsCustomAmount">
+  >({});
+  const formAmountRef = useRef<HTMLInputElement>(null);
+  const formCategoryBtnRef = useRef<HTMLButtonElement>(null);
+  const formDateRef = useRef<HTMLInputElement>(null);
+  const formSavingsCustomAmountRef = useRef<HTMLInputElement>(null);
 
   // Category Picker Modal State
   const [showCategoryPicker, setShowCategoryPicker] = useState(false);
@@ -605,6 +624,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
     setFormSavingsCustomAmount("");
     setFormSavingsTarget("unallocated");
     setFormError(null);
+    setFieldErrors({});
     setIsFormOpen(true);
   };
 
@@ -646,6 +666,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
     setFormSavingsCustomAmount("");
     setFormSavingsTarget("unallocated");
     setFormError(null);
+    setFieldErrors({});
     setIsFormOpen(true);
   };
 
@@ -681,6 +702,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
     setFormLocation(tpl.location);
     setFormIsGenerated(false);
     setFormError(null);
+    setFieldErrors({});
     setIsFormOpen(true);
   };
 
@@ -743,16 +765,27 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
   // --- Save Income / Template ---
   const handleSaveForm = (e: React.FormEvent) => {
     e.preventDefault();
-    const numericAmount = parseDecimalInput(formAmount);
-    if (isNaN(numericAmount) || numericAmount <= 0) {
-      setFormError(t("income.errInvalidAmount"));
-      return;
-    }
-    if (!formCategory) {
-      setFormError(t("income.errNoCategory"));
-      return;
+    const nextErrors: FormFieldErrors<
+      "amount" | "category" | "date" | "savingsCustomAmount"
+    > = {};
+
+    const amountValidation = validatePositiveAmountField(formAmount, {
+      required: t("common.validation.enterAmount"),
+      invalid: t("common.validation.invalidAmount"),
+    });
+    if (!amountValidation.valid) {
+      nextErrors.amount = amountValidation.error;
     }
 
+    if (!formCategory) {
+      nextErrors.category = t("common.validation.selectCategory");
+    }
+
+    if (!formDate || !/^\d{4}-\d{2}-\d{2}$/.test(formDate)) {
+      nextErrors.date = t("common.validation.selectDate");
+    }
+
+    const numericAmount = amountValidation.value;
     const isRegularIncomeModal =
       !editingTemplateId && (Boolean(editingEntry) || !formScheduleOnly);
     let transferAmount = 0;
@@ -760,20 +793,49 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
       isRegularIncomeModal && formSavingsAction === "transfer";
     if (shouldTransferToSavings) {
       if (formSavingsMode === "all") {
-        transferAmount = parseFloat(numericAmount.toFixed(2));
-      } else {
-        const parsedTransfer = parseDecimalInput(formSavingsCustomAmount);
-        if (
-          isNaN(parsedTransfer) ||
-          parsedTransfer <= 0 ||
-          parsedTransfer > numericAmount + 0.0001
-        ) {
-          setFormError(t("income.errInvalidSavingsTransferAmount"));
-          return;
+        if (!isNaN(numericAmount) && numericAmount > 0) {
+          transferAmount = parseFloat(numericAmount.toFixed(2));
         }
-        transferAmount = parseFloat(parsedTransfer.toFixed(2));
+      } else {
+        if (!formSavingsCustomAmount.trim()) {
+          nextErrors.savingsCustomAmount = t("common.validation.enterAmount");
+        } else {
+          const parsedTransfer = parseDecimalInput(formSavingsCustomAmount);
+          if (
+            isNaN(parsedTransfer) ||
+            parsedTransfer <= 0 ||
+            (!isNaN(numericAmount) &&
+              numericAmount > 0 &&
+              parsedTransfer > numericAmount + 0.0001)
+          ) {
+            nextErrors.savingsCustomAmount = t("income.errInvalidSavingsTransferAmount");
+          } else {
+            transferAmount = parseFloat(parsedTransfer.toFixed(2));
+          }
+        }
       }
     }
+
+    if (Object.keys(nextErrors).length > 0 || !formCategory) {
+      setFieldErrors(nextErrors);
+      setFormError(
+        getFormSummaryError(nextErrors, t("common.validation.completeRequiredFields"))
+      );
+      focusFirstInvalidElement(
+        ["amount", "category", "date", "savingsCustomAmount"],
+        nextErrors,
+        {
+          amount: formAmountRef,
+          category: formCategoryBtnRef,
+          date: formDateRef,
+          savingsCustomAmount: formSavingsCustomAmountRef,
+        }
+      );
+      return;
+    }
+
+    setFieldErrors({});
+    setFormError(null);
 
     const safeDateStr = formDate || toLocalYyyyMmDd(new Date());
     const selectedDateObj = new Date(safeDateStr + "T12:00:00");
@@ -2368,40 +2430,40 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
 
             {/* Form Body */}
             <form
+              noValidate
               onSubmit={handleSaveForm}
               className="p-4 sm:p-5 space-y-4 overflow-y-auto overflow-x-hidden flex-1 min-h-0"
             >
-              {formError && (
-                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-medium text-rose-700 dark:text-rose-300">
-                  {formError}
-                </div>
-              )}
-
               {/* Amount */}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  {t("income.amountLabel")}
+                  {t("income.amountLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                 </label>
                 <input
+                  ref={formAmountRef}
                   type="text"
                   inputMode="decimal"
-                  required
                   autoFocus
                   value={formAmount}
                   onChange={(e) => {
                     setFormAmount(sanitizeDecimalInput(e.target.value));
+                    setFieldErrors((prev) => clearFieldError(prev, "amount"));
                     setFormError(null);
                   }}
                   placeholder="0.00"
-                  className="w-full px-3.5 py-2.5 min-h-[44px] bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-base font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
+                  aria-invalid={Boolean(fieldErrors.amount) || undefined}
+                  className={`w-full px-3.5 py-2.5 min-h-[44px] bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-base font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums ${
+                    fieldErrors.amount ? INVALID_FIELD_CLASSES : ""
+                  }`}
                 />
+                <FieldErrorText error={fieldErrors.amount} />
               </div>
 
               {/* Category Picker */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    {t("income.categoryLabel")}
+                    {t("income.categoryLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                   </label>
                   <button
                     type="button"
@@ -2413,9 +2475,13 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                 </div>
 
                 <button
+                  ref={formCategoryBtnRef}
                   type="button"
                   onClick={() => setShowCategoryPicker(true)}
-                  className="w-full min-h-[44px] flex items-center justify-between px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl hover:border-emerald-400 transition-colors cursor-pointer text-left"
+                  aria-invalid={Boolean(fieldErrors.category) || undefined}
+                  className={`w-full min-h-[44px] flex items-center justify-between px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl hover:border-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 transition-colors cursor-pointer text-left ${
+                    fieldErrors.category ? INVALID_FIELD_CLASSES : ""
+                  }`}
                 >
                   {formCategory ? (
                     <span className="flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-100 min-w-0 flex-1">
@@ -2433,6 +2499,7 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                   )}
                   <Tag className="w-4 h-4 text-slate-400 shrink-0" />
                 </button>
+                <FieldErrorText error={fieldErrors.category} />
 
                 {/* Quick category chips for 1-tap selection */}
                 <div className="mt-2 flex flex-wrap gap-1.5">
@@ -2442,7 +2509,11 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                       <button
                         key={cat.id}
                         type="button"
-                        onClick={() => setFormCategory(cat)}
+                        onClick={() => {
+                          setFormCategory(cat);
+                          setFieldErrors((prev) => clearFieldError(prev, "category"));
+                          setFormError(null);
+                        }}
                         className={`max-w-full truncate px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                           isSelected
                             ? "bg-emerald-600 text-white border-emerald-600"
@@ -2468,15 +2539,18 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                         ? t("income.dateExpectedLabel")
                         : t("income.dateLabel")}
                     </span>
+                    <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                   </span>
                 </label>
                 <input
+                  ref={formDateRef}
                   type="date"
-                  required
                   value={formDate}
                   onChange={(e) => {
                     const val = e.target.value;
                     setFormDate(val);
+                    setFieldErrors((prev) => clearFieldError(prev, "date"));
+                    setFormError(null);
                     const d = new Date(val + "T12:00:00");
                     if (!isNaN(d.getTime())) {
                       setFormDayOfMonth(d.getDate());
@@ -2484,8 +2558,12 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                       setFormDayOfWeek(d.getDay());
                     }
                   }}
-                  className="w-full px-3.5 py-2.5 min-h-[44px] bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  aria-invalid={Boolean(fieldErrors.date) || undefined}
+                  className={`w-full px-3.5 py-2.5 min-h-[44px] bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                    fieldErrors.date ? INVALID_FIELD_CLASSES : ""
+                  }`}
                 />
+                <FieldErrorText error={fieldErrors.date} />
               </div>
 
               {/* Note */}
@@ -2540,6 +2618,9 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                         checked={formSavingsAction === "none"}
                         onChange={() => {
                           setFormSavingsAction("none");
+                          setFieldErrors((prev) =>
+                            clearFieldError(prev, "savingsCustomAmount")
+                          );
                           setFormError(null);
                         }}
                         className="text-emerald-600 focus:ring-emerald-500"
@@ -2577,6 +2658,9 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                             type="button"
                             onClick={() => {
                               setFormSavingsMode("all");
+                              setFieldErrors((prev) =>
+                                clearFieldError(prev, "savingsCustomAmount")
+                              );
                               setFormError(null);
                             }}
                             className={`px-3 py-2 min-h-[40px] rounded-lg text-xs font-semibold border transition-colors cursor-pointer text-center ${
@@ -2607,9 +2691,10 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                       {formSavingsMode === "custom" && (
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                            {t("income.savingsCustomAmountLabel")}
+                            {t("income.savingsCustomAmountLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                           </label>
                           <input
+                            ref={formSavingsCustomAmountRef}
                             type="text"
                             inputMode="decimal"
                             value={formSavingsCustomAmount}
@@ -2617,11 +2702,18 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                               setFormSavingsCustomAmount(
                                 sanitizeDecimalInput(e.target.value)
                               );
+                              setFieldErrors((prev) =>
+                                clearFieldError(prev, "savingsCustomAmount")
+                              );
                               setFormError(null);
                             }}
                             placeholder="0.00"
-                            className="w-full px-3 py-2 min-h-[42px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
+                            aria-invalid={Boolean(fieldErrors.savingsCustomAmount) || undefined}
+                            className={`w-full px-3 py-2 min-h-[42px] bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums ${
+                              fieldErrors.savingsCustomAmount ? INVALID_FIELD_CLASSES : ""
+                            }`}
                           />
+                          <FieldErrorText error={fieldErrors.savingsCustomAmount} />
                         </div>
                       )}
 
@@ -2801,11 +2893,24 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
                 </div>
               )}
 
+              <FormValidationAlert
+                message={
+                  getFormSummaryError(
+                    fieldErrors,
+                    t("common.validation.completeRequiredFields")
+                  ) || formError
+                }
+              />
+
               {/* Actions */}
               <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
-                  onClick={() => setIsFormOpen(false)}
+                  onClick={() => {
+                    setFieldErrors({});
+                    setFormError(null);
+                    setIsFormOpen(false);
+                  }}
                   className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   {t("common.cancel")}
@@ -2861,6 +2966,8 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
           categories={incomeCategories}
           onSelect={(cat) => {
             setFormCategory(cat);
+            setFieldErrors((prev) => clearFieldError(prev, "category"));
+            setFormError(null);
             setShowCategoryPicker(false);
           }}
           onClose={() => setShowCategoryPicker(false)}

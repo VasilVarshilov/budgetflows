@@ -59,6 +59,7 @@ import {
   OpenRecordTarget,
   TransactionLocation,
   ReceiptItemDetail,
+  ShoppingChecklistItem,
 } from "@/types";
 import {
   parseExpenseNote,
@@ -103,6 +104,19 @@ import {
 } from "@/components/ui/RecurrenceCompletionRows";
 import { InputGroup } from "@/components/ui/InputGroup";
 import { CategoryPicker } from "@/components/ui/CategoryPicker";
+import {
+  FieldErrorText,
+  FormValidationAlert,
+} from "@/components/common/FormValidationFeedback";
+import {
+  clearFieldError,
+  focusFirstInvalidElement,
+  FormFieldErrors,
+  getFormSummaryError,
+  INVALID_FIELD_CLASSES,
+  validateNonNegativeAmountField,
+  validatePositiveAmountField,
+} from "@/utils/formValidation";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { ScanReceiptModal } from "@/components/monthly/ScanReceiptModal";
 import { ShoppingChecklistModal } from "@/components/monthly/ShoppingChecklistModal";
@@ -537,11 +551,28 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   const [expenseLocation, setExpenseLocation] = useState<TransactionLocation | undefined>(
     undefined
   );
+  const [expenseMerchantName, setExpenseMerchantName] = useState("");
   const [manualExpenseItems, setManualExpenseItems] = useState<ReceiptItemDetail[]>([]);
   const [manualAmountLocked, setManualAmountLocked] = useState(false);
+  const [convertedFromChecklistName, setConvertedFromChecklistName] = useState<string | null>(
+    null
+  );
+  const addExpenseFormRef = useRef<HTMLDivElement>(null);
+  const addExpenseCategoryBtnRef = useRef<HTMLButtonElement>(null);
+  const addExpenseAmountInputRef = useRef<HTMLInputElement>(null);
+  const addExpenseDateInputRef = useRef<HTMLInputElement>(null);
+  const [addExpenseErrors, setAddExpenseErrors] = useState<
+    FormFieldErrors<"category" | "amount" | "date">
+  >({});
 
   // Edit Variable Expense State
   const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
+  const editExpenseCategoryBtnRef = useRef<HTMLButtonElement>(null);
+  const editExpenseAmountInputRef = useRef<HTMLInputElement>(null);
+  const editExpenseDateInputRef = useRef<HTMLInputElement>(null);
+  const [editExpenseErrors, setEditExpenseErrors] = useState<
+    FormFieldErrors<"category" | "amount" | "date">
+  >({});
   const [editExpenseCategory, setEditExpenseCategory] =
     useState<ExpenseCategory | null>(null);
   const [showEditExpenseCategoryPicker, setShowEditExpenseCategoryPicker] =
@@ -620,9 +651,21 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   const [fixedLocation, setFixedLocation] = useState<TransactionLocation | undefined>(
     undefined
   );
+  const addFixedCategoryBtnRef = useRef<HTMLButtonElement>(null);
+  const addFixedAmountInputRef = useRef<HTMLInputElement>(null);
+  const addFixedDateInputRef = useRef<HTMLInputElement>(null);
+  const [addFixedErrors, setAddFixedErrors] = useState<
+    FormFieldErrors<"category" | "amount" | "date">
+  >({});
 
   // Edit Fixed Expense State
   const [editingFixedId, setEditingFixedId] = useState<string | null>(null);
+  const editFixedCategoryBtnRef = useRef<HTMLButtonElement>(null);
+  const editFixedAmountInputRef = useRef<HTMLInputElement>(null);
+  const editFixedDateInputRef = useRef<HTMLInputElement>(null);
+  const [editFixedErrors, setEditFixedErrors] = useState<
+    FormFieldErrors<"category" | "amount" | "date">
+  >({});
   const [editFixedCategory, setEditFixedCategory] =
     useState<ExpenseCategory | null>(null);
   const [showEditFixedCategoryPicker, setShowEditFixedCategoryPicker] =
@@ -653,6 +696,42 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     (ExpenseItem & { sourceMonth?: string; isFixedItem?: boolean }) | null
   >(null);
   const lastConsumedTargetNonceRef = useRef<number | null>(null);
+
+  const handleConvertChecklistToExpense = (payload: {
+    checklistName: string;
+    items: ShoppingChecklistItem[];
+  }) => {
+    const convertedItems: ReceiptItemDetail[] = payload.items.map((item) => ({
+      name: item.text,
+      quantity: 1,
+      price: 0,
+      isPriceUnset: true,
+    }));
+
+    setIsChecklistModalOpen(false);
+    setIsAddingExpense(true);
+    setSelectedCategory(null);
+    setSelectedBudgetCategoryId("");
+    setAmount("");
+    setManualAmountLocked(false);
+    setNote("");
+    setExpenseMerchantName("");
+    setExpenseDate(getDefaultDateKeyForMonth(currentMonth));
+    setExpenseRepeat("never");
+    setExpenseSchedule({});
+    setExpenseCompleted(true);
+    setExpenseLocation(undefined);
+    setManualExpenseItems(convertedItems);
+    setConvertedFromChecklistName(payload.checklistName);
+    setAddExpenseErrors({});
+
+    window.setTimeout(() => {
+      addExpenseFormRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 60);
+  };
 
   const handleExpenseFromReceipt = (newExpense: ExpenseItem) => {
     const nowMs = Date.now();
@@ -963,6 +1042,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
   const handleSelectCategory = (cat: ExpenseCategory) => {
     setSelectedCategory(cat);
+    setAddExpenseErrors((prev) => clearFieldError(prev, "category"));
     setShowCategoryPicker(false);
     const suggested = findMatchingBudgetCategoryId(cat.id, cat.name, budgetCategories);
     if (suggested) {
@@ -971,10 +1051,32 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   };
 
   const handleAddExpense = () => {
-    if (!selectedCategory || !amount) return;
+    const nextErrors: FormFieldErrors<"category" | "amount" | "date"> = {};
+    if (!selectedCategory) {
+      nextErrors.category = t("common.validation.selectCategory");
+    }
+    const amountValidation = validatePositiveAmountField(amount, {
+      required: t("common.validation.enterAmount"),
+      invalid: t("common.validation.invalidAmount"),
+    });
+    if (!amountValidation.valid) {
+      nextErrors.amount = amountValidation.error;
+    }
+    if (!expenseDate || !/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) {
+      nextErrors.date = t("common.validation.selectDate");
+    }
 
-    const parsedAmount = parseDecimalInput(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) return;
+    if (Object.keys(nextErrors).length > 0 || !selectedCategory) {
+      setAddExpenseErrors(nextErrors);
+      focusFirstInvalidElement(["category", "amount", "date"], nextErrors, {
+        category: addExpenseCategoryBtnRef,
+        amount: addExpenseAmountInputRef,
+        date: addExpenseDateInputRef,
+      });
+      return;
+    }
+
+    const parsedAmount = amountValidation.value;
 
     const chosenBudget = budgetCategories.find(
       (b) => b.id === selectedBudgetCategoryId
@@ -1002,6 +1104,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       name: it.name,
       price: it.finalPrice ?? it.price,
       quantity: it.quantity && it.quantity >= 1 ? it.quantity : 1,
+      ...(it.isPriceUnset ? { isPriceUnset: true } : {}),
       ...(it.discount && it.discount > 0 && it.originalPrice !== undefined
         ? {
             originalPrice: it.originalPrice,
@@ -1011,9 +1114,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
           }
         : {}),
     }));
+    const pricedManualItems = cleanManualItems.filter((it) => !it.isPriceUnset);
     const itemsFormattedNote =
-      cleanManualItems.length > 0
-        ? formatReceiptNotes(cleanManualItems, "€").replace(
+      pricedManualItems.length > 0
+        ? formatReceiptNotes(pricedManualItems, "€").replace(
             /([$€£])-(\d)/g,
             "-$1$2"
           )
@@ -1024,6 +1128,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
         ? `${cleanUserNote}\n${itemsFormattedNote}`
         : cleanUserNote
       : itemsFormattedNote || undefined;
+    const cleanMerchantName = expenseMerchantName.trim();
 
     const newExpense: ExpenseItem = {
       id: `${goesToFixed ? "fix" : "exp"}_${nowMs}`,
@@ -1034,6 +1139,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       budgetCategoryId: selectedBudgetCategoryId || undefined,
       budgetCategoryName: chosenBudget ? chosenBudget.categoryName : undefined,
       amount: parsedAmount,
+      ...(cleanMerchantName ? { merchantName: cleanMerchantName } : {}),
       receiptItems: cleanManualItems.length > 0 ? cleanManualItems : undefined,
       note: combinedNote,
       ...(normalizedLocation ? { location: normalizedLocation } : {}),
@@ -1087,6 +1193,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     setSelectedBudgetCategoryId("");
     setAmount("");
     setNote("");
+    setExpenseMerchantName("");
     setExpenseDate(getDefaultDateKeyForMonth(currentMonth));
     setExpenseRepeat("never");
     setExpenseSchedule({});
@@ -1094,6 +1201,8 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     setExpenseLocation(undefined);
     setManualExpenseItems([]);
     setManualAmountLocked(false);
+    setConvertedFromChecklistName(null);
+    setAddExpenseErrors({});
   };
 
   const handleManualExpenseItemsChange = (nextItems: ReceiptItemDetail[]) => {
@@ -1108,6 +1217,9 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
             .toFixed(2)
         );
         setAmount(itemsSum > 0 ? itemsSum.toFixed(2) : "");
+        if (itemsSum > 0) {
+          setAddExpenseErrors((prev) => clearFieldError(prev, "amount"));
+        }
       }
     }
   };
@@ -1181,11 +1293,36 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     setEditingExpenseIsFixed(
       Boolean(expense.isFixedItem) || isRepeatingFrequency(expense.repeat)
     );
+    setEditExpenseErrors({});
   };
 
   const handleSaveEditExpense = (id: string) => {
-    const val = parseDecimalInput(editExpenseAmount);
-    if (isNaN(val) || val < 0) return;
+    const nextErrors: FormFieldErrors<"category" | "amount" | "date"> = {};
+    if (!editExpenseCategory) {
+      nextErrors.category = t("common.validation.selectCategory");
+    }
+    const amountValidation = validateNonNegativeAmountField(editExpenseAmount, {
+      required: t("common.validation.enterAmount"),
+      invalid: t("common.validation.invalidNonNegativeAmount"),
+    });
+    if (!amountValidation.valid) {
+      nextErrors.amount = amountValidation.error;
+    }
+    if (!editExpenseDate || !/^\d{4}-\d{2}-\d{2}$/.test(editExpenseDate)) {
+      nextErrors.date = t("common.validation.selectDate");
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setEditExpenseErrors(nextErrors);
+      focusFirstInvalidElement(["category", "amount", "date"], nextErrors, {
+        category: editExpenseCategoryBtnRef,
+        amount: editExpenseAmountInputRef,
+        date: editExpenseDateInputRef,
+      });
+      return;
+    }
+
+    const val = amountValidation.value;
 
     const oldMonth = editingExpenseSourceMonth || currentMonth;
     const safeDateKey =
@@ -1396,6 +1533,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
   const handleCancelEditExpense = () => {
     setEditingExpenseId(null);
+    setEditExpenseErrors({});
   };
 
   // --- Handlers for Fixed Expenses ---
@@ -1413,6 +1551,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
   const handleSelectFixedCategory = (cat: ExpenseCategory) => {
     setSelectedFixedCategory(cat);
+    setAddFixedErrors((prev) => clearFieldError(prev, "category"));
     setShowFixedCategoryPicker(false);
     const suggested = findMatchingBudgetCategoryId(cat.id, cat.name, budgetCategories);
     if (suggested) {
@@ -1421,10 +1560,32 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   };
 
   const handleAddFixedExpense = () => {
-    if (!selectedFixedCategory || !fixedAmount) return;
+    const nextErrors: FormFieldErrors<"category" | "amount" | "date"> = {};
+    if (!selectedFixedCategory) {
+      nextErrors.category = t("common.validation.selectCategory");
+    }
+    const amountValidation = validatePositiveAmountField(fixedAmount, {
+      required: t("common.validation.enterAmount"),
+      invalid: t("common.validation.invalidAmount"),
+    });
+    if (!amountValidation.valid) {
+      nextErrors.amount = amountValidation.error;
+    }
+    if (!fixedDate || !/^\d{4}-\d{2}-\d{2}$/.test(fixedDate)) {
+      nextErrors.date = t("common.validation.selectDate");
+    }
 
-    const parsed = parseDecimalInput(fixedAmount);
-    if (isNaN(parsed) || parsed <= 0) return;
+    if (Object.keys(nextErrors).length > 0 || !selectedFixedCategory) {
+      setAddFixedErrors(nextErrors);
+      focusFirstInvalidElement(["category", "amount", "date"], nextErrors, {
+        category: addFixedCategoryBtnRef,
+        amount: addFixedAmountInputRef,
+        date: addFixedDateInputRef,
+      });
+      return;
+    }
+
+    const parsed = amountValidation.value;
 
     const chosenBudget = budgetCategories.find(
       (b) => b.id === selectedFixedBudgetCategoryId
@@ -1518,6 +1679,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     setFixedCompleted(true);
     setFixedNote("");
     setFixedLocation(undefined);
+    setAddFixedErrors({});
   };
 
   const handleDeleteFixedExpense = (id: string) => {
@@ -1544,11 +1706,36 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     setEditFixedCompleted(isRecordCompleted(item));
     setEditFixedLocation(item.location);
     setEditFixedIsGenerated(Boolean(item.recurrenceSourceId));
+    setEditFixedErrors({});
   };
 
   const handleSaveEditFixed = (id: string) => {
-    const val = parseDecimalInput(editFixedAmount);
-    if (isNaN(val) || val < 0) return;
+    const nextErrors: FormFieldErrors<"category" | "amount" | "date"> = {};
+    if (!editFixedCategory) {
+      nextErrors.category = t("common.validation.selectCategory");
+    }
+    const amountValidation = validateNonNegativeAmountField(editFixedAmount, {
+      required: t("common.validation.enterAmount"),
+      invalid: t("common.validation.invalidNonNegativeAmount"),
+    });
+    if (!amountValidation.valid) {
+      nextErrors.amount = amountValidation.error;
+    }
+    if (!editFixedDate || !/^\d{4}-\d{2}-\d{2}$/.test(editFixedDate)) {
+      nextErrors.date = t("common.validation.selectDate");
+    }
+
+    if (Object.keys(nextErrors).length > 0) {
+      setEditFixedErrors(nextErrors);
+      focusFirstInvalidElement(["category", "amount", "date"], nextErrors, {
+        category: editFixedCategoryBtnRef,
+        amount: editFixedAmountInputRef,
+        date: editFixedDateInputRef,
+      });
+      return;
+    }
+
+    const val = amountValidation.value;
 
     const chosenBudget = budgetCategories.find(
       (b) => b.id === editFixedBudgetCategoryId
@@ -1697,6 +1884,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
   const handleCancelEditFixed = () => {
     setEditingFixedId(null);
+    setEditFixedErrors({});
   };
 
   const totalFixed = fixedExpenses
@@ -1926,7 +2114,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
         <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 self-end sm:self-center">
           {/* Add Expense Button (Moved above recurring expenses) */}
           <button
-            onClick={() => setIsAddingExpense((prev) => !prev)}
+            onClick={() => {
+              setAddExpenseErrors({});
+              setIsAddingExpense((prev) => !prev);
+            }}
             className="flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-sm active:scale-95"
             title={t("expenses.addExpenseTooltip")}
           >
@@ -1993,9 +2184,16 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
       {/* Add Variable Expense Form Panel - Positioned above Fixed Expenses */}
       {isAddingExpense && (
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-md border-2 border-indigo-200 dark:border-indigo-800 animate-in slide-in-from-top-3 relative space-y-4">
+        <div
+          ref={addExpenseFormRef}
+          className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-md border-2 border-indigo-200 dark:border-indigo-800 animate-in slide-in-from-top-3 relative space-y-4"
+        >
           <button
-            onClick={() => setIsAddingExpense(false)}
+            onClick={() => {
+              setIsAddingExpense(false);
+              setConvertedFromChecklistName(null);
+              setAddExpenseErrors({});
+            }}
             className="absolute top-3 right-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
           >
             <X className="w-5 h-5" />
@@ -2030,15 +2228,31 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
             </button>
           </div>
 
+          {convertedFromChecklistName && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-xs font-medium text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+              <ShoppingCart className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span>
+                {t("expenses.shoppingChecklistModal.convertedBannerHint", {
+                  name: convertedFromChecklistName,
+                })}
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Category Selector Trigger */}
             <div>
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                {t("expenses.categoryLabel")}
+                {t("expenses.categoryLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
               </label>
               <button
+                ref={addExpenseCategoryBtnRef}
+                type="button"
                 onClick={() => setShowCategoryPicker(true)}
-                className="w-full flex items-center justify-between px-3 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:border-indigo-300 dark:hover:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:focus:ring-indigo-900/40 transition-all text-left"
+                aria-invalid={Boolean(addExpenseErrors.category) || undefined}
+                className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:border-indigo-300 dark:hover:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 transition-all text-left cursor-pointer ${
+                  addExpenseErrors.category ? INVALID_FIELD_CLASSES : ""
+                }`}
               >
                 {selectedCategory ? (
                   <span className="flex items-center gap-2 text-slate-800 dark:text-slate-100 font-medium">
@@ -2064,6 +2278,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                 )}
                 <Plus className="w-4 h-4 text-slate-400" />
               </button>
+              <FieldErrorText error={addExpenseErrors.category} />
             </div>
 
             <InputGroup
@@ -2072,8 +2287,12 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
               onChange={(val) => {
                 setAmount(val);
                 setManualAmountLocked(val.trim().length > 0);
+                setAddExpenseErrors((prev) => clearFieldError(prev, "amount"));
               }}
               placeholder="0.00"
+              inputRef={addExpenseAmountInputRef}
+              error={addExpenseErrors.amount}
+              requiredIndicator
             />
           </div>
 
@@ -2109,28 +2328,49 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                {!expenseCompleted ? t("expenses.expectedDateLabel") : t("expenses.dateLabel")}
+                {t("expenses.merchantLabel")}
               </label>
               <input
-                type="date"
-                value={expenseDate}
-                onChange={(e) => setExpenseDate(e.target.value)}
-                className="w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm text-slate-900 dark:text-white"
+                type="text"
+                value={expenseMerchantName}
+                onChange={(e) => setExpenseMerchantName(e.target.value)}
+                className="w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-sm text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-400"
+                placeholder={t("expenses.merchantPlaceholder")}
               />
             </div>
 
             <div>
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                {t("expenses.noteOptionalLabel")}
+                {!expenseCompleted ? t("expenses.expectedDateLabel") : t("expenses.dateLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
               </label>
               <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                className="w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-sm text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-400"
-                placeholder={t("expenses.additionalNotePlaceholder")}
+                ref={addExpenseDateInputRef}
+                type="date"
+                value={expenseDate}
+                onChange={(e) => {
+                  setExpenseDate(e.target.value);
+                  setAddExpenseErrors((prev) => clearFieldError(prev, "date"));
+                }}
+                aria-invalid={Boolean(addExpenseErrors.date) || undefined}
+                className={`w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm text-slate-900 dark:text-white ${
+                  addExpenseErrors.date ? INVALID_FIELD_CLASSES : ""
+                }`}
               />
+              <FieldErrorText error={addExpenseErrors.date} />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              {t("expenses.noteOptionalLabel")}
+            </label>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              className="w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-transparent transition-all shadow-sm text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-400"
+              placeholder={t("expenses.additionalNotePlaceholder")}
+            />
           </div>
 
           {/* Optional Manual Receipt Items Section (Reuses Scan Review Item Workflow) */}
@@ -2171,26 +2411,32 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
             onChange={setExpenseLocation}
           />
 
+          <FormValidationAlert
+            message={getFormSummaryError(
+              addExpenseErrors,
+              t("common.validation.completeRequiredFields")
+            )}
+          />
+
           <div className="flex gap-3 pt-1">
             <button
+              type="button"
               onClick={handleAddExpense}
-              disabled={
-                !selectedCategory ||
-                !amount ||
-                isNaN(parseDecimalInput(amount)) ||
-                parseDecimalInput(amount) <= 0
-              }
-              className="flex-1 bg-indigo-600 text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors shadow-sm"
+              className="flex-1 min-h-[44px] bg-indigo-600 text-white py-2.5 rounded-lg text-sm font-semibold hover:bg-indigo-700 active:scale-[0.99] transition-all shadow-sm cursor-pointer"
             >
               {t("expenses.addExpenseBtn")}
             </button>
             <button
+              type="button"
               onClick={() => {
                 setIsAddingExpense(false);
                 setManualExpenseItems([]);
                 setManualAmountLocked(false);
+                setExpenseMerchantName("");
+                setConvertedFromChecklistName(null);
+                setAddExpenseErrors({});
               }}
-              className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg text-sm font-semibold transition-colors"
+              className="min-h-[44px] px-4 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg text-sm font-semibold transition-colors cursor-pointer"
             >
               {t("common.cancel")}
             </button>
@@ -2225,7 +2471,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
               </div>
               {!isAddingFixed && (
                 <button
-                  onClick={() => setIsAddingFixed(true)}
+                  onClick={() => {
+                    setAddFixedErrors({});
+                    setIsAddingFixed(true);
+                  }}
                   className="p-1.5 bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 rounded-md hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors shadow-sm"
                   title={t("expenses.addFixedTooltip")}
                 >
@@ -2239,7 +2488,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
           {isAddingFixed && (
             <div className="bg-white dark:bg-slate-900 p-4 rounded-xl shadow-sm border border-blue-200 dark:border-blue-900/60 animate-in slide-in-from-top-2 relative space-y-3">
               <button
-                onClick={() => setIsAddingFixed(false)}
+                onClick={() => {
+                  setIsAddingFixed(false);
+                  setAddFixedErrors({});
+                }}
                 className="absolute top-3 right-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
               >
                 <X className="w-4 h-4" />
@@ -2251,8 +2503,13 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
               <div>
                 <button
+                  ref={addFixedCategoryBtnRef}
+                  type="button"
                   onClick={() => setShowFixedCategoryPicker(true)}
-                  className="w-full flex items-center justify-between px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm hover:border-blue-300 dark:hover:border-blue-500 transition-all text-left"
+                  aria-invalid={Boolean(addFixedErrors.category) || undefined}
+                  className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-sm hover:border-blue-300 dark:hover:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/40 transition-all text-left cursor-pointer ${
+                    addFixedErrors.category ? INVALID_FIELD_CLASSES : ""
+                  }`}
                 >
                   {selectedFixedCategory ? (
                     <span className="flex items-center gap-2 text-slate-800 dark:text-slate-100 font-medium">
@@ -2277,6 +2534,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                   )}
                   <Plus className="w-3.5 h-3.5 text-slate-400" />
                 </button>
+                <FieldErrorText error={addFixedErrors.category} />
               </div>
 
               <div>
@@ -2304,38 +2562,58 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                  {!fixedCompleted ? t("expenses.expectedDateLabel") : t("expenses.dateLabel")}
+                  {!fixedCompleted ? t("expenses.expectedDateLabel") : t("expenses.dateLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                 </label>
                 <input
+                  ref={addFixedDateInputRef}
                   type="date"
                   value={fixedDate}
-                  onChange={(e) => setFixedDate(e.target.value)}
-                  className="w-full px-3 py-2 min-h-[44px] sm:min-h-[38px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  onChange={(e) => {
+                    setFixedDate(e.target.value);
+                    setAddFixedErrors((prev) => clearFieldError(prev, "date"));
+                  }}
+                  aria-invalid={Boolean(addFixedErrors.date) || undefined}
+                  className={`w-full px-3 py-2 min-h-[44px] sm:min-h-[38px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none ${
+                    addFixedErrors.date ? INVALID_FIELD_CLASSES : ""
+                  }`}
                 />
+                <FieldErrorText error={addFixedErrors.date} />
               </div>
 
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={fixedAmount}
-                  onChange={(e) => setFixedAmount(sanitizeDecimalInput(e.target.value))}
-                  placeholder={t("expenses.amountPlaceholderShort")}
-                  className="flex-1 px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                />
-                <button
-                  onClick={handleAddFixedExpense}
-                  disabled={
-                    !selectedFixedCategory ||
-                    !fixedAmount ||
-                    isNaN(parseDecimalInput(fixedAmount)) ||
-                    parseDecimalInput(fixedAmount) <= 0
-                  }
-                  className="px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors shadow-sm"
-                >
-                  {t("common.add")}
-                </button>
+              <div>
+                <div className="flex gap-2">
+                  <input
+                    ref={addFixedAmountInputRef}
+                    type="text"
+                    inputMode="decimal"
+                    value={fixedAmount}
+                    onChange={(e) => {
+                      setFixedAmount(sanitizeDecimalInput(e.target.value));
+                      setAddFixedErrors((prev) => clearFieldError(prev, "amount"));
+                    }}
+                    placeholder={t("expenses.amountPlaceholderShort")}
+                    aria-invalid={Boolean(addFixedErrors.amount) || undefined}
+                    className={`flex-1 min-h-[44px] sm:min-h-[40px] px-3 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none ${
+                      addFixedErrors.amount ? INVALID_FIELD_CLASSES : ""
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddFixedExpense}
+                    className="px-4 py-2 min-h-[44px] sm:min-h-[40px] bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 active:scale-[0.99] transition-all shadow-sm cursor-pointer"
+                  >
+                    {t("common.add")}
+                  </button>
+                </div>
+                <FieldErrorText error={addFixedErrors.amount} />
               </div>
+
+              <FormValidationAlert
+                message={getFormSummaryError(
+                  addFixedErrors,
+                  t("common.validation.completeRequiredFields")
+                )}
+              />
 
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -2397,12 +2675,16 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
                         <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
-                          {t("expenses.expenseCategoryField")}
+                          {t("expenses.expenseCategoryField")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                         </label>
                         <button
+                          ref={editFixedCategoryBtnRef}
                           type="button"
                           onClick={() => setShowEditFixedCategoryPicker(true)}
-                          className="w-full flex items-center justify-between px-3 py-2 min-h-[42px] sm:min-h-[38px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:border-blue-400 dark:hover:border-blue-500 transition-all text-left text-sm cursor-pointer"
+                          aria-invalid={Boolean(editFixedErrors.category) || undefined}
+                          className={`w-full flex items-center justify-between px-3 py-2 min-h-[42px] sm:min-h-[38px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:border-blue-400 dark:hover:border-blue-500 transition-all text-left text-sm cursor-pointer ${
+                            editFixedErrors.category ? INVALID_FIELD_CLASSES : ""
+                          }`}
                         >
                           {editFixedCategory ? (
                             <span className="flex items-center gap-2 text-slate-800 dark:text-slate-100 font-medium min-w-0">
@@ -2428,19 +2710,28 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                           )}
                           <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
                         </button>
+                        <FieldErrorText error={editFixedErrors.category} />
                       </div>
                       <div>
                         <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
-                          {t("expenses.amountLabel")}
+                          {t("expenses.amountLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                         </label>
                         <input
+                          ref={editFixedAmountInputRef}
                           type="text"
                           inputMode="decimal"
                           value={editFixedAmount}
-                          onChange={(e) => setEditFixedAmount(sanitizeDecimalInput(e.target.value))}
-                          className="w-full px-3 py-2 min-h-[42px] sm:min-h-[38px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-sm outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800 dark:text-white tabular-nums"
+                          onChange={(e) => {
+                            setEditFixedAmount(sanitizeDecimalInput(e.target.value));
+                            setEditFixedErrors((prev) => clearFieldError(prev, "amount"));
+                          }}
+                          aria-invalid={Boolean(editFixedErrors.amount) || undefined}
+                          className={`w-full px-3 py-2 min-h-[42px] sm:min-h-[38px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md text-sm outline-none focus:ring-2 focus:ring-blue-500 font-semibold text-slate-800 dark:text-white tabular-nums ${
+                            editFixedErrors.amount ? INVALID_FIELD_CLASSES : ""
+                          }`}
                           placeholder={t("expenses.amountPlaceholderShort")}
                         />
+                        <FieldErrorText error={editFixedErrors.amount} />
                       </div>
                     </div>
 
@@ -2469,14 +2760,22 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                       </div>
                       <div>
                         <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
-                          {!editFixedCompleted ? t("expenses.expectedDateLabel") : t("expenses.dateLabel")}
+                          {!editFixedCompleted ? t("expenses.expectedDateLabel") : t("expenses.dateLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                         </label>
                         <input
+                          ref={editFixedDateInputRef}
                           type="date"
                           value={editFixedDate}
-                          onChange={(e) => setEditFixedDate(e.target.value)}
-                          className="w-full px-3 py-2 min-h-[42px] sm:min-h-[38px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                          onChange={(e) => {
+                            setEditFixedDate(e.target.value);
+                            setEditFixedErrors((prev) => clearFieldError(prev, "date"));
+                          }}
+                          aria-invalid={Boolean(editFixedErrors.date) || undefined}
+                          className={`w-full px-3 py-2 min-h-[42px] sm:min-h-[38px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-blue-500 ${
+                            editFixedErrors.date ? INVALID_FIELD_CLASSES : ""
+                          }`}
                         />
+                        <FieldErrorText error={editFixedErrors.date} />
                       </div>
                     </div>
 
@@ -2514,23 +2813,25 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                       compact
                     />
 
+                    <FormValidationAlert
+                      message={getFormSummaryError(
+                        editFixedErrors,
+                        t("common.validation.completeRequiredFields")
+                      )}
+                    />
+
                     <div className="flex items-center justify-end gap-2 pt-1">
                       <button
                         type="button"
                         onClick={handleCancelEditFixed}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                        className="px-3 py-1.5 min-h-[38px] text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                       >
                         {t("common.cancel")}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleSaveEditFixed(item.id)}
-                        disabled={
-                          !editFixedAmount ||
-                          isNaN(parseDecimalInput(editFixedAmount)) ||
-                          parseDecimalInput(editFixedAmount) < 0
-                        }
-                        className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:opacity-50 transition-colors flex items-center gap-1.5 shadow-sm"
+                        className="px-3 py-1.5 min-h-[38px] text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
                       >
                         <Check className="w-3.5 h-3.5" />
                         {t("common.save")}
@@ -2912,12 +3213,16 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
                           <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
-                            {t("expenses.expenseCategoryField")}
+                            {t("expenses.expenseCategoryField")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                           </label>
                           <button
+                            ref={editExpenseCategoryBtnRef}
                             type="button"
                             onClick={() => setShowEditExpenseCategoryPicker(true)}
-                            className="w-full flex items-center justify-between px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:border-indigo-400 dark:hover:border-indigo-500 transition-all text-left text-sm cursor-pointer"
+                            aria-invalid={Boolean(editExpenseErrors.category) || undefined}
+                            className={`w-full flex items-center justify-between px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:border-indigo-400 dark:hover:border-indigo-500 transition-all text-left text-sm cursor-pointer ${
+                              editExpenseErrors.category ? INVALID_FIELD_CLASSES : ""
+                            }`}
                           >
                             {editExpenseCategory ? (
                               <span className="flex items-center gap-2 text-slate-800 dark:text-slate-100 font-medium min-w-0">
@@ -2945,22 +3250,29 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                             )}
                             <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
                           </button>
+                          <FieldErrorText error={editExpenseErrors.category} />
                         </div>
 
                         <div>
                           <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
-                            {t("expenses.amountLabel")}
+                            {t("expenses.amountLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                           </label>
                           <input
+                            ref={editExpenseAmountInputRef}
                             type="text"
                             inputMode="decimal"
                             value={editExpenseAmount}
-                            onChange={(e) =>
-                              setEditExpenseAmount(sanitizeDecimalInput(e.target.value))
-                            }
-                            className="w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-indigo-500 font-semibold tabular-nums"
+                            onChange={(e) => {
+                              setEditExpenseAmount(sanitizeDecimalInput(e.target.value));
+                              setEditExpenseErrors((prev) => clearFieldError(prev, "amount"));
+                            }}
+                            aria-invalid={Boolean(editExpenseErrors.amount) || undefined}
+                            className={`w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-indigo-500 font-semibold tabular-nums ${
+                              editExpenseErrors.amount ? INVALID_FIELD_CLASSES : ""
+                            }`}
                             placeholder={t("expenses.amountPlaceholderShort")}
                           />
+                          <FieldErrorText error={editExpenseErrors.amount} />
                         </div>
                       </div>
 
@@ -2983,14 +3295,22 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                           <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
                             {!editExpenseCompleted
                               ? t("expenses.expectedDateLabel")
-                              : t("expenses.dateLabel")}
+                              : t("expenses.dateLabel")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                           </label>
                           <input
+                            ref={editExpenseDateInputRef}
                             type="date"
                             value={editExpenseDate}
-                            onChange={(e) => setEditExpenseDate(e.target.value)}
-                            className="w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                            onChange={(e) => {
+                              setEditExpenseDate(e.target.value);
+                              setEditExpenseErrors((prev) => clearFieldError(prev, "date"));
+                            }}
+                            aria-invalid={Boolean(editExpenseErrors.date) || undefined}
+                            className={`w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-indigo-500 ${
+                              editExpenseErrors.date ? INVALID_FIELD_CLASSES : ""
+                            }`}
                           />
+                          <FieldErrorText error={editExpenseErrors.date} />
                         </div>
                         <div>
                           <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1 flex items-center gap-1.5">
@@ -3037,23 +3357,25 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                         compact
                       />
 
+                      <FormValidationAlert
+                        message={getFormSummaryError(
+                          editExpenseErrors,
+                          t("common.validation.completeRequiredFields")
+                        )}
+                      />
+
                       <div className="flex items-center justify-end gap-2 pt-1">
                         <button
                           type="button"
                           onClick={handleCancelEditExpense}
-                          className="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                          className="px-3 py-1.5 min-h-[38px] text-xs font-medium text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
                         >
                           {t("common.cancel")}
                         </button>
                         <button
                           type="button"
                           onClick={() => handleSaveEditExpense(expense.id)}
-                          disabled={
-                            !editExpenseAmount ||
-                            isNaN(parseDecimalInput(editExpenseAmount)) ||
-                            parseDecimalInput(editExpenseAmount) < 0
-                          }
-                          className="px-3.5 py-1.5 text-xs font-semibold text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:opacity-50 transition-colors flex items-center gap-1.5 shadow-sm"
+                          className="px-3.5 py-1.5 min-h-[38px] text-xs font-semibold text-white bg-indigo-600 rounded-md hover:bg-indigo-700 transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
                         >
                           <Check className="w-3.5 h-3.5" />
                           {t("common.save")}
@@ -3363,7 +3685,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                                             : "text-slate-900 dark:text-slate-100"
                                         }`}
                                       >
-                                        {fmtItemPrice(netPrice)}
+                                        {item.isPriceUnset ? "—" : fmtItemPrice(netPrice)}
                                       </span>
                                     </div>
                                   </li>
@@ -3376,12 +3698,14 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                               {parsedReceipt.items[0].quantity && parsedReceipt.items[0].quantity >= 1 && !isDiscountReceiptItem(parsedReceipt.items[0])
                                 ? `${parsedReceipt.items[0].quantity} x `
                                 : ""}
-                              {parsedReceipt.items[0].name} (
-                              {formatSignedCurrency(
-                                parsedReceipt.items[0].finalPrice ?? parsedReceipt.items[0].price,
-                                parsedReceipt.currencySymbol || "€"
-                              )}
-                              ) {t("expenses.collapsedItemsMore", { count: parsedReceipt.items.length - 1 })}
+                              {parsedReceipt.items[0].name}
+                              {!parsedReceipt.items[0].isPriceUnset
+                                ? ` (${formatSignedCurrency(
+                                    parsedReceipt.items[0].finalPrice ?? parsedReceipt.items[0].price,
+                                    parsedReceipt.currencySymbol || "€"
+                                  )})`
+                                : ""}{" "}
+                              {t("expenses.collapsedItemsMore", { count: parsedReceipt.items.length - 1 })}
                             </div>
                           )}
                         </div>
@@ -3482,6 +3806,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       <ShoppingChecklistModal
         isOpen={isChecklistModalOpen}
         onClose={() => setIsChecklistModalOpen(false)}
+        onConvertToExpense={handleConvertChecklistToExpense}
       />
 
       {/* Category Pickers Modals */}
@@ -3513,12 +3838,14 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
           categories={categories}
           onSelect={(cat) => {
             setEditExpenseCategory(cat);
+            setEditExpenseErrors((prev) => clearFieldError(prev, "category"));
             setShowEditExpenseCategoryPicker(false);
           }}
           onClose={() => setShowEditExpenseCategoryPicker(false)}
           onAddNewCategory={(newCat) => {
             handleCategoriesChanged(loadStoredCategories());
             setEditExpenseCategory(newCat);
+            setEditExpenseErrors((prev) => clearFieldError(prev, "category"));
             setShowEditExpenseCategoryPicker(false);
           }}
           onCategoriesChanged={handleCategoriesChanged}
@@ -3530,12 +3857,14 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
           categories={categories}
           onSelect={(cat) => {
             setEditFixedCategory(cat);
+            setEditFixedErrors((prev) => clearFieldError(prev, "category"));
             setShowEditFixedCategoryPicker(false);
           }}
           onClose={() => setShowEditFixedCategoryPicker(false)}
           onAddNewCategory={(newCat) => {
             handleCategoriesChanged(loadStoredCategories());
             setEditFixedCategory(newCat);
+            setEditFixedErrors((prev) => clearFieldError(prev, "category"));
             setShowEditFixedCategoryPicker(false);
           }}
           onCategoriesChanged={handleCategoriesChanged}

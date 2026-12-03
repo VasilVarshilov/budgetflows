@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import {
   Plus,
   Minus,
@@ -26,6 +26,18 @@ import {
 import { SavingsGoalsSection } from "@/components/savings/SavingsGoalsSection";
 import { InputGroup } from "@/components/ui/InputGroup";
 import { CategoryPicker } from "@/components/ui/CategoryPicker";
+import {
+  FieldErrorText,
+  FormValidationAlert,
+} from "@/components/common/FormValidationFeedback";
+import {
+  clearFieldError,
+  focusFirstInvalidElement,
+  FormFieldErrors,
+  getFormSummaryError,
+  INVALID_FIELD_CLASSES,
+  validatePositiveAmountField,
+} from "@/utils/formValidation";
 import {
   AVAILABLE_ICONS_MAP,
   getCategoryBadgeClasses,
@@ -187,6 +199,11 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [selectedGoalId, setSelectedGoalId] = useState("");
+  const [addTxErrors, setAddTxErrors] = useState<
+    FormFieldErrors<"category" | "amount">
+  >({});
+  const categoryBtnRef = useRef<HTMLButtonElement>(null);
+  const amountInputRef = useRef<HTMLInputElement>(null);
 
   const currentYear = new Date().getFullYear();
 
@@ -209,6 +226,7 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
 
   const handleSelectCategory = (cat: ExpenseCategory) => {
     setSelectedCategory(cat);
+    setAddTxErrors((prev) => clearFieldError(prev, "category"));
     setShowCategoryPicker(false);
   };
 
@@ -220,13 +238,32 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
     setAmount("");
     setNote("");
     setSelectedGoalId("");
+    setAddTxErrors({});
   };
 
   const handleAddTransaction = () => {
-    if (!selectedCategory || !amount) return;
+    const nextErrors: FormFieldErrors<"category" | "amount"> = {};
+    if (!selectedCategory) {
+      nextErrors.category = t("common.validation.selectCategory");
+    }
+    const amountValidation = validatePositiveAmountField(amount, {
+      required: t("common.validation.enterAmount"),
+      invalid: t("common.validation.invalidAmount"),
+    });
+    if (!amountValidation.valid) {
+      nextErrors.amount = amountValidation.error;
+    }
 
-    const parsedAmount = parseDecimalInput(amount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) return;
+    if (Object.keys(nextErrors).length > 0 || !selectedCategory) {
+      setAddTxErrors(nextErrors);
+      focusFirstInvalidElement(["category", "amount"], nextErrors, {
+        category: categoryBtnRef,
+        amount: amountInputRef,
+      });
+      return;
+    }
+
+    const parsedAmount = amountValidation.value;
 
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
@@ -291,6 +328,7 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
     setAmount("");
     setNote("");
     setSelectedGoalId("");
+    setAddTxErrors({});
   };
 
   const resolveAllocationLabel = (
@@ -700,7 +738,11 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
         `}
         >
           <button
-            onClick={() => setIsAdding(false)}
+            type="button"
+            onClick={() => {
+              setIsAdding(false);
+              setAddTxErrors({});
+            }}
             className="absolute top-3 right-3 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
             title={t("common.close")}
             aria-label={t("common.close")}
@@ -726,11 +768,16 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
               {/* Category Selector Trigger */}
               <div>
                 <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {t("common.category")}
+                  {t("common.category")} <span className="text-rose-500 font-bold" aria-hidden="true">*</span>
                 </label>
                 <button
+                  ref={categoryBtnRef}
+                  type="button"
                   onClick={() => setShowCategoryPicker(true)}
-                  className="w-full flex items-center justify-between px-3 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-md hover:border-emerald-300 dark:hover:border-emerald-500 focus:ring-2 focus:ring-emerald-100 dark:focus:ring-emerald-900/40 transition-all text-left"
+                  aria-invalid={Boolean(addTxErrors.category) || undefined}
+                  className={`w-full min-h-[44px] flex items-center justify-between px-3 py-2.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl hover:border-emerald-300 dark:hover:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40 transition-all text-left cursor-pointer ${
+                    addTxErrors.category ? INVALID_FIELD_CLASSES : ""
+                  }`}
                 >
                   {selectedCategory ? (
                     <span className="flex items-center gap-2 text-slate-800 dark:text-slate-100">
@@ -759,13 +806,20 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
                   )}
                   <Plus className="w-4 h-4 text-slate-500 dark:text-slate-400" />
                 </button>
+                <FieldErrorText error={addTxErrors.category} />
               </div>
 
               <InputGroup
                 label={t("savings.amountEurLabel")}
                 value={amount}
-                onChange={setAmount}
+                onChange={(val) => {
+                  setAmount(val);
+                  setAddTxErrors((prev) => clearFieldError(prev, "amount"));
+                }}
                 placeholder="0.00"
+                inputRef={amountInputRef}
+                error={addTxErrors.amount}
+                requiredIndicator
               />
             </div>
 
@@ -805,17 +859,19 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
               />
             </div>
 
+            <FormValidationAlert
+              message={getFormSummaryError(
+                addTxErrors,
+                t("common.validation.completeRequiredFields")
+              )}
+            />
+
             <div className="flex gap-3 pt-1">
               <button
+                type="button"
                 onClick={handleAddTransaction}
-                disabled={
-                  !selectedCategory ||
-                  !amount ||
-                  isNaN(parseDecimalInput(amount)) ||
-                  parseDecimalInput(amount) <= 0
-                }
                 className={`
-                  flex-1 text-white py-2.5 rounded-lg font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors
+                  flex-1 min-h-[44px] text-white py-2.5 rounded-lg font-semibold active:scale-[0.99] transition-all cursor-pointer
                   ${transactionType === "income" ? "bg-emerald-600 hover:bg-emerald-700" : "bg-red-600 hover:bg-red-700"}
                 `}
               >
@@ -824,8 +880,12 @@ export const SavingsTab: React.FC<SavingsTabProps> = ({
                   : t("savings.withdrawShortBtn")}
               </button>
               <button
-                onClick={() => setIsAdding(false)}
-                className="px-4 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg text-sm font-semibold transition-colors"
+                type="button"
+                onClick={() => {
+                  setIsAdding(false);
+                  setAddTxErrors({});
+                }}
+                className="min-h-[44px] px-4 py-2.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg text-sm font-semibold transition-colors cursor-pointer"
               >
                 {t("common.cancel")}
               </button>

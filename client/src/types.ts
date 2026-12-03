@@ -73,6 +73,7 @@ export interface ReceiptItemDetail {
   discount?: number;
   finalPrice?: number;
   discountLabel?: string;
+  isPriceUnset?: boolean;
 }
 
 export type ExpenseStatus = "planned" | "completed";

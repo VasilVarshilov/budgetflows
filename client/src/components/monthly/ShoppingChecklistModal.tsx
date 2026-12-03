@@ -9,6 +9,7 @@ import {
   ListChecks,
   ChevronLeft,
   ChevronRight,
+  Receipt,
 } from "lucide-react";
 import { ShoppingChecklist, ShoppingChecklistItem } from "@/types";
 import { useI18n } from "@/i18n";
@@ -29,11 +30,16 @@ import {
 interface ShoppingChecklistModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onConvertToExpense?: (payload: {
+    checklistName: string;
+    items: ShoppingChecklistItem[];
+  }) => void;
 }
 
 export const ShoppingChecklistModal: React.FC<ShoppingChecklistModalProps> = ({
   isOpen,
   onClose,
+  onConvertToExpense,
 }) => {
   const { t } = useI18n();
 
@@ -63,6 +69,10 @@ export const ShoppingChecklistModal: React.FC<ShoppingChecklistModalProps> = ({
   // Inline item editing
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editingItemText, setEditingItemText] = useState("");
+
+  // Convert checklist to expense scope selector
+  const [isChoosingConvertScope, setIsChoosingConvertScope] = useState(false);
+  const [convertScope, setConvertScope] = useState<"all" | "checked">("checked");
 
   const newListInputRef = useRef<HTMLInputElement>(null);
   const renameListInputRef = useRef<HTMLInputElement>(null);
@@ -116,6 +126,7 @@ export const ShoppingChecklistModal: React.FC<ShoppingChecklistModalProps> = ({
       setSingleItemText("");
       setEditingItemId(null);
       setEditingItemText("");
+      setIsChoosingConvertScope(false);
     }
   }, [isOpen]);
 
@@ -169,6 +180,10 @@ export const ShoppingChecklistModal: React.FC<ShoppingChecklistModalProps> = ({
         setNewListName("");
         return;
       }
+      if (isChoosingConvertScope) {
+        setIsChoosingConvertScope(false);
+        return;
+      }
       if (activeView === "detail") {
         setActiveView("lists");
         return;
@@ -183,6 +198,7 @@ export const ShoppingChecklistModal: React.FC<ShoppingChecklistModalProps> = ({
     editingItemId,
     isRenamingList,
     isCreatingList,
+    isChoosingConvertScope,
     activeView,
     onClose,
   ]);
@@ -214,6 +230,7 @@ export const ShoppingChecklistModal: React.FC<ShoppingChecklistModalProps> = ({
     setIsCreatingList(false);
     setIsRenamingList(false);
     setEditingItemId(null);
+    setIsChoosingConvertScope(false);
   };
 
   const handleBackToLists = () => {
@@ -222,6 +239,7 @@ export const ShoppingChecklistModal: React.FC<ShoppingChecklistModalProps> = ({
     setRenameListValue("");
     setEditingItemId(null);
     setEditingItemText("");
+    setIsChoosingConvertScope(false);
   };
 
   const handleStartRename = () => {
@@ -310,6 +328,40 @@ export const ShoppingChecklistModal: React.FC<ShoppingChecklistModalProps> = ({
       setEditingItemId(null);
       setEditingItemText("");
     }
+  };
+
+  const handleTriggerConvertToExpense = () => {
+    if (!activeChecklist || !onConvertToExpense) return;
+    if (activeChecklist.items.length === 0) return;
+
+    if (progress.checkedCount > 0) {
+      setConvertScope("checked");
+      setIsChoosingConvertScope(true);
+      return;
+    }
+
+    onConvertToExpense({
+      checklistName: activeChecklist.name,
+      items: activeChecklist.items,
+    });
+    onClose();
+  };
+
+  const handleConfirmConvertToExpense = () => {
+    if (!activeChecklist || !onConvertToExpense) return;
+    const chosenItems =
+      convertScope === "checked"
+        ? activeChecklist.items.filter((item) => item.checked)
+        : activeChecklist.items;
+
+    if (chosenItems.length === 0) return;
+
+    onConvertToExpense({
+      checklistName: activeChecklist.name,
+      items: chosenItems,
+    });
+    setIsChoosingConvertScope(false);
+    onClose();
   };
 
   const isDetailView = activeView === "detail" && Boolean(activeChecklist);
@@ -825,6 +877,115 @@ export const ShoppingChecklistModal: React.FC<ShoppingChecklistModalProps> = ({
                     })
                   )}
                 </div>
+
+                {/* Sticky Bottom Action Bar: Convert Checklist to Expense */}
+                {onConvertToExpense && activeChecklist.items.length > 0 && (
+                  <div className="px-4 sm:px-5 py-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70 shrink-0">
+                    {isChoosingConvertScope ? (
+                      <div className="space-y-3 animate-in fade-in duration-150">
+                        <div className="space-y-0.5">
+                          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                            {t("expenses.shoppingChecklistModal.convertScopeTitle")}
+                          </h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {t("expenses.shoppingChecklistModal.convertScopeSubtitle")}
+                          </p>
+                        </div>
+
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={convertScope === "all"}
+                            onClick={() => setConvertScope("all")}
+                            className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border text-left flex items-center gap-3 transition-colors cursor-pointer ${
+                              convertScope === "all"
+                                ? "bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-600 text-indigo-950 dark:text-indigo-100"
+                                : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                            }`}
+                          >
+                            <span
+                              className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                convertScope === "all"
+                                  ? "border-indigo-600 dark:border-indigo-400"
+                                  : "border-slate-300 dark:border-slate-600"
+                              }`}
+                            >
+                              {convertScope === "all" && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+                              )}
+                            </span>
+                            <span className="text-sm font-semibold">
+                              {t("expenses.shoppingChecklistModal.convertAllOption", {
+                                count: progress.total,
+                              })}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={convertScope === "checked"}
+                            onClick={() => setConvertScope("checked")}
+                            className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border text-left flex items-center gap-3 transition-colors cursor-pointer ${
+                              convertScope === "checked"
+                                ? "bg-indigo-50/80 dark:bg-indigo-950/40 border-indigo-400 dark:border-indigo-600 text-indigo-950 dark:text-indigo-100"
+                                : "bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
+                            }`}
+                          >
+                            <span
+                              className={`w-5 h-5 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                                convertScope === "checked"
+                                  ? "border-indigo-600 dark:border-indigo-400"
+                                  : "border-slate-300 dark:border-slate-600"
+                              }`}
+                            >
+                              {convertScope === "checked" && (
+                                <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 dark:bg-indigo-400" />
+                              )}
+                            </span>
+                            <span className="text-sm font-semibold">
+                              {t("expenses.shoppingChecklistModal.convertCheckedOption", {
+                                count: progress.checkedCount,
+                              })}
+                            </span>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setIsChoosingConvertScope(false)}
+                            className="min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-200 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-sm font-semibold transition-colors cursor-pointer"
+                          >
+                            {t("expenses.shoppingChecklistModal.cancelBtn")}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleConfirmConvertToExpense}
+                            className="flex-1 min-h-[48px] px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                          >
+                            <Receipt className="w-4 h-4 shrink-0" />
+                            <span>
+                              {t("expenses.shoppingChecklistModal.convertConfirmBtn")}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleTriggerConvertToExpense}
+                        className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition-all shadow-xs active:scale-[0.99] flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <Receipt className="w-4 h-4 shrink-0" />
+                        <span>
+                          {t("expenses.shoppingChecklistModal.convertToExpenseBtn")}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </>
             )
           )}

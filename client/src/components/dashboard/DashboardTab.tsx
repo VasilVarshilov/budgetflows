@@ -35,6 +35,7 @@ import {
 } from "@/utils/savingsGoalsStorage";
 import { DashboardCarousel } from "./DashboardCarousel";
 import { DashboardCardContent, UpcomingDashboardItem } from "./DashboardCards";
+import { CategoryTrendsSection } from "./CategoryTrendsSection";
 import {
   DashboardCardId,
   loadDashboardCardOrder,
@@ -1098,6 +1099,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             onOpenExportCenter={() => setIsExportCenterOpen(true)}
           />
         )}
+      />
+
+      {/* Category Trends Swipe-Card Section */}
+      <CategoryTrendsSection
+        monthlyData={monthlyData}
+        categoriesRevision={budgetsRevision}
       />
 
       {/* Filters & Export Bottom Sheet (mobile) / Modal Dialog (desktop) */}

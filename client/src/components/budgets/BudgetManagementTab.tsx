@@ -403,13 +403,13 @@ export const BudgetManagementTab: React.FC<BudgetManagementTabProps> = ({
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
       {/* Top Header & Month Filter */}
-      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors">
-        <div>
+      <div className="bg-white dark:bg-slate-900 p-4 sm:p-5 rounded-2xl shadow-sm border border-slate-200/80 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors">
+        <div className="min-w-0">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 rounded-xl">
+            <div className="p-2 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 rounded-xl shrink-0">
               <Target className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-xl font-bold text-slate-800 dark:text-white">
                 {t("budgets.pageTitle")}
               </h2>
@@ -420,15 +420,21 @@ export const BudgetManagementTab: React.FC<BudgetManagementTabProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 sm:gap-3 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full lg:w-auto shrink-0">
           {/* Month Selector */}
-          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2 min-h-[44px] shadow-2xs">
-            <Calendar className="w-4 h-4 text-slate-400" />
-            <div className="relative flex-1">
+          <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-2.5 sm:px-3 py-2 min-h-[44px] w-full sm:w-auto sm:min-w-[185px] shrink-0 shadow-2xs">
+            <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+            <div className="relative flex-1 min-w-0">
+              <span
+                aria-hidden="true"
+                className="invisible block whitespace-nowrap font-semibold text-xs sm:text-sm pr-7 leading-normal pointer-events-none select-none"
+              >
+                {formatLocalizedMonthYear(selectedMonthKey, language)}
+              </span>
               <select
                 value={selectedMonthKey}
                 onChange={(e) => setSelectedMonthKey(e.target.value)}
-                className="w-full appearance-none bg-transparent font-semibold text-xs sm:text-sm text-slate-700 dark:text-slate-200 pr-5 outline-none cursor-pointer"
+                className="absolute inset-0 w-full h-full appearance-none bg-transparent font-semibold text-xs sm:text-sm text-slate-700 dark:text-slate-200 pr-6 outline-none cursor-pointer whitespace-nowrap"
               >
                 {availableMonths.map((m) => (
                   <option key={m} value={m} className="dark:bg-slate-800 dark:text-white">
@@ -436,15 +442,15 @@ export const BudgetManagementTab: React.FC<BudgetManagementTabProps> = ({
                   </option>
                 ))}
               </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-0 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-0 top-1/2 -translate-y-1/2 pointer-events-none shrink-0" />
             </div>
           </div>
 
           <button
             onClick={handleOpenAddModal}
-            className="flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+            className="flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>{t("budgets.newCategoryBudgetBtn")}</span>
           </button>
         </div>

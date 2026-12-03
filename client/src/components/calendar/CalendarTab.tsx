@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
   CalendarDays,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   CheckCircle2,
   Repeat,
@@ -22,8 +20,10 @@ import {
   summarizeDayEvents,
   toLocalDateKey,
 } from "@/utils/calendarEngine";
-import { formatRepeatLabel } from "@/utils/recurrenceEngine";
+import { MONTHS_BG } from "@/utils/comparisonStorage";
+import { formatRepeatLabel, parseMonthKeyToYearMonth } from "@/utils/recurrenceEngine";
 import { CompletionSwitch } from "@/components/ui/RecurrenceCompletionRows";
+import { MonthPickerControl } from "@/components/ui/MonthPickerControl";
 import { LocationCard } from "@/components/common/LocationCard";
 import {
   formatFullMonthIndex,
@@ -165,17 +165,19 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
     return `${d.getDate()} ${formatFullMonthIndex(d.getMonth(), language)} ${d.getFullYear()}`;
   }, [selectedDateKey, language]);
 
-  const handlePrevMonth = () => {
-    setViewCursor((prev) => {
-      const m = prev.month - 1;
-      return m < 0 ? { year: prev.year - 1, month: 11 } : { year: prev.year, month: m };
-    });
+  const currentCalendarMonthKey = `${MONTHS_BG[viewCursor.month]} ${viewCursor.year}`;
+
+  const handleMonthPickerChange = (newMonthKey: string) => {
+    const parsed = parseMonthKeyToYearMonth(newMonthKey);
+    if (parsed) {
+      setViewCursor({ year: parsed.year, month: parsed.monthIndex });
+    }
   };
 
-  const handleNextMonth = () => {
+  const handleShiftMonth = (delta: number) => {
     setViewCursor((prev) => {
-      const m = prev.month + 1;
-      return m > 11 ? { year: prev.year + 1, month: 0 } : { year: prev.year, month: m };
+      const target = new Date(prev.year, prev.month + delta, 1);
+      return { year: target.getFullYear(), month: target.getMonth() };
     });
   };
 
@@ -612,32 +614,20 @@ export const CalendarTab: React.FC<CalendarTabProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-end md:self-auto">
-          <button
-            type="button"
-            onClick={handlePrevMonth}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-            aria-label={t("calendar.prevMonthAria")}
-          >
-            <ChevronLeft className="w-5 h-5" />
-          </button>
+        <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-2.5 self-end md:self-auto max-w-full">
+          <MonthPickerControl
+            currentMonth={currentCalendarMonthKey}
+            onMonthChange={handleMonthPickerChange}
+            onShiftMonth={handleShiftMonth}
+          />
 
           <button
             type="button"
             onClick={handleJumpToday}
-            className="px-4 py-2 min-h-[44px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white text-sm font-bold min-w-[165px] text-center hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors whitespace-nowrap cursor-pointer"
+            className="min-h-[38px] sm:min-h-[34px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer"
             title={t("calendar.jumpCurrentMonthTitle")}
           >
-            {formatFullMonthIndex(viewCursor.month, language)} {viewCursor.year}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleNextMonth}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-            aria-label={t("calendar.nextMonthAria")}
-          >
-            <ChevronRight className="w-5 h-5" />
+            {t("calendar.todayBtn")}
           </button>
         </div>
       </div>

@@ -106,6 +106,12 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
   const [editItemIsDiscount, setEditItemIsDiscount] = useState(false);
 
   const [localError, setLocalError] = useState<string | null>(null);
+  const [activeInlinePriceIdx, setActiveInlinePriceIdx] = useState<number | null>(
+    null
+  );
+  const [inlinePriceDrafts, setInlinePriceDrafts] = useState<
+    Record<number, string>
+  >({});
 
   const reportError = (msg: string | null) => {
     setLocalError(msg);
@@ -161,7 +167,11 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
     );
     setEditItemIsDiscount(isNegDiscount);
     setEditItemPrice(
-      isNegDiscount ? Math.abs(netPrice).toFixed(2) : netPrice.toFixed(2)
+      target.isPriceUnset
+        ? ""
+        : isNegDiscount
+        ? Math.abs(netPrice).toFixed(2)
+        : netPrice.toFixed(2)
     );
     reportError(null);
   };
@@ -172,25 +182,40 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
       1,
       Math.round(parseFloat(editItemQuantity.replace(",", ".")) || 1)
     );
-    const rawParsedPrice = parseFloat(editItemPrice.replace(",", "."));
+    const trimmedPrice = editItemPrice.trim();
+    const rawParsedPrice = parseFloat(trimmedPrice.replace(",", "."));
     if (!cleanName) {
       reportError(t("ocr.errEmptyItemName"));
       return;
     }
-    const validPrice = editItemIsDiscount
-      ? !isNaN(rawParsedPrice) && Math.abs(rawParsedPrice) > 0
-      : !isNaN(rawParsedPrice) && rawParsedPrice > 0;
+
+    const allowEmptyUnpriced = !isScanReview && trimmedPrice === "";
+    const validPrice =
+      allowEmptyUnpriced ||
+      (editItemIsDiscount
+        ? !isNaN(rawParsedPrice) && Math.abs(rawParsedPrice) > 0
+        : !isNaN(rawParsedPrice) && rawParsedPrice > 0);
     if (!validPrice) {
       reportError(t("ocr.errInvalidItemPrice"));
       return;
     }
 
-    const nextPrice = editItemIsDiscount
+    const nextPrice = allowEmptyUnpriced
+      ? 0
+      : editItemIsDiscount
       ? parseFloat((-Math.abs(rawParsedPrice)).toFixed(2))
       : parseFloat(rawParsedPrice.toFixed(2));
 
     const nextItems = items.map((it, i) => {
       if (i !== idx) return it;
+      if (allowEmptyUnpriced) {
+        return {
+          name: cleanName,
+          quantity: parsedQty,
+          price: 0,
+          isPriceUnset: true,
+        };
+      }
       if (!editItemIsDiscount && it.originalPrice && it.originalPrice > nextPrice) {
         return {
           ...it,
@@ -199,6 +224,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
           price: nextPrice,
           finalPrice: nextPrice,
           discount: parseFloat((it.originalPrice - nextPrice).toFixed(2)),
+          isPriceUnset: false,
         };
       }
       return {
@@ -212,6 +238,44 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
     onChangeItems(nextItems, new Set(activeSelected));
     setEditingItemIndex(null);
     setEditItemIsDiscount(false);
+    setInlinePriceDrafts((prev) => {
+      const next = { ...prev };
+      delete next[idx];
+      return next;
+    });
+  };
+
+  const handleInlinePriceChange = (idx: number, rawInput: string) => {
+    const cleaned = rawInput.replace(/[^\d.,]/g, "");
+    setInlinePriceDrafts((prev) => ({ ...prev, [idx]: cleaned }));
+
+    const normalized = cleaned.replace(",", ".");
+    const parsed = parseFloat(normalized);
+    const hasPositivePrice =
+      cleaned.trim() !== "" && !isNaN(parsed) && parsed > 0;
+
+    const nextItems = items.map((it, i) => {
+      if (i !== idx) return it;
+      if (!hasPositivePrice) {
+        return {
+          name: it.name,
+          quantity: it.quantity,
+          price: 0,
+          isPriceUnset: true,
+        };
+      }
+      return {
+        ...it,
+        price: parseFloat(parsed.toFixed(2)),
+        ...(it.finalPrice !== undefined
+          ? { finalPrice: parseFloat(parsed.toFixed(2)) }
+          : {}),
+        isPriceUnset: false,
+      };
+    });
+
+    reportError(null);
+    onChangeItems(nextItems, new Set(activeSelected));
   };
 
   const handleDeleteItem = (idx: number) => {
@@ -227,6 +291,8 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
     } else if (editingItemIndex !== null && editingItemIndex > idx) {
       setEditingItemIndex(editingItemIndex - 1);
     }
+    setActiveInlinePriceIdx(null);
+    setInlinePriceDrafts({});
     reportError(null);
     onChangeItems(nextItems, nextSelected);
   };
@@ -724,26 +790,66 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                 )}
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <div className="text-right mr-1">
-                    {item.discount &&
-                      item.discount > 0 &&
-                      item.originalPrice !== undefined && (
-                        <span className="block text-[10px] text-slate-400 dark:text-slate-500 line-through tabular-nums leading-none mb-0.5">
-                          {fmtPrice(item.originalPrice)}
-                        </span>
-                      )}
-                    <span
-                      className={`text-xs sm:text-sm font-extrabold tabular-nums ${
-                        !isChecked
-                          ? "text-slate-500 dark:text-slate-400 line-through"
-                          : isNegDiscount
-                          ? "text-emerald-700 dark:text-emerald-300"
-                          : "text-indigo-700 dark:text-indigo-300"
-                      }`}
-                    >
-                      {fmtPrice(netPrice)}
-                    </span>
-                  </div>
+                  {!isScanReview &&
+                  (item.isPriceUnset || activeInlinePriceIdx === idx) ? (
+                    <div className="relative w-24 sm:w-28 mr-0.5">
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400 pointer-events-none">
+                        {currency}
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={
+                          inlinePriceDrafts[idx] !== undefined
+                            ? inlinePriceDrafts[idx]
+                            : item.isPriceUnset
+                            ? ""
+                            : netPrice.toFixed(2)
+                        }
+                        onFocus={() => {
+                          setActiveInlinePriceIdx(idx);
+                          if (inlinePriceDrafts[idx] === undefined) {
+                            setInlinePriceDrafts((prev) => ({
+                              ...prev,
+                              [idx]: item.isPriceUnset ? "" : netPrice.toFixed(2),
+                            }));
+                          }
+                        }}
+                        onChange={(e) =>
+                          handleInlinePriceChange(idx, e.target.value)
+                        }
+                        onBlur={() => {
+                          setActiveInlinePriceIdx((cur) =>
+                            cur === idx ? null : cur
+                          );
+                        }}
+                        placeholder="0.00"
+                        aria-label={`${item.name} ${t("ocr.editPricePlaceholder")}`}
+                        className="w-full min-h-[38px] pl-6 pr-2 py-1 text-right text-xs sm:text-sm font-bold tabular-nums bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 placeholder:text-slate-400"
+                      />
+                    </div>
+                  ) : (
+                    <div className="text-right mr-1">
+                      {item.discount &&
+                        item.discount > 0 &&
+                        item.originalPrice !== undefined && (
+                          <span className="block text-[10px] text-slate-400 dark:text-slate-500 line-through leading-none mb-0.5 tabular-nums">
+                            {fmtPrice(item.originalPrice)}
+                          </span>
+                        )}
+                      <span
+                        className={`text-xs sm:text-sm font-extrabold tabular-nums ${
+                          !isChecked
+                            ? "text-slate-500 dark:text-slate-400 line-through"
+                            : isNegDiscount
+                            ? "text-emerald-700 dark:text-emerald-300"
+                            : "text-indigo-700 dark:text-indigo-300"
+                        }`}
+                      >
+                        {fmtPrice(netPrice)}
+                      </span>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleStartEditItem(idx)}
@@ -775,7 +881,9 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
               {t("ocr.itemsTotalLabel")}:
             </span>
             <span className="font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums text-sm">
-              {fmtPrice(itemsFullSum)}
+              {itemsFullSum === 0 && items.some((it) => it.isPriceUnset)
+                ? "—"
+                : fmtPrice(itemsFullSum)}
             </span>
           </div>
           {showSyncAmountAction && onRequestSyncAmount && itemsFullSum > 0 && (
