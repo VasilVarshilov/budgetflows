@@ -15,6 +15,7 @@ import {
   Repeat,
   Target,
   Trash2,
+  TrendingDown,
   X,
 } from "lucide-react";
 import {
@@ -165,6 +166,15 @@ function getNotificationMeta(
         iconBoxClass:
           "bg-rose-100 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400",
         labelClass: "text-rose-600 dark:text-rose-400",
+      };
+    case "inventory_low_stock":
+      return {
+        typeLabel: t("notifications.meta.inventoryLowStock"),
+        datePrefix: t("notifications.meta.stockLevelPrefix"),
+        icon: TrendingDown,
+        iconBoxClass:
+          "bg-orange-100 dark:bg-orange-950/70 text-orange-700 dark:text-orange-300",
+        labelClass: "text-orange-700 dark:text-orange-300",
       };
     case "backup_success":
       return {

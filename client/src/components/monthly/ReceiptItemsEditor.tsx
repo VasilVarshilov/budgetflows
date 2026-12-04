@@ -16,6 +16,7 @@ import {
   isDiscountReceiptItem,
   isTipReceiptItem,
 } from "@/utils/expenseFormatter";
+import { parseDecimalInput, sanitizeDecimalInput } from "@/utils/formatting";
 import { useI18n } from "@/i18n";
 
 export interface ReceiptItemsEditorProps {
@@ -126,7 +127,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
       1,
       Math.round(parseFloat(newItemQuantity.replace(",", ".")) || 1)
     );
-    const parsedPrice = parseFloat(newItemPrice.replace(",", "."));
+    const parsedPrice = parseDecimalInput(newItemPrice);
     if (!cleanName) {
       reportError(t("ocr.errEmptyItemName"));
       return;
@@ -183,7 +184,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
       Math.round(parseFloat(editItemQuantity.replace(",", ".")) || 1)
     );
     const trimmedPrice = editItemPrice.trim();
-    const rawParsedPrice = parseFloat(trimmedPrice.replace(",", "."));
+    const rawParsedPrice = parseDecimalInput(trimmedPrice);
     if (!cleanName) {
       reportError(t("ocr.errEmptyItemName"));
       return;
@@ -246,11 +247,10 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
   };
 
   const handleInlinePriceChange = (idx: number, rawInput: string) => {
-    const cleaned = rawInput.replace(/[^\d.,]/g, "");
+    const cleaned = sanitizeDecimalInput(rawInput);
     setInlinePriceDrafts((prev) => ({ ...prev, [idx]: cleaned }));
 
-    const normalized = cleaned.replace(",", ".");
-    const parsed = parseFloat(normalized);
+    const parsed = parseDecimalInput(cleaned);
     const hasPositivePrice =
       cleaned.trim() !== "" && !isNaN(parsed) && parsed > 0;
 
@@ -525,13 +525,13 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
             </div>
             <div className="col-span-1 sm:col-span-3">
               <input
-                type="number"
+                type="text"
                 inputMode="decimal"
-                min="0.01"
-                step="0.01"
+                autoComplete="off"
+                spellCheck={false}
                 value={newItemPrice}
                 onChange={(e) => {
-                  setNewItemPrice(e.target.value);
+                  setNewItemPrice(sanitizeDecimalInput(e.target.value));
                   if (localError) reportError(null);
                 }}
                 onKeyDown={(e) => {
@@ -541,7 +541,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                   }
                 }}
                 placeholder={t("ocr.pricePlaceholder", { currency })}
-                className="w-full min-h-[42px] sm:min-h-[38px] px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 rounded-lg text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-full min-h-[42px] sm:min-h-[38px] px-3 py-2 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 rounded-lg text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-emerald-500 tabular-nums"
               />
             </div>
           </div>
@@ -639,13 +639,13 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                         </span>
                       )}
                       <input
-                        type="number"
+                        type="text"
                         inputMode="decimal"
-                        min="0.01"
-                        step="0.01"
+                        autoComplete="off"
+                        spellCheck={false}
                         value={editItemPrice}
                         onChange={(e) => {
-                          setEditItemPrice(e.target.value);
+                          setEditItemPrice(sanitizeDecimalInput(e.target.value));
                           if (localError) reportError(null);
                         }}
                         onKeyDown={(e) => {
@@ -655,7 +655,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                           }
                         }}
                         placeholder={t("ocr.editPricePlaceholder")}
-                        className={`w-full min-h-[38px] py-1.5 pr-2.5 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 rounded-lg text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 ${
+                        className={`w-full min-h-[38px] py-1.5 pr-2.5 text-xs sm:text-sm bg-white dark:bg-slate-800 border border-indigo-300 dark:border-indigo-700 rounded-lg text-slate-900 dark:text-white outline-none focus:ring-2 focus:ring-indigo-500 tabular-nums ${
                           editItemIsDiscount ? "pl-8" : "pl-2.5"
                         }`}
                       />

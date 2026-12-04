@@ -10,7 +10,11 @@ import {
 } from "@/types";
 import { parseLocalDateKey, resolveRecordDateKey, toLocalDateKey } from "./calendarEngine";
 import { isRecordCompleted } from "./expenseStatus";
-import { getInventoryExpirationInfo } from "./homeInventoryStorage";
+import {
+  getInventoryExpirationInfo,
+  getInventoryStockStatus,
+  normalizeMinStockThreshold,
+} from "./homeInventoryStorage";
 import { areLocationsEqual, normalizeLocation } from "./locationUtils";
 import { GeneratedRecurringItemMeta } from "./recurrenceEngine";
 import { STORAGE_BASE_NOTIFICATIONS, userStorage } from "./userStorage";
@@ -690,6 +694,106 @@ export function reconcileAllNotifications(
         }
       }
     }
+
+    // E. Home Inventory Low Stock Alerts (Current Stock < Minimum Stock)
+    for (let i = 0; i < nextNotifications.length; i++) {
+      const n = nextNotifications[i];
+      if (n.type !== "inventory_low_stock") continue;
+      if (n.status !== "unread" && n.status !== "read") continue;
+
+      const invId = n.target?.inventoryItemId;
+      const item = invId ? invById.get(invId) : undefined;
+
+      if (!item) {
+        nextNotifications[i] = {
+          ...n,
+          status: "dismissed",
+          dismissedAt: nowIso,
+          updatedAt: nowIso,
+          resolvedNote: "Записът е изтрит",
+        };
+        changed = true;
+        continue;
+      }
+
+      const stockStatus = getInventoryStockStatus(item.quantity, item.minQuantity);
+      if (stockStatus === "ok") {
+        nextNotifications[i] = {
+          ...n,
+          status: "resolved",
+          resolvedAt: nowIso,
+          updatedAt: nowIso,
+          resolvedNote: "Наличността е попълнена",
+        };
+        changed = true;
+      }
+    }
+
+    for (const item of params.inventoryItems) {
+      if (!item || !item.id) continue;
+      const threshold = normalizeMinStockThreshold(item.minQuantity);
+      if (getInventoryStockStatus(item.quantity, threshold) !== "low_stock") {
+        continue;
+      }
+
+      const dedupeKey = `inv_low:${item.id}`;
+      if (nextSuppressed[dedupeKey]) continue;
+
+      const title = item.name;
+      const message = `${item.name} е под минималния праг (${item.quantity} / ${threshold} ${item.unit})`;
+
+      const existingIdx = findIndexByDedupe(dedupeKey);
+      if (existingIdx === -1) {
+        nextNotifications.unshift({
+          id: makeNotificationId("notif"),
+          dedupeKey,
+          type: "inventory_low_stock",
+          status: "unread",
+          title,
+          message,
+          amount: item.quantity,
+          categoryName: item.name,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          target: {
+            kind: "inventory",
+            inventoryItemId: item.id,
+          },
+        });
+        changed = true;
+      } else {
+        const existing = nextNotifications[existingIdx];
+        if (existing.status === "resolved") {
+          nextNotifications[existingIdx] = {
+            ...existing,
+            status: "unread",
+            title,
+            message,
+            amount: item.quantity,
+            categoryName: item.name,
+            updatedAt: nowIso,
+            resolvedAt: undefined,
+            resolvedNote: undefined,
+          };
+          changed = true;
+        } else if (
+          (existing.status === "unread" || existing.status === "read") &&
+          (existing.title !== title ||
+            existing.message !== message ||
+            existing.amount !== item.quantity)
+        ) {
+          nextNotifications[existingIdx] = {
+            ...existing,
+            title,
+            message,
+            amount: item.quantity,
+            categoryName: item.name,
+            updatedAt: nowIso,
+          };
+          changed = true;
+        }
+      }
+    }
   }
 
   if (!changed) {
@@ -917,12 +1021,13 @@ const ACTIVE_PRIORITY: Record<AppNotification["type"], number> = {
   overdue_expense: 0,
   overdue_income: 1,
   inventory_expired: 2,
-  upcoming_expense: 3,
-  inventory_expiring: 4,
-  upcoming_income: 5,
-  goal_milestone: 6,
-  recurring_generated: 7,
-  backup_success: 8,
+  inventory_low_stock: 3,
+  upcoming_expense: 4,
+  inventory_expiring: 5,
+  upcoming_income: 6,
+  goal_milestone: 7,
+  recurring_generated: 8,
+  backup_success: 9,
 };
 
 export function getActiveNotifications(state: NotificationsStoreState): AppNotification[] {

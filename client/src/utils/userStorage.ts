@@ -27,6 +27,8 @@ export const STORAGE_BASE_RECURRENCE_DISMISSED = "DismissedRecurrenceOccurrences
 export const STORAGE_BASE_SAVINGS_GOALS = "SavingsGoals";
 export const STORAGE_BASE_SHOPPING_CHECKLISTS = "ShoppingChecklists";
 export const STORAGE_BASE_HOME_INVENTORY = "HomeInventory";
+export const STORAGE_BASE_INVENTORY_CATEGORIES = "InventoryCategories";
+export const STORAGE_BASE_INVENTORY_MOVEMENTS = "InventoryMovements";
 export const STORAGE_BASE_NOTIFICATIONS = "Notifications";
 export const STORAGE_BASE_EXPENSES_MONTH = "ExpensesSelectedMonth";
 export const STORAGE_BASE_INCOME_MONTH = "IncomeSelectedMonth";
@@ -281,7 +283,23 @@ export function isUserStorageEmpty(specificUid?: string): boolean {
   const inventory = getUserJSON<unknown[]>(STORAGE_BASE_HOME_INVENTORY, [], targetUid);
   const hasInventory = Array.isArray(inventory) && inventory.length > 0;
 
-  return !hasMonthly && !hasSavings && !hasElectricity && !hasRecurring && !hasChecklists && !hasInventory;
+  const inventoryMovements = getUserJSON<unknown[]>(
+    STORAGE_BASE_INVENTORY_MOVEMENTS,
+    [],
+    targetUid
+  );
+  const hasInventoryMovements =
+    Array.isArray(inventoryMovements) && inventoryMovements.length > 0;
+
+  return (
+    !hasMonthly &&
+    !hasSavings &&
+    !hasElectricity &&
+    !hasRecurring &&
+    !hasChecklists &&
+    !hasInventory &&
+    !hasInventoryMovements
+  );
 }
 
 /**

@@ -61,12 +61,15 @@ import {
   Clock,
   Layers,
   RotateCcw,
+  Package,
 } from "lucide-react";
 import {
   userStorage,
   STORAGE_BASE_CATEGORIES,
   STORAGE_BASE_BUDGETS,
   STORAGE_BASE_MONTHLY,
+  STORAGE_BASE_INVENTORY_CATEGORIES,
+  STORAGE_BASE_HOME_INVENTORY,
 } from "./userStorage";
 
 export const STORAGE_KEY_CATEGORIES = "HomeBudget_Categories";
@@ -146,6 +149,7 @@ export const AVAILABLE_ICONS_MAP: Record<string, React.ElementType> = {
   Smile,
   Clock,
   Layers,
+  Package,
   CircleHelp,
 };
 
@@ -244,6 +248,20 @@ export const DEFAULT_INCOME_CATEGORIES: ExpenseCategory[] = [
   { id: "gift", name: "Подарък", iconName: "Gift", colorClass: "bg-pink-100 text-pink-500" },
   { id: "refund", name: "Възстановяване", iconName: "RotateCcw", colorClass: "bg-cyan-100 text-cyan-600" },
   { id: "other_income", name: "Други", iconName: "Wallet", colorClass: "bg-slate-100 text-slate-600" },
+];
+
+// Predefined Home Inventory Categories (Warehouse)
+export const DEFAULT_INVENTORY_CATEGORIES: ExpenseCategory[] = [
+  { id: "inv_food", name: "Храна", iconName: "Utensils", colorClass: "bg-orange-100 text-orange-500" },
+  { id: "inv_beverages", name: "Напитки", iconName: "Droplets", colorClass: "bg-sky-100 text-sky-600" },
+  { id: "inv_coffee", name: "Кафе", iconName: "Coffee", colorClass: "bg-amber-100 text-amber-800" },
+  { id: "inv_cleaning", name: "Почистващи препарати", iconName: "Sparkles", colorClass: "bg-cyan-100 text-cyan-500" },
+  { id: "inv_bathroom", name: "Консумативи за баня", iconName: "Sparkle", colorClass: "bg-teal-100 text-teal-600" },
+  { id: "inv_medicines", name: "Лекарства", iconName: "Pill", colorClass: "bg-emerald-100 text-emerald-600" },
+  { id: "inv_pets", name: "За домашни любимци", iconName: "PawPrint", colorClass: "bg-amber-100 text-amber-600" },
+  { id: "inv_baby", name: "Бебешки продукти", iconName: "Baby", colorClass: "bg-pink-100 text-pink-500" },
+  { id: "inv_electronics", name: "Електроника", iconName: "Laptop", colorClass: "bg-blue-100 text-blue-600" },
+  { id: "inv_other", name: "Други", iconName: "Package", colorClass: "bg-slate-100 text-slate-600" },
 ];
 
 /**
@@ -1035,4 +1053,230 @@ export function deleteIncomeCategoryFromStorage(categoryId: string): ExpenseCate
   saveStoredIncomeCategories(updated);
   dispatchCategoryBudgetEvents();
   return updated;
+}
+
+export const HOME_INVENTORY_CATEGORIES_UPDATED_EVENT =
+  "homebudget:inventory-categories-updated";
+
+function dispatchInventoryCategoryEvents(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(new CustomEvent(HOME_INVENTORY_CATEGORIES_UPDATED_EVENT));
+    window.dispatchEvent(new CustomEvent("homebudget:home-inventory-updated"));
+  } catch {
+    // ignore in non-DOM environments
+  }
+}
+
+export function loadStoredInventoryCategories(
+  specificUid?: string
+): ExpenseCategory[] {
+  try {
+    const raw = userStorage.getItem(STORAGE_BASE_INVENTORY_CATEGORIES, specificUid);
+    if (!raw) {
+      return DEFAULT_INVENTORY_CATEGORIES;
+    }
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed;
+    }
+    return DEFAULT_INVENTORY_CATEGORIES;
+  } catch (err) {
+    console.warn("Failed loading inventory categories from storage:", err);
+    return DEFAULT_INVENTORY_CATEGORIES;
+  }
+}
+
+export function saveStoredInventoryCategories(
+  categories: ExpenseCategory[],
+  specificUid?: string
+): void {
+  try {
+    const targetUid = specificUid || userStorage.getActiveUid();
+    userStorage.setItem(
+      STORAGE_BASE_INVENTORY_CATEGORIES,
+      JSON.stringify(categories),
+      targetUid
+    );
+    userStorage.markLocalModified(targetUid);
+  } catch (err) {
+    console.error("Failed saving inventory categories to storage:", err);
+  }
+}
+
+function syncInventoryItemsOnCategoryChange(
+  categoryId: string,
+  action: "rename" | "delete",
+  newName?: string,
+  specificUid?: string
+): void {
+  try {
+    const targetUid = specificUid || userStorage.getActiveUid();
+    const raw = userStorage.getItem(STORAGE_BASE_HOME_INVENTORY, targetUid);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return;
+
+    let changed = false;
+    const updated = parsed.map((item: any) => {
+      if (!item || item.categoryId !== categoryId) return item;
+      changed = true;
+      if (action === "rename" && newName) {
+        return {
+          ...item,
+          categoryName: newName,
+          updatedAt: new Date().toISOString(),
+        };
+      }
+      const { categoryId: _removedId, categoryName: _removedName, ...rest } = item;
+      return {
+        ...rest,
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+    if (changed) {
+      userStorage.setItem(
+        STORAGE_BASE_HOME_INVENTORY,
+        JSON.stringify(updated),
+        targetUid
+      );
+      userStorage.markLocalModified(targetUid);
+    }
+  } catch (err) {
+    console.warn("Failed syncing inventory items after category change:", err);
+  }
+}
+
+export function addInventoryCategoryToStorage(
+  category: Partial<ExpenseCategory> & { name: string },
+  specificUid?: string
+): ExpenseCategory[] {
+  const current = loadStoredInventoryCategories(specificUid);
+  const trimmedName = category.name.trim();
+  if (!trimmedName) return current;
+
+  const existing = current.find(
+    (c) => c.name.trim().toLowerCase() === trimmedName.toLowerCase()
+  );
+  if (existing) {
+    return current;
+  }
+
+  const aiSuggestion = getAiSuggestedIconAndColor(trimmedName);
+
+  const newCategory: ExpenseCategory = {
+    id:
+      category.id ||
+      `inv_cat_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    name: trimmedName,
+    iconName: category.iconName || aiSuggestion.iconName,
+    colorClass: category.colorClass || aiSuggestion.colorClass,
+    isCustom: true,
+  };
+
+  const updated = [...current, newCategory];
+  saveStoredInventoryCategories(updated, specificUid);
+  dispatchInventoryCategoryEvents();
+  return updated;
+}
+
+export function updateInventoryCategoryInStorage(
+  categoryId: string,
+  updates: Partial<Pick<ExpenseCategory, "name" | "iconName" | "colorClass">>,
+  specificUid?: string
+): ExpenseCategory[] {
+  const current = loadStoredInventoryCategories(specificUid);
+  const previousCat = current.find((cat) => cat.id === categoryId);
+  const newName = updates.name ? updates.name.trim() : previousCat?.name;
+
+  const updated = current.map((cat) => {
+    if (cat.id === categoryId) {
+      return {
+        ...cat,
+        ...updates,
+        name: newName || cat.name,
+      };
+    }
+    return cat;
+  });
+
+  saveStoredInventoryCategories(updated, specificUid);
+
+  if (previousCat && newName && previousCat.name.trim() !== newName) {
+    syncInventoryItemsOnCategoryChange(categoryId, "rename", newName, specificUid);
+  }
+
+  dispatchInventoryCategoryEvents();
+  return updated;
+}
+
+export function deleteInventoryCategoryFromStorage(
+  categoryId: string,
+  specificUid?: string
+): ExpenseCategory[] {
+  const current = loadStoredInventoryCategories(specificUid);
+  const updated = current.filter((cat) => cat.id !== categoryId);
+  saveStoredInventoryCategories(updated, specificUid);
+  syncInventoryItemsOnCategoryChange(categoryId, "delete", undefined, specificUid);
+  dispatchInventoryCategoryEvents();
+  return updated;
+}
+
+export function suggestInventoryCategoryForName(
+  productName: string,
+  availableCategories?: ExpenseCategory[]
+): ExpenseCategory | undefined {
+  const cats = availableCategories || loadStoredInventoryCategories();
+  if (cats.length === 0) return undefined;
+  const q = (productName || "").trim().toLowerCase();
+  if (!q) return cats.find((c) => c.id === "inv_other") || cats[0];
+
+  const rules: { targetId: string; keywords: string[] }[] = [
+    {
+      targetId: "inv_coffee",
+      keywords: ["кафе", "coffee", "espresso", "nescafe", "lavazza", "jacobs", "капсули", "capsules"],
+    },
+    {
+      targetId: "inv_beverages",
+      keywords: ["вода", "сок", "бира", "вино", "кола", "чай", "напитк", "water", "juice", "soda", "beer", "tea", "beverage"],
+    },
+    {
+      targetId: "inv_medicines",
+      keywords: ["ибупрофен", "аспирин", "парацетамол", "витамин", "лекар", "сироп", "хапче", "нурофен", "аналгин", "medicine", "pill", "tablet", "vitamin", "ibuprofen"],
+    },
+    {
+      targetId: "inv_cleaning",
+      keywords: ["препарат", "прах", "веро", "белина", "омекотител", "гел за пране", "почиств", "капсули за съд", "detergent", "bleach", "cleaner", "soap", "dish", "ariel", "persil", "domestos"],
+    },
+    {
+      targetId: "inv_bathroom",
+      keywords: ["тоалетна хартия", "шампоан", "душ гел", "паста за зъби", "четка за зъби", "сапун", "салфетки", "баня", "toilet paper", "shampoo", "toothpaste", "bathroom", "tissue"],
+    },
+    {
+      targetId: "inv_pets",
+      keywords: ["куче", "котка", "гранули", "пауч", "котешк", "кучешк", "pet", "dog", "cat", "kibble"],
+    },
+    {
+      targetId: "inv_baby",
+      keywords: ["памперс", "пелен", "бебе", "пюре", "адаптирано мляко", "diaper", "baby", "wipes", "formula"],
+    },
+    {
+      targetId: "inv_electronics",
+      keywords: ["батери", "кабел", "зарядн", "крушк", "usb", "hdmi", "електрон", "battery", "cable", "charger", "bulb", "electronics"],
+    },
+    {
+      targetId: "inv_food",
+      keywords: ["мляко", "хляб", "сирене", "кашкавал", "яйца", "ориз", "брашно", "месо", "масло", "захар", "олио", "плод", "зеленч", "milk", "bread", "cheese", "eggs", "rice", "meat", "pasta", "food"],
+    },
+  ];
+
+  for (const rule of rules) {
+    if (rule.keywords.some((kw) => q.includes(kw))) {
+      const matched = cats.find((c) => c.id === rule.targetId);
+      if (matched) return matched;
+    }
+  }
+
+  return cats.find((c) => c.id === "inv_other") || cats[0];
 }

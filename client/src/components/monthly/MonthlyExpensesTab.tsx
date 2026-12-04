@@ -319,6 +319,57 @@ const FIXED_CATEGORIES: ExpenseCategory[] = [
   },
 ];
 
+export function buildCleanManualReceiptItems(
+  items: ReceiptItemDetail[]
+): ReceiptItemDetail[] {
+  return items.map((it) => ({
+    name: it.name,
+    price: it.finalPrice ?? it.price,
+    quantity: it.quantity && it.quantity >= 1 ? it.quantity : 1,
+    ...(it.isPriceUnset ? { isPriceUnset: true } : {}),
+    ...(it.discount && it.discount > 0 && it.originalPrice !== undefined
+      ? {
+          originalPrice: it.originalPrice,
+          discount: it.discount,
+          finalPrice: it.finalPrice ?? it.price,
+          ...(it.discountLabel ? { discountLabel: it.discountLabel } : {}),
+        }
+      : {}),
+  }));
+}
+
+export function buildCombinedExpenseNote(
+  plainUserNote: string,
+  cleanItems: ReceiptItemDetail[],
+  currency = "€"
+): string | undefined {
+  const pricedManualItems = cleanItems.filter((it) => !it.isPriceUnset);
+  const itemsFormattedNote =
+    pricedManualItems.length > 0
+      ? formatReceiptNotes(pricedManualItems, currency).replace(
+          /([$€£])-(\d)/g,
+          "-$1$2"
+        )
+      : "";
+  const cleanUserNote = plainUserNote.trim();
+  return cleanUserNote
+    ? itemsFormattedNote
+      ? `${cleanUserNote}\n${itemsFormattedNote}`
+      : cleanUserNote
+    : itemsFormattedNote || undefined;
+}
+
+function doesExpenseAmountMatchItems(
+  expenseAmount: number,
+  items: ReceiptItemDetail[]
+): boolean {
+  if (items.length === 0) return false;
+  const itemsSum = parseFloat(
+    items.reduce((sum, it) => sum + (it.finalPrice ?? it.price), 0).toFixed(2)
+  );
+  return itemsSum > 0 && Math.abs(expenseAmount - itemsSum) <= 0.01;
+}
+
 interface MonthlyExpensesTabProps {
   currentMonth: string;
   onSaveExpenses: (data: any, targetMonth?: string) => void;
@@ -581,6 +632,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     useState(false);
   const [editExpenseAmount, setEditExpenseAmount] = useState("");
   const [editExpenseNote, setEditExpenseNote] = useState("");
+  const [editExpenseMerchantName, setEditExpenseMerchantName] = useState("");
+  const [editExpenseItems, setEditExpenseItems] = useState<ReceiptItemDetail[]>([]);
+  const [editExpenseCurrency, setEditExpenseCurrency] = useState("€");
+  const [editExpenseAmountLocked, setEditExpenseAmountLocked] = useState(true);
   const [editExpenseDate, setEditExpenseDate] = useState<string>(() =>
     getDefaultDateKeyForMonth(currentMonth)
   );
@@ -679,6 +734,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   const [showEditFixedCategoryPicker, setShowEditFixedCategoryPicker] =
     useState(false);
   const [editFixedNote, setEditFixedNote] = useState("");
+  const [editFixedMerchantName, setEditFixedMerchantName] = useState("");
+  const [editFixedItems, setEditFixedItems] = useState<ReceiptItemDetail[]>([]);
+  const [editFixedCurrency, setEditFixedCurrency] = useState("€");
+  const [editFixedAmountLocked, setEditFixedAmountLocked] = useState(true);
   const [editFixedAmount, setEditFixedAmount] = useState("");
   const [editFixedDate, setEditFixedDate] = useState<string>(() =>
     getDefaultDateKeyForMonth(currentMonth)
@@ -1108,34 +1167,8 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       targetMonthKey
     );
 
-    const cleanManualItems: ReceiptItemDetail[] = manualExpenseItems.map((it) => ({
-      name: it.name,
-      price: it.finalPrice ?? it.price,
-      quantity: it.quantity && it.quantity >= 1 ? it.quantity : 1,
-      ...(it.isPriceUnset ? { isPriceUnset: true } : {}),
-      ...(it.discount && it.discount > 0 && it.originalPrice !== undefined
-        ? {
-            originalPrice: it.originalPrice,
-            discount: it.discount,
-            finalPrice: it.finalPrice ?? it.price,
-            ...(it.discountLabel ? { discountLabel: it.discountLabel } : {}),
-          }
-        : {}),
-    }));
-    const pricedManualItems = cleanManualItems.filter((it) => !it.isPriceUnset);
-    const itemsFormattedNote =
-      pricedManualItems.length > 0
-        ? formatReceiptNotes(pricedManualItems, "€").replace(
-            /([$€£])-(\d)/g,
-            "-$1$2"
-          )
-        : "";
-    const cleanUserNote = note.trim();
-    const combinedNote = cleanUserNote
-      ? itemsFormattedNote
-        ? `${cleanUserNote}\n${itemsFormattedNote}`
-        : cleanUserNote
-      : itemsFormattedNote || undefined;
+    const cleanManualItems = buildCleanManualReceiptItems(manualExpenseItems);
+    const combinedNote = buildCombinedExpenseNote(note, cleanManualItems, "€");
     const cleanMerchantName = expenseMerchantName.trim();
 
     const newExpense: ExpenseItem = {
@@ -1286,10 +1319,25 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     expense: ExpenseItem & { sourceMonth?: string; isFixedItem?: boolean }
   ) => {
     const resolvedMonth = expense.sourceMonth || currentMonth;
+    const parsedReceipt = parseExpenseNote(
+      expense.note,
+      expense.merchantName,
+      expense.receiptItems
+    );
+    const initialItems = (parsedReceipt.items || []).map((it) => ({ ...it }));
+
     setEditingExpenseId(expense.id);
     setEditExpenseCategory(resolveExpenseCategoryObject(expense));
     setEditExpenseAmount(expense.amount.toString());
-    setEditExpenseNote(expense.note || "");
+    setEditExpenseNote(parsedReceipt.plainNote || "");
+    setEditExpenseMerchantName(
+      parsedReceipt.merchantName || expense.merchantName || ""
+    );
+    setEditExpenseItems(initialItems);
+    setEditExpenseCurrency(parsedReceipt.currencySymbol || "€");
+    setEditExpenseAmountLocked(
+      !doesExpenseAmountMatchItems(expense.amount, initialItems)
+    );
     setEditExpenseDate(resolveRecordDateKey(expense, resolvedMonth));
     setEditExpenseBudgetCategoryId(expense.budgetCategoryId || "");
     setEditExpenseRepeat(resolveItemRepeat(expense));
@@ -1302,6 +1350,21 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       Boolean(expense.isFixedItem) || isRepeatingFrequency(expense.repeat)
     );
     setEditExpenseErrors({});
+  };
+
+  const handleEditExpenseItemsChange = (nextItems: ReceiptItemDetail[]) => {
+    setEditExpenseItems(nextItems);
+    if (!editExpenseAmountLocked && nextItems.length > 0) {
+      const itemsSum = parseFloat(
+        nextItems
+          .reduce((sum, it) => sum + (it.finalPrice ?? it.price), 0)
+          .toFixed(2)
+      );
+      if (itemsSum > 0) {
+        setEditExpenseAmount(itemsSum.toFixed(2));
+        setEditExpenseErrors((prev) => clearFieldError(prev, "amount"));
+      }
+    }
   };
 
   const handleSaveEditExpense = (id: string) => {
@@ -1338,7 +1401,13 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
         ? editExpenseDate
         : getDefaultDateKeyForMonth(oldMonth);
     const targetMonth = getMonthKeyFromDateKey(safeDateKey);
-    const parsedNote = parseExpenseNote(editExpenseNote);
+    const cleanItems = buildCleanManualReceiptItems(editExpenseItems);
+    const combinedNote = buildCombinedExpenseNote(
+      editExpenseNote,
+      cleanItems,
+      editExpenseCurrency || "€"
+    );
+    const cleanMerchantName = editExpenseMerchantName.trim();
     const chosenBudget = budgetCategories.find(
       (b) => b.id === editExpenseBudgetCategoryId
     );
@@ -1360,10 +1429,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       categoryIcon: editExpenseCategory?.iconName || item.categoryIcon,
       categoryColor: editExpenseCategory?.colorClass || item.categoryColor,
       amount: val,
-      note: editExpenseNote.trim() || undefined,
+      note: combinedNote,
       location: normalizedLocation,
-      merchantName: parsedNote.merchantName || item.merchantName,
-      receiptItems: parsedNote.items.length > 0 ? parsedNote.items : item.receiptItems,
+      merchantName: cleanMerchantName || undefined,
+      receiptItems: cleanItems.length > 0 ? cleanItems : undefined,
       date: dateKeyToStableIso(safeDateKey),
       expectedDate: safeDateKey,
       budgetCategoryId: editExpenseBudgetCategoryId || undefined,
@@ -1483,6 +1552,9 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       }
     }
     setEditingExpenseId(null);
+    setEditExpenseItems([]);
+    setEditExpenseMerchantName("");
+    setEditExpenseAmountLocked(true);
   };
 
   const handleToggleExpenseCompletion = (
@@ -1541,6 +1613,9 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
   const handleCancelEditExpense = () => {
     setEditingExpenseId(null);
+    setEditExpenseItems([]);
+    setEditExpenseMerchantName("");
+    setEditExpenseAmountLocked(true);
     setEditExpenseErrors({});
   };
 
@@ -1703,9 +1778,24 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   };
 
   const handleStartEditFixed = (item: ExpenseItem) => {
+    const parsedReceipt = parseExpenseNote(
+      item.note,
+      item.merchantName,
+      item.receiptItems
+    );
+    const initialItems = (parsedReceipt.items || []).map((it) => ({ ...it }));
+
     setEditingFixedId(item.id);
     setEditFixedCategory(resolveExpenseCategoryObject(item));
-    setEditFixedNote(item.note || "");
+    setEditFixedNote(parsedReceipt.plainNote || "");
+    setEditFixedMerchantName(
+      parsedReceipt.merchantName || item.merchantName || ""
+    );
+    setEditFixedItems(initialItems);
+    setEditFixedCurrency(parsedReceipt.currencySymbol || "€");
+    setEditFixedAmountLocked(
+      !doesExpenseAmountMatchItems(item.amount, initialItems)
+    );
     setEditFixedAmount(item.amount.toString());
     setEditFixedDate(resolveRecordDateKey(item, currentMonth));
     setEditFixedBudgetCategoryId(item.budgetCategoryId || "");
@@ -1715,6 +1805,21 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     setEditFixedLocation(item.location);
     setEditFixedIsGenerated(Boolean(item.recurrenceSourceId));
     setEditFixedErrors({});
+  };
+
+  const handleEditFixedItemsChange = (nextItems: ReceiptItemDetail[]) => {
+    setEditFixedItems(nextItems);
+    if (!editFixedAmountLocked && nextItems.length > 0) {
+      const itemsSum = parseFloat(
+        nextItems
+          .reduce((sum, it) => sum + (it.finalPrice ?? it.price), 0)
+          .toFixed(2)
+      );
+      if (itemsSum > 0) {
+        setEditFixedAmount(itemsSum.toFixed(2));
+        setEditFixedErrors((prev) => clearFieldError(prev, "amount"));
+      }
+    }
   };
 
   const handleSaveEditFixed = (id: string) => {
@@ -1771,7 +1876,13 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       targetMonthKey
     );
 
-    const trimmedEditFixedNote = editFixedNote.trim();
+    const cleanItems = buildCleanManualReceiptItems(editFixedItems);
+    const combinedNote = buildCombinedExpenseNote(
+      editFixedNote,
+      cleanItems,
+      editFixedCurrency || "€"
+    );
+    const cleanMerchantName = editFixedMerchantName.trim();
     const updatedItem: ExpenseItem = {
       ...existingItem,
       categoryId: editFixedCategory?.id || existingItem.categoryId,
@@ -1779,7 +1890,9 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       categoryIcon: editFixedCategory?.iconName || existingItem.categoryIcon,
       categoryColor: editFixedCategory?.colorClass || existingItem.categoryColor,
       amount: val,
-      note: trimmedEditFixedNote || undefined,
+      note: combinedNote,
+      merchantName: cleanMerchantName || undefined,
+      receiptItems: cleanItems.length > 0 ? cleanItems : undefined,
       location: normalizedLocation,
       date: dateKeyToStableIso(safeDateKey),
       expectedDate: safeDateKey,
@@ -1892,6 +2005,9 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
   const handleCancelEditFixed = () => {
     setEditingFixedId(null);
+    setEditFixedItems([]);
+    setEditFixedMerchantName("");
+    setEditFixedAmountLocked(true);
     setEditFixedErrors({});
   };
 
@@ -2731,6 +2847,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                           value={editFixedAmount}
                           onChange={(e) => {
                             setEditFixedAmount(sanitizeDecimalInput(e.target.value));
+                            setEditFixedAmountLocked(true);
                             setEditFixedErrors((prev) => clearFieldError(prev, "amount"));
                           }}
                           aria-invalid={Boolean(editFixedErrors.amount) || undefined}
@@ -2787,18 +2904,55 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                       </div>
                     </div>
 
-                    <div>
-                      <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
-                        {t("expenses.noteOptionalLabel")}
-                      </label>
-                      <input
-                        type="text"
-                        value={editFixedNote}
-                        onChange={(e) => setEditFixedNote(e.target.value)}
-                        className="w-full px-3 py-2 min-h-[40px] sm:min-h-[36px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-blue-500"
-                        placeholder={t("expenses.notePlaceholder")}
-                      />
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
+                          {t("expenses.merchantLabel")}
+                        </label>
+                        <input
+                          type="text"
+                          value={editFixedMerchantName}
+                          onChange={(e) => setEditFixedMerchantName(e.target.value)}
+                          className="w-full px-3 py-2 min-h-[40px] sm:min-h-[36px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                          placeholder={t("expenses.merchantPlaceholder")}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
+                          {t("expenses.noteOptionalLabel")}
+                        </label>
+                        <input
+                          type="text"
+                          value={editFixedNote}
+                          onChange={(e) => setEditFixedNote(e.target.value)}
+                          className="w-full px-3 py-2 min-h-[40px] sm:min-h-[36px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-blue-500"
+                          placeholder={t("expenses.notePlaceholder")}
+                        />
+                      </div>
                     </div>
+
+                    <ReceiptItemsEditor
+                      mode="manualExpense"
+                      items={editFixedItems}
+                      onChangeItems={(nextItems) => handleEditFixedItemsChange(nextItems)}
+                      currency={editFixedCurrency || "€"}
+                      showSyncAmountAction={
+                        editFixedAmountLocked &&
+                        editFixedItems.length > 0 &&
+                        Math.abs(
+                          (parseDecimalInput(editFixedAmount) || 0) -
+                            editFixedItems.reduce(
+                              (sum, it) => sum + (it.finalPrice ?? it.price),
+                              0
+                            )
+                        ) > 0.01
+                      }
+                      onRequestSyncAmount={(itemsSum) => {
+                        setEditFixedAmount(itemsSum.toFixed(2));
+                        setEditFixedAmountLocked(false);
+                        setEditFixedErrors((prev) => clearFieldError(prev, "amount"));
+                      }}
+                    />
 
                     <RecurrenceCompletionRows
                       repeat={editFixedRepeat}
@@ -3272,6 +3426,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                             value={editExpenseAmount}
                             onChange={(e) => {
                               setEditExpenseAmount(sanitizeDecimalInput(e.target.value));
+                              setEditExpenseAmountLocked(true);
                               setEditExpenseErrors((prev) => clearFieldError(prev, "amount"));
                             }}
                             aria-invalid={Boolean(editExpenseErrors.amount) || undefined}
@@ -3284,18 +3439,59 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                         </div>
                       </div>
 
-                      <div>
-                        <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
-                          {t("expenses.noteOrItemsLabel")}
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={editExpenseNote}
-                          onChange={(e) => setEditExpenseNote(e.target.value)}
-                          className="w-full px-3 py-1.5 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-xs sm:text-sm outline-none focus:ring-2 focus:ring-indigo-500 font-mono"
-                          placeholder={t("expenses.noteOrItemsPlaceholder")}
-                        />
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
+                            {t("expenses.merchantLabel")}
+                          </label>
+                          <input
+                            type="text"
+                            value={editExpenseMerchantName}
+                            onChange={(e) => setEditExpenseMerchantName(e.target.value)}
+                            className="w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                            placeholder={t("expenses.merchantPlaceholder")}
+                          />
+                        </div>
+                        <div>
+                          <label className="text-xs font-medium text-slate-600 dark:text-slate-300 block mb-1">
+                            {t("expenses.noteOptionalLabel")}
+                          </label>
+                          <input
+                            type="text"
+                            value={editExpenseNote}
+                            onChange={(e) => setEditExpenseNote(e.target.value)}
+                            className="w-full px-3 py-2 min-h-[44px] sm:min-h-[40px] bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-md text-sm outline-none focus:ring-2 focus:ring-indigo-500"
+                            placeholder={t("expenses.additionalNotePlaceholder")}
+                          />
+                        </div>
                       </div>
+
+                      <ReceiptItemsEditor
+                        mode="manualExpense"
+                        items={editExpenseItems}
+                        onChangeItems={(nextItems) =>
+                          handleEditExpenseItemsChange(nextItems)
+                        }
+                        currency={editExpenseCurrency || "€"}
+                        showSyncAmountAction={
+                          editExpenseAmountLocked &&
+                          editExpenseItems.length > 0 &&
+                          Math.abs(
+                            (parseDecimalInput(editExpenseAmount) || 0) -
+                              editExpenseItems.reduce(
+                                (sum, it) => sum + (it.finalPrice ?? it.price),
+                                0
+                              )
+                          ) > 0.01
+                        }
+                        onRequestSyncAmount={(itemsSum) => {
+                          setEditExpenseAmount(itemsSum.toFixed(2));
+                          setEditExpenseAmountLocked(false);
+                          setEditExpenseErrors((prev) =>
+                            clearFieldError(prev, "amount")
+                          );
+                        }}
+                      />
 
                       {/* Expected Date & Independent Budget Category Selector in Edit Expense */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

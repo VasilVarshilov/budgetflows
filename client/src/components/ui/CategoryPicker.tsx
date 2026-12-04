@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   Search,
   Plus,
@@ -16,6 +17,7 @@ import {
   COLOR_OPTIONS,
   DEFAULT_CATEGORIES,
   DEFAULT_INCOME_CATEGORIES,
+  DEFAULT_INVENTORY_CATEGORIES,
   getAiSuggestedIconAndColor,
   loadStoredCategories,
   addCategoryToStorage,
@@ -25,6 +27,10 @@ import {
   addIncomeCategoryToStorage,
   updateIncomeCategoryInStorage,
   deleteIncomeCategoryFromStorage,
+  loadStoredInventoryCategories,
+  addInventoryCategoryToStorage,
+  updateInventoryCategoryInStorage,
+  deleteInventoryCategoryFromStorage,
   getCategoryBadgeClasses,
 } from "@/utils/categoryStorage";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
@@ -36,7 +42,8 @@ interface CategoryPickerProps {
   onClose: () => void;
   onAddNewCategory?: (category: ExpenseCategory) => void;
   onCategoriesChanged?: (updatedCategories: ExpenseCategory[]) => void;
-  mode?: "expense" | "income";
+  mode?: "expense" | "income" | "inventory";
+  elevated?: boolean;
 }
 
 export const CategoryPicker: React.FC<CategoryPickerProps> = ({
@@ -46,15 +53,18 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
   onAddNewCategory,
   onCategoriesChanged,
   mode = "expense",
+  elevated = false,
 }) => {
   const { t, language } = useI18n();
   const isIncomeMode = mode === "income";
+  const isInventoryMode = mode === "inventory";
 
   // Category list loaded from storage
   const [categories, setCategories] = useState<ExpenseCategory[]>(() => {
     if (propCategories && propCategories.length > 0) {
       return propCategories;
     }
+    if (isInventoryMode) return loadStoredInventoryCategories();
     return isIncomeMode ? loadStoredIncomeCategories() : loadStoredCategories();
   });
 
@@ -79,14 +89,16 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
   const aiSuggestion = useMemo(() => {
     if (!newCategoryName.trim()) {
       return {
-        iconName: isIncomeMode ? "Wallet" : "Tag",
-        colorClass: isIncomeMode
+        iconName: isInventoryMode ? "Package" : isIncomeMode ? "Wallet" : "Tag",
+        colorClass: isInventoryMode
+          ? "bg-amber-100 text-amber-700"
+          : isIncomeMode
           ? "bg-emerald-100 text-emerald-600"
           : "bg-indigo-100 text-indigo-600",
       };
     }
     return getAiSuggestedIconAndColor(newCategoryName);
-  }, [newCategoryName, isIncomeMode]);
+  }, [newCategoryName, isIncomeMode, isInventoryMode]);
 
   const activeNewIcon = customIcon || aiSuggestion.iconName;
   const activeNewColor = customColor || aiSuggestion.colorClass;
@@ -104,9 +116,14 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
   const predefinedIds = useMemo(
     () =>
       new Set(
-        (isIncomeMode ? DEFAULT_INCOME_CATEGORIES : DEFAULT_CATEGORIES).map((c) => c.id)
+        (isInventoryMode
+          ? DEFAULT_INVENTORY_CATEGORIES
+          : isIncomeMode
+          ? DEFAULT_INCOME_CATEGORIES
+          : DEFAULT_CATEGORIES
+        ).map((c) => c.id)
       ),
-    [isIncomeMode]
+    [isIncomeMode, isInventoryMode]
   );
 
   const getCategoryDisplayName = (cat: ExpenseCategory): string =>
@@ -167,14 +184,16 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
     if (!trimmed || duplicateCategoryMatch) return;
 
     const newCat: ExpenseCategory = {
-      id: `${isIncomeMode ? "inc_cat" : "custom"}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      id: `${isInventoryMode ? "inv_cat" : isIncomeMode ? "inc_cat" : "custom"}_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       name: trimmed,
       iconName: activeNewIcon,
       colorClass: activeNewColor,
       isCustom: true,
     };
 
-    const updated = isIncomeMode
+    const updated = isInventoryMode
+      ? addInventoryCategoryToStorage(newCat)
+      : isIncomeMode
       ? addIncomeCategoryToStorage(newCat)
       : addCategoryToStorage(newCat);
     notifyChanges(updated);
@@ -286,7 +305,13 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
   const handleSaveEdit = () => {
     if (!editingCategory || !editName.trim()) return;
 
-    const updated = isIncomeMode
+    const updated = isInventoryMode
+      ? updateInventoryCategoryInStorage(editingCategory.id, {
+          name: editName.trim(),
+          iconName: editIcon,
+          colorClass: editColor,
+        })
+      : isIncomeMode
       ? updateIncomeCategoryInStorage(editingCategory.id, {
           name: editName.trim(),
           iconName: editIcon,
@@ -306,15 +331,22 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
   const handleConfirmDelete = () => {
     if (!categoryToDelete) return;
 
-    const updated = isIncomeMode
+    const updated = isInventoryMode
+      ? deleteInventoryCategoryFromStorage(categoryToDelete.id)
+      : isIncomeMode
       ? deleteIncomeCategoryFromStorage(categoryToDelete.id)
       : deleteCategoryFromStorage(categoryToDelete.id);
     notifyChanges(updated);
     setCategoryToDelete(null);
   };
 
-  return (
-    <div className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-sm sheet-backdrop-safe modal-backdrop-safe animate-in fade-in duration-200">
+  const backdropZ = elevated ? "z-[135]" : "z-[55]";
+  const editModalZ = elevated ? "z-[145]" : "z-[65]";
+  const menuZ = elevated ? "z-[150]" : "z-[75]";
+  const confirmZ = elevated ? "z-[155]" : "z-[80]";
+
+  const content = (
+    <div className={`fixed inset-0 ${backdropZ} flex items-end sm:items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-sm sheet-backdrop-safe modal-backdrop-safe animate-in fade-in duration-200`}>
       <div
         className="bg-white dark:bg-slate-900 w-full max-w-lg rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden flex flex-col modal-panel-safe sm:max-h-[88dvh] border border-slate-200/80 dark:border-slate-800 animate-in slide-in-from-bottom-6 sm:slide-in-from-bottom-2 duration-300 transition-colors"
         role="dialog"
@@ -855,7 +887,7 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
 
       {/* --- Edit Category Modal --- */}
       {editingCategory && (
-        <div className="fixed inset-0 z-[65] flex items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-xs modal-backdrop-safe animate-in fade-in duration-150">
+        <div className={`fixed inset-0 ${editModalZ} flex items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-xs modal-backdrop-safe animate-in fade-in duration-150`}>
           <div className="bg-white dark:bg-slate-900 w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col modal-panel-safe animate-in zoom-in-95 duration-200 transition-colors">
             <div className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 shrink-0">
               <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -1014,7 +1046,7 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
             name: getCategoryDisplayName(openMenu.category),
           })}
           style={{ top: openMenu.top, left: openMenu.left }}
-          className="fixed z-[75] w-48 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 animate-in fade-in zoom-in-95 duration-150"
+          className={`fixed ${menuZ} w-48 bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 animate-in fade-in zoom-in-95 duration-150`}
         >
           <button
             type="button"
@@ -1044,6 +1076,7 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
         onCancel={() => setCategoryToDelete(null)}
         onConfirm={handleConfirmDelete}
         title={t("categories.deleteConfirmTitle")}
+        zIndexClass={confirmZ}
         detailLabel={
           categoryToDelete
             ? `${t("categories.deleteDetailPrefix")} ${getCategoryDisplayName(
@@ -1054,4 +1087,9 @@ export const CategoryPicker: React.FC<CategoryPickerProps> = ({
       />
     </div>
   );
+
+  if (elevated && typeof document !== "undefined") {
+    return createPortal(content, document.body);
+  }
+  return content;
 };

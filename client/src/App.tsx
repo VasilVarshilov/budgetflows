@@ -80,6 +80,7 @@ import {
 import {
   HOME_INVENTORY_UPDATED_EVENT,
   loadHomeInventory,
+  reconcileExpirationMovements,
 } from "@/utils/homeInventoryStorage";
 import { ensureNewUserDefaults } from "@/utils/newUserDefaults";
 import { resetPageScrollToTop, smoothScrollToTop } from "@/utils/scrollUtils";
@@ -191,15 +192,6 @@ const NAV_TAB_CONFIGS: NavTabConfig[] = [
     drawerIconClass: "bg-rose-100 dark:bg-rose-900/60 text-rose-600 dark:text-rose-300",
   },
   {
-    id: "inventory",
-    labelKey: "nav.inventory",
-    descriptionKey: "nav.descriptions.inventory",
-    icon: Package,
-    accentColor: "text-teal-600 dark:text-teal-400",
-    drawerActiveClass: "bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 font-bold border border-teal-200 dark:border-teal-900",
-    drawerIconClass: "bg-teal-100 dark:bg-teal-900/60 text-teal-600 dark:text-teal-300",
-  },
-  {
     id: "reports",
     labelKey: "nav.reports",
     descriptionKey: "nav.descriptions.reports",
@@ -225,6 +217,15 @@ const NAV_TAB_CONFIGS: NavTabConfig[] = [
     accentColor: "text-amber-500 dark:text-amber-400",
     drawerActiveClass: "bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 font-bold border border-amber-200 dark:border-amber-900",
     drawerIconClass: "bg-amber-100 dark:bg-amber-900/60 text-amber-600 dark:text-amber-300",
+  },
+  {
+    id: "inventory",
+    labelKey: "nav.inventory",
+    descriptionKey: "nav.descriptions.inventory",
+    icon: Package,
+    accentColor: "text-teal-600 dark:text-teal-400",
+    drawerActiveClass: "bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 font-bold border border-teal-200 dark:border-teal-900",
+    drawerIconClass: "bg-teal-100 dark:bg-teal-900/60 text-teal-600 dark:text-teal-300",
   },
   {
     id: "backup",
@@ -274,6 +275,8 @@ const AppContent: React.FC = () => {
   const mainContentRef = useRef<HTMLElement | null>(null);
   const pendingRecordTargetRef = useRef<OpenRecordTarget | null>(null);
   pendingRecordTargetRef.current = pendingRecordTarget;
+  const activeTabRef = useRef<Tab>(activeTab);
+  activeTabRef.current = activeTab;
 
   // Ensure initial branding splash remains visible for at least 2.4s while app initializes in parallel
   useEffect(() => {
@@ -282,6 +285,47 @@ const AppContent: React.FC = () => {
     }, 2400);
     return () => window.clearTimeout(timer);
   }, []);
+
+  // Lock background document scrolling cleanly while Mobile "More" drawer is open
+  // so iOS Safari / Android Chrome never chain scroll or bounce back upward
+  useLayoutEffect(() => {
+    if (!isMobileMoreOpen || typeof window === "undefined") return;
+    const savedScrollY = window.scrollY || window.pageYOffset || 0;
+    const tabWhenOpened = activeTabRef.current;
+    const bodyStyle = document.body.style;
+    const htmlStyle = document.documentElement.style;
+    const prevBodyPosition = bodyStyle.position;
+    const prevBodyTop = bodyStyle.top;
+    const prevBodyLeft = bodyStyle.left;
+    const prevBodyRight = bodyStyle.right;
+    const prevBodyWidth = bodyStyle.width;
+    const prevBodyOverflow = bodyStyle.overflow;
+    const prevBodyOverscroll = bodyStyle.overscrollBehavior;
+    const prevHtmlOverscroll = htmlStyle.overscrollBehavior;
+
+    bodyStyle.position = "fixed";
+    bodyStyle.top = `-${savedScrollY}px`;
+    bodyStyle.left = "0";
+    bodyStyle.right = "0";
+    bodyStyle.width = "100%";
+    bodyStyle.overflow = "hidden";
+    bodyStyle.overscrollBehavior = "none";
+    htmlStyle.overscrollBehavior = "none";
+
+    return () => {
+      bodyStyle.position = prevBodyPosition;
+      bodyStyle.top = prevBodyTop;
+      bodyStyle.left = prevBodyLeft;
+      bodyStyle.right = prevBodyRight;
+      bodyStyle.width = prevBodyWidth;
+      bodyStyle.overflow = prevBodyOverflow;
+      bodyStyle.overscrollBehavior = prevBodyOverscroll;
+      htmlStyle.overscrollBehavior = prevHtmlOverscroll;
+      if (tabWhenOpened === activeTabRef.current && savedScrollY > 0) {
+        window.scrollTo({ top: savedScrollY, left: 0, behavior: "auto" });
+      }
+    };
+  }, [isMobileMoreOpen]);
 
   // Reset scroll to the top whenever switching tabs so each tab behaves like a separate screen
   useLayoutEffect(() => {
@@ -530,10 +574,16 @@ const AppContent: React.FC = () => {
         triggerAutoSync();
       }
 
+      const invItems = loadHomeInventory(uid);
+      const expMovRes = reconcileExpirationMovements(invItems, new Date(), uid);
+      if (expMovRes.addedCount > 0) {
+        triggerAutoSync();
+      }
+
       const res = reconcileAllNotifications(notificationsStoreRef.current, {
         monthlyData: updatedMonthlyData,
         goals: loadSavingsGoals(uid),
-        inventoryItems: loadHomeInventory(uid),
+        inventoryItems: invItems,
       });
       if (res.changed) {
         notificationsStoreRef.current = res.nextState;
@@ -1790,7 +1840,10 @@ const AppContent: React.FC = () => {
         )}
 
         {activeTab === "inventory" && (
-          <HomeInventoryTab onInventoryChanged={triggerAutoSync} />
+          <HomeInventoryTab
+            onInventoryChanged={triggerAutoSync}
+            actor={displayUser?.email || displayUser?.displayName || undefined}
+          />
         )}
 
         {activeTab === "ai-analysis" && (
@@ -1808,7 +1861,7 @@ const AppContent: React.FC = () => {
         )}
       </main>
 
-      <footer className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 mt-auto transition-colors mb-16 md:mb-0">
+      <footer className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 mt-auto transition-colors mb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:mb-0">
         <div className="max-w-6xl mx-auto px-4 py-5 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
             <span className="font-semibold text-slate-700 dark:text-slate-200">
@@ -1862,20 +1915,20 @@ const AppContent: React.FC = () => {
       {/* Mobile "More" Drawer / Sheet (md:hidden) */}
       {isMobileMoreOpen && (
         <div
-          className="fixed inset-0 z-50 md:hidden flex flex-col justify-end sheet-backdrop-safe"
+          className="fixed inset-0 z-50 md:hidden flex flex-col justify-end sheet-backdrop-safe overscroll-none"
           role="dialog"
           aria-modal="true"
         >
           {/* Backdrop */}
           <div
             onClick={() => setIsMobileMoreOpen(false)}
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in duration-200"
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs touch-none animate-in fade-in duration-150"
             aria-hidden="true"
           />
 
-          {/* Drawer Content */}
-          <div className="relative w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 sheet-panel-safe flex flex-col overflow-hidden shadow-2xl z-10 animate-in slide-in-from-bottom-5 duration-250">
-            <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-slate-100 dark:border-slate-800 shrink-0">
+          {/* Drawer Content (avoid lingering transform on scroll container parent for iOS WebKit scroll stability) */}
+          <div className="relative w-full bg-white dark:bg-slate-900 rounded-t-3xl border-t border-slate-200 dark:border-slate-800 sheet-panel-safe flex flex-col overflow-hidden shadow-2xl z-10 animate-in fade-in duration-150">
+            <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b border-slate-100 dark:border-slate-800 shrink-0 touch-none">
               <div className="w-12 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mb-3" />
 
               <div className="flex items-center justify-between gap-2">
@@ -1890,7 +1943,7 @@ const AppContent: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsMobileMoreOpen(false)}
-                  className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="min-h-[44px] min-w-[44px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   aria-label={t("header.closeMenuAria")}
                 >
                   <X className="w-5 h-5" />
@@ -1898,7 +1951,7 @@ const AppContent: React.FC = () => {
               </div>
             </div>
 
-            <div className="px-4 sm:px-5 py-3 overflow-y-auto overflow-x-hidden flex-1 min-h-0 pb-safe">
+            <div className="px-4 sm:px-5 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] overflow-y-auto overflow-x-hidden flex-1 min-h-0 overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch]">
               <div className="space-y-2">
                 {MOBILE_MORE_TABS.map((tab) => {
                   const Icon = tab.icon;
@@ -1938,7 +1991,7 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     setIsAboutOpen(true);
                   }}
-                  className="min-h-[38px] px-1 inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[44px] px-2.5 inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Info className="w-3.5 h-3.5 shrink-0" />
                   <span>{t("header.aboutApp")}</span>
@@ -1949,7 +2002,7 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     setIsSupportOpen(true);
                   }}
-                  className="min-h-[38px] px-1 inline-flex items-center gap-1 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[44px] px-2.5 inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Coffee className="w-3.5 h-3.5 shrink-0" />
                   <span>{t("brand.supportMenu")}</span>
@@ -1960,7 +2013,7 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     handleShareApp();
                   }}
-                  className="min-h-[38px] px-1 inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[44px] px-2.5 inline-flex items-center gap-1.5 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Share2 className="w-3.5 h-3.5 shrink-0" />
                   <span>{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>

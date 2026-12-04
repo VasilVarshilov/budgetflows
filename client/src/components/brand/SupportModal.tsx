@@ -150,10 +150,6 @@ export const SupportModal: React.FC<SupportModalProps> = ({ isOpen, onClose }) =
                     <span>{t("brand.support.qrTapToZoom")}</span>
                   </span>
                 </button>
-
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {t("brand.support.qrSubtitle")}
-                </p>
               </div>
             </div>
 

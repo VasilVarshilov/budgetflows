@@ -196,6 +196,8 @@ export function translateCategoryName(
   if (expMap[name]) return expMap[name];
   const incMap = dict.categories.income as Record<string, string>;
   if (incMap[name]) return incMap[name];
+  const invMap = dict.categories.inventory as Record<string, string>;
+  if (invMap[name]) return invMap[name];
   return name;
 }
 
@@ -342,6 +344,8 @@ export function localizeNotification(
       resolvedNote = t("notifications.templates.resolvedDeleted", undefined, lang);
     } else if (resolvedNote === "Премина в просрочени") {
       resolvedNote = t("notifications.templates.resolvedMovedOverdue", undefined, lang);
+    } else if (resolvedNote === "Наличността е попълнена") {
+      resolvedNote = t("notifications.templates.resolvedReplenished", undefined, lang);
     } else if (resolvedNote.startsWith("Изпълнен на ")) {
       const rawDate = resolvedNote.replace("Изпълнен на ", "").trim();
       const parsed = parseBgDateString(rawDate);
@@ -407,6 +411,22 @@ export function localizeNotification(
   } else if (n.type === "inventory_expired") {
     title = n.categoryName || n.title;
     message = t("notifications.templates.inventoryExpired", undefined, lang);
+  } else if (n.type === "inventory_low_stock") {
+    const itemName = n.categoryName || n.title;
+    title = itemName;
+    const match = /\(([^/]+)\/\s*([^\s)]+)\s+([^)]+)\)/.exec(n.message || "");
+    if (match) {
+      message = t(
+        "notifications.templates.inventoryLowStock",
+        {
+          name: itemName,
+          current: match[1].trim(),
+          min: match[2].trim(),
+          unit: t(`inventory.units.${match[3].trim()}`, undefined, lang),
+        },
+        lang
+      );
+    }
   } else if (n.type === "recurring_generated") {
     title = t("notifications.templates.recurringTitle", undefined, lang);
     const countMatch = n.message.match(/(\d+)/);

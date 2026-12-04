@@ -11,6 +11,7 @@ interface ConfirmDeleteDialogProps {
   detailLabel?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  zIndexClass?: string;
 }
 
 export const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
@@ -22,6 +23,7 @@ export const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
   detailLabel,
   confirmLabel,
   cancelLabel,
+  zIndexClass = "z-[80]",
 }) => {
   const { t } = useI18n();
   const resolvedTitle = title ?? t("common.confirm");
@@ -43,7 +45,7 @@ export const ConfirmDeleteDialog: React.FC<ConfirmDeleteDialogProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-xs modal-backdrop-safe animate-in fade-in duration-150"
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-black/60 dark:bg-black/80 backdrop-blur-xs modal-backdrop-safe animate-in fade-in duration-150`}
       onClick={onCancel}
     >
       <div

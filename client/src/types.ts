@@ -293,10 +293,36 @@ export type InventoryUnit =
   | "ml"
   | (string & {});
 
+export type InventoryMovementType =
+  | "receive"
+  | "remove"
+  | "expiration"
+  | "adjustment";
+
+export interface InventoryMovementRecord {
+  id: string;
+  date: string; // ISO timestamp
+  dateKey: string; // YYYY-MM-DD local calendar day
+  action: InventoryMovementType;
+  itemId: string;
+  itemName: string;
+  categoryId?: string;
+  categoryName?: string;
+  quantityBefore?: number;
+  quantityDelta: number; // +N for receive/increase, -N for remove/decrease
+  quantityAfter: number;
+  unit: InventoryUnit;
+  notes?: string;
+  actor?: string;
+}
+
 export interface HomeInventoryItem {
   id: string;
   name: string;
+  categoryId?: string;
+  categoryName?: string;
   quantity: number;
+  minQuantity?: number;
   unit: InventoryUnit;
   expirationDate?: string; // YYYY-MM-DD (optional)
   notes?: string;
@@ -323,6 +349,7 @@ export interface BackupData {
     recurringIncomesCount?: number;
     shoppingChecklistsCount?: number;
     homeInventoryCount?: number;
+    inventoryMovementsCount?: number;
     monthsCovered: string[];
   };
   data: {
@@ -340,6 +367,8 @@ export interface BackupData {
     recurringIncomes?: RecurringIncomeTemplate[];
     shoppingChecklists?: ShoppingChecklist[];
     homeInventory?: HomeInventoryItem[];
+    inventoryCategories?: ExpenseCategory[];
+    inventoryMovements?: InventoryMovementRecord[];
   };
 }
 
@@ -350,6 +379,7 @@ export type NotificationType =
   | "overdue_income"
   | "inventory_expiring"
   | "inventory_expired"
+  | "inventory_low_stock"
   | "goal_milestone"
   | "recurring_generated"
   | "backup_success";
