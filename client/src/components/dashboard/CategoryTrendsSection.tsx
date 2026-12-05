@@ -7,12 +7,13 @@ import React, {
   useState,
 } from "react";
 import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ShoppingBag,
-  TrendingDown,
   TrendingUp,
-  Minus,
 } from "lucide-react";
 import { MonthlyRecord } from "@/types";
 import {
@@ -60,6 +61,8 @@ const CategoryTrendMiniChart: React.FC<MiniChartProps> = ({ item, language }) =>
       ? focusedIdx
       : count - 1;
   const activePoint = points[activeIdx];
+  const firstPoint = points[0];
+  const lastPoint = points[count - 1];
   const hasMultipleYears =
     new Set(points.map((p) => p.year)).size > 1;
 
@@ -79,23 +82,31 @@ const CategoryTrendMiniChart: React.FC<MiniChartProps> = ({ item, language }) =>
     return hasMultipleYears ? `${m} '${String(year).slice(-2)}` : m;
   };
 
-  return (
-    <div className="space-y-2 pt-1" data-no-drag="true">
-      {/* Subtle inline readout for selected/latest bar */}
-      {activePoint && (
-        <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-          <span>
-            {formatMonthShort(activePoint.monthIndex, activePoint.year)}
-          </span>
-          <span className="font-bold text-slate-900 dark:text-white">
-            €{activePoint.amount.toFixed(2)}
-          </span>
-        </div>
-      )}
+  const rangeLabel =
+    firstPoint && lastPoint
+      ? `${formatMonthShort(firstPoint.monthIndex, firstPoint.year)} – ${formatMonthShort(
+          lastPoint.monthIndex,
+          lastPoint.year
+        )}`
+      : "";
 
-      {/* Responsive Sparkline + Proportional Mini-Bars */}
-      <div className="relative h-16 w-full select-none">
-        {/* Sparkline SVG Layer */}
+  return (
+    <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800/80 space-y-1.5" data-no-drag="true">
+      {/* Compact 1-line Range & Interactive Point Readout */}
+      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+        <span className="truncate">{rangeLabel}</span>
+        {activePoint && (
+          <span className="shrink-0">
+            {formatMonthShort(activePoint.monthIndex, activePoint.year)}:{" "}
+            <strong className="font-semibold text-slate-900 dark:text-white">
+              €{activePoint.amount.toFixed(2)}
+            </strong>
+          </span>
+        )}
+      </div>
+
+      {/* Compact Secondary Sparkline + Slim Mini-Bars */}
+      <div className="relative h-9 sm:h-10 w-full select-none">
         <svg
           viewBox="0 0 1000 100"
           preserveAspectRatio="none"
@@ -105,12 +116,12 @@ const CategoryTrendMiniChart: React.FC<MiniChartProps> = ({ item, language }) =>
           <polygon
             points={areaPoints}
             fill={item.color}
-            fillOpacity={0.1}
+            fillOpacity={0.08}
           />
           <polyline
             fill="none"
             stroke={item.color}
-            strokeWidth={2}
+            strokeWidth={1.75}
             strokeLinecap="round"
             strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"
@@ -118,11 +129,10 @@ const CategoryTrendMiniChart: React.FC<MiniChartProps> = ({ item, language }) =>
           />
         </svg>
 
-        {/* Interactive Bar Columns */}
-        <div className="relative z-10 h-full flex items-end gap-1 sm:gap-1.5">
+        <div className="relative z-10 h-full flex items-end gap-1">
           {points.map((p, idx) => {
             const ratio = maxAmount > 0 ? p.amount / maxAmount : 0;
-            const heightPct = p.amount > 0 ? Math.max(12, Math.round(ratio * 78)) : 6;
+            const heightPct = p.amount > 0 ? Math.max(14, Math.round(ratio * 78)) : 6;
             const isHighlighted = idx === activeIdx;
             const dotBottomPct = 12 + ratio * 72;
 
@@ -134,50 +144,30 @@ const CategoryTrendMiniChart: React.FC<MiniChartProps> = ({ item, language }) =>
                 onMouseEnter={() => setFocusedIdx(idx)}
                 onFocus={() => setFocusedIdx(idx)}
                 aria-label={`${formatMonthShort(p.monthIndex, p.year)}: €${p.amount.toFixed(2)}`}
-                className="relative flex-1 h-full flex items-end justify-center group/bar cursor-pointer focus-visible:outline-none"
+                className="relative flex-1 h-full flex items-end justify-center cursor-pointer focus-visible:outline-none"
               >
                 <span
-                  className="w-full max-w-[26px] rounded-t-md transition-opacity duration-150"
+                  className="w-full max-w-[16px] sm:max-w-[20px] rounded-t-xs transition-opacity duration-150"
                   style={{
                     height: `${heightPct}%`,
                     backgroundColor: item.color,
-                    opacity: isHighlighted ? 0.55 : 0.2,
+                    opacity: isHighlighted ? 0.5 : 0.18,
                   }}
                 />
-                <span
-                  aria-hidden="true"
-                  className="absolute w-2 h-2 rounded-full border-2 border-white dark:border-[#16181d] transition-transform duration-150"
-                  style={{
-                    bottom: `calc(${dotBottomPct}% - 4px)`,
-                    backgroundColor: item.color,
-                    transform: isHighlighted ? "scale(1.25)" : "scale(0.9)",
-                  }}
-                />
+                {isHighlighted && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute w-1.5 h-1.5 rounded-full border border-white dark:border-[#16181d]"
+                    style={{
+                      bottom: `calc(${dotBottomPct}% - 3px)`,
+                      backgroundColor: item.color,
+                    }}
+                  />
+                )}
               </button>
             );
           })}
         </div>
-      </div>
-
-      {/* Month Axis Labels */}
-      <div className="flex items-center gap-1 sm:gap-1.5">
-        {points.map((p, idx) => {
-          const isHighlighted = idx === activeIdx;
-          const hideDenseLabel =
-            count > 8 && idx !== 0 && idx !== count - 1 && idx % 2 !== 0;
-          return (
-            <div
-              key={`${p.monthKey}-label`}
-              className={`flex-1 text-center text-[10px] sm:text-[11px] tabular-nums truncate ${
-                isHighlighted
-                  ? "font-bold text-slate-900 dark:text-white"
-                  : "font-medium text-slate-400 dark:text-slate-500"
-              }`}
-            >
-              {hideDenseLabel ? "" : formatMonthShort(p.monthIndex, p.year)}
-            </div>
-          );
-        })}
       </div>
     </div>
   );
@@ -190,7 +180,6 @@ export const CategoryTrendsSection: React.FC<CategoryTrendsSectionProps> = ({
   const { t, language } = useI18n();
   const [period, setPeriod] = useState<CategoryTrendPeriod>("6m");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [expandedMonthsMap, setExpandedMonthsMap] = useState<Record<string, boolean>>({});
   const [isDraggingMouse, setIsDraggingMouse] = useState(false);
 
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -580,31 +569,64 @@ export const CategoryTrendsSection: React.FC<CategoryTrendsSectionProps> = ({
                 );
                 const IconComp =
                   AVAILABLE_ICONS_MAP[item.iconName] || ShoppingBag;
-                const isExpandedMonths = Boolean(
-                  expandedMonthsMap[item.categoryName]
-                );
-                const hasMoreThan6Months = item.points.length > 6;
-                const visibleMonthPoints =
-                  hasMoreThan6Months && !isExpandedMonths
-                    ? item.points.slice(-6)
-                    : item.points;
-                const hasMultiYear =
-                  new Set(item.points.map((p) => p.year)).size > 1;
+
+                const pointsCount = item.points.length;
+                const currentPoint = pointsCount > 0 ? item.points[pointsCount - 1] : null;
+                const previousPoint = pointsCount >= 2 ? item.points[pointsCount - 2] : null;
+                const previousAmount = previousPoint?.amount ?? 0;
+                const averageAmount = pointsCount > 0 ? item.totalSpent / pointsCount : 0;
+                const momDelta =
+                  Math.round((item.latestAmount - previousAmount + Number.EPSILON) * 100) /
+                  100;
+
+                const currentMonthLabel = currentPoint
+                  ? formatShortMonthIndex(currentPoint.monthIndex, language)
+                  : "";
+                const previousMonthLabel = previousPoint
+                  ? formatShortMonthIndex(previousPoint.monthIndex, language)
+                  : "";
 
                 const isUp = item.direction === "up";
                 const isDown = item.direction === "down";
                 const isNew = item.direction === "new";
+
                 const trendToneClass = isUp
                   ? "text-rose-600 dark:text-rose-400"
                   : isDown
                   ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-slate-500 dark:text-slate-400";
+                  : isNew
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-slate-600 dark:text-slate-300";
 
-                const TrendArrowIcon = isUp
-                  ? TrendingUp
-                  : isDown
-                  ? TrendingDown
-                  : Minus;
+                const diffIsSavings = momDelta < -0.005;
+                const diffIsIncrease = momDelta > 0.005;
+                const diffToneClass = diffIsSavings
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : diffIsIncrease
+                  ? "text-rose-600 dark:text-rose-400"
+                  : "text-slate-600 dark:text-slate-300";
+
+                const StatusIcon = isDown
+                  ? CheckCircle2
+                  : isUp || isNew
+                  ? AlertTriangle
+                  : ArrowRight;
+
+                const statusLabel = isDown
+                  ? t("dashboard.categoryTrends.statusDecreasing")
+                  : isUp
+                  ? t("dashboard.categoryTrends.statusIncreasing")
+                  : isNew
+                  ? t("dashboard.categoryTrends.statusNew")
+                  : t("dashboard.categoryTrends.statusStable");
+
+                const statusToneClass = isDown
+                  ? "text-emerald-700 dark:text-emerald-400"
+                  : isUp
+                  ? "text-rose-700 dark:text-rose-400"
+                  : isNew
+                  ? "text-amber-700 dark:text-amber-400"
+                  : "text-slate-600 dark:text-slate-300";
 
                 return (
                   <div
@@ -618,15 +640,15 @@ export const CategoryTrendsSection: React.FC<CategoryTrendsSectionProps> = ({
                     })}
                     aria-hidden={!isActive}
                     className={`w-full shrink-0 snap-center snap-always ${
-                      !isActive ? "max-h-[460px] overflow-hidden" : ""
+                      !isActive ? "max-h-[420px] overflow-hidden" : ""
                     }`}
                   >
-                    <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-2xs space-y-4">
-                      {/* Card Header: Category Icon + Name & Period Total */}
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-4 sm:p-6 shadow-2xs space-y-3.5">
+                      {/* Card Header: Category + Actionable Status */}
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-3 min-w-0">
                           <span
-                            className={`w-10 h-10 rounded-2xl flex items-center justify-center shrink-0 ${getCategoryBadgeClasses(
+                            className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${getCategoryBadgeClasses(
                               item.colorClass
                             )}`}
                           >
@@ -634,115 +656,128 @@ export const CategoryTrendsSection: React.FC<CategoryTrendsSectionProps> = ({
                           </span>
                           <div className="min-w-0">
                             <h4
-                              className="font-bold text-slate-900 dark:text-white text-base sm:text-lg leading-snug truncate"
+                              className="font-bold text-slate-900 dark:text-white text-base sm:text-lg leading-tight truncate"
                               title={displayName}
                             >
                               {displayName}
                             </h4>
-                            <p className="text-xs text-slate-500 dark:text-slate-400">
-                              {getPeriodLabel(period, false)}
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                              {getPeriodLabel(period, false)} ·{" "}
+                              {t("dashboard.categoryTrends.monthsCount", {
+                                count: pointsCount,
+                              })}
                             </p>
                           </div>
                         </div>
 
-                        <div className="text-right shrink-0 tabular-nums">
-                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
-                            {t("dashboard.categoryTrends.totalInPeriod")}
+                        <div
+                          className={`inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold shrink-0 ${statusToneClass}`}
+                        >
+                          <StatusIcon className="w-4 h-4 shrink-0" />
+                          <span>{statusLabel}</span>
+                        </div>
+                      </div>
+
+                      {/* Primary Financial Insights Grid (Current, Previous, Trend, Savings/Difference) */}
+                      <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-3.5 py-3.5 border-y border-slate-100 dark:border-slate-800/80">
+                        {/* Current Month */}
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block truncate">
+                            {t("dashboard.categoryTrends.currentMonth")}
+                            {currentMonthLabel ? ` · ${currentMonthLabel}` : ""}
                           </span>
-                          <span className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+                          <span className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums tracking-tight block mt-0.5">
+                            €{item.latestAmount.toFixed(2)}
+                          </span>
+                        </div>
+
+                        {/* Previous Month */}
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block truncate">
+                            {t("dashboard.categoryTrends.previousMonth")}
+                            {previousMonthLabel ? ` · ${previousMonthLabel}` : ""}
+                          </span>
+                          <span className="text-xl sm:text-2xl font-bold text-slate-700 dark:text-slate-200 tabular-nums tracking-tight block mt-0.5">
+                            €{previousAmount.toFixed(2)}
+                          </span>
+                        </div>
+
+                        {/* Trend */}
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block truncate">
+                            {t("dashboard.categoryTrends.trendTitle")}
+                          </span>
+                          {isNew || item.percentChange === null ? (
+                            <span
+                              className={`text-lg sm:text-xl font-extrabold tabular-nums block mt-0.5 ${trendToneClass}`}
+                            >
+                              {t("dashboard.categoryTrends.newBadge")}
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-lg sm:text-xl font-extrabold tabular-nums block mt-0.5 ${trendToneClass}`}
+                            >
+                              {isUp ? "▲" : isDown ? "▼" : "→"}{" "}
+                              {item.percentChange > 0
+                                ? `+${item.percentChange}%`
+                                : `${item.percentChange}%`}
+                            </span>
+                          )}
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500 block truncate">
+                            {isNew || item.percentChange === null
+                              ? t("dashboard.categoryTrends.newInPeriod")
+                              : item.direction === "flat"
+                              ? t("dashboard.categoryTrends.noChange")
+                              : t("dashboard.categoryTrends.overLastMonths", {
+                                  count: item.spanMonths,
+                                })}
+                          </span>
+                        </div>
+
+                        {/* Savings / Difference */}
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block truncate">
+                            {t("dashboard.categoryTrends.savingsDifference")}
+                          </span>
+                          <span
+                            className={`text-lg sm:text-xl font-extrabold tabular-nums block mt-0.5 ${diffToneClass}`}
+                          >
+                            {diffIsIncrease ? "+" : ""}€
+                            {Math.abs(momDelta).toFixed(2)}
+                          </span>
+                          <span className="text-[11px] text-slate-400 dark:text-slate-500 block truncate">
+                            {diffIsSavings
+                              ? t("dashboard.categoryTrends.savedHint")
+                              : diffIsIncrease
+                              ? t("dashboard.categoryTrends.increaseHint")
+                              : t("dashboard.categoryTrends.sameAsPrevHint")}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Secondary Period Summary Metrics (Average & Total For Period) */}
+                      <div className="grid grid-cols-2 gap-x-4">
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block truncate">
+                            {t("dashboard.categoryTrends.average")}
+                          </span>
+                          <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tabular-nums block mt-0.5">
+                            €{averageAmount.toFixed(2)}
+                          </span>
+                        </div>
+
+                        <div className="min-w-0">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block truncate">
+                            {t("dashboard.categoryTrends.totalForPeriod")}
+                          </span>
+                          <span className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tabular-nums block mt-0.5">
                             €{item.totalSpent.toFixed(2)}
                           </span>
                         </div>
                       </div>
 
-                      {/* Trend Highlight Line */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 py-2.5 border-y border-slate-100 dark:border-slate-800/80">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                            {t("dashboard.categoryTrends.trendLabel")}
-                          </span>
-                          {isNew || item.percentChange === null ? (
-                            <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
-                              {t("dashboard.categoryTrends.newInPeriod")}
-                            </span>
-                          ) : (
-                            <span
-                              className={`inline-flex items-center gap-1 text-xs sm:text-sm font-bold tabular-nums ${trendToneClass}`}
-                            >
-                              <TrendArrowIcon className="w-4 h-4 shrink-0" />
-                              <span>
-                                {isUp ? "▲" : isDown ? "▼" : "→"}{" "}
-                                {item.percentChange > 0
-                                  ? `+${item.percentChange}%`
-                                  : `${item.percentChange}%`}
-                              </span>
-                              <span className="font-medium text-slate-500 dark:text-slate-400">
-                                {item.direction === "flat"
-                                  ? t("dashboard.categoryTrends.noChange")
-                                  : t("dashboard.categoryTrends.overLastMonths", {
-                                      count: item.spanMonths,
-                                    })}
-                              </span>
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                          {t("dashboard.categoryTrends.latestMonth")}:{" "}
-                          <strong className="text-slate-900 dark:text-white">
-                            €{item.latestAmount.toFixed(2)}
-                          </strong>
-                        </div>
-                      </div>
-
-                      {/* Mini Sparkline & Proportional Bar Chart */}
+                      {/* Compact Supporting Sparkline & Mini-Bar Visual Aid */}
                       <CategoryTrendMiniChart item={item} language={language} />
-
-                      {/* Month-by-Month Breakdown */}
-                      <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 space-y-2">
-                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-4 gap-y-1.5 text-xs tabular-nums">
-                          {visibleMonthPoints.map((pt) => {
-                            const label = hasMultiYear
-                              ? `${formatShortMonthIndex(pt.monthIndex, language)} '${String(
-                                  pt.year
-                                ).slice(-2)}`
-                              : formatShortMonthIndex(pt.monthIndex, language);
-                            return (
-                              <div
-                                key={pt.monthKey}
-                                className="flex items-center justify-between gap-2 py-0.5"
-                              >
-                                <span className="text-slate-500 dark:text-slate-400 truncate">
-                                  {label}:
-                                </span>
-                                <span className="font-semibold text-slate-900 dark:text-white shrink-0">
-                                  €{pt.amount.toFixed(2)}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        {hasMoreThan6Months && (
-                          <button
-                            type="button"
-                            data-no-drag="true"
-                            onClick={() =>
-                              setExpandedMonthsMap((prev) => ({
-                                ...prev,
-                                [item.categoryName]: !prev[item.categoryName],
-                              }))
-                            }
-                            className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
-                          >
-                            {isExpandedMonths
-                              ? t("dashboard.categoryTrends.showFewerMonths")
-                              : t("dashboard.categoryTrends.showAllMonths", {
-                                  count: item.points.length,
-                                })}
-                          </button>
-                        )}
-                      </div>
                     </div>
                   </div>
                 );
