@@ -5,8 +5,6 @@ import {
   Trash2,
   Calendar,
   CalendarDays,
-  ChevronDown,
-  ChevronUp,
   Repeat,
   CheckCircle2,
   X,
@@ -227,9 +225,8 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
   );
   const highlightTimerRef = useRef<number | null>(null);
 
-  // Feedback toast & Upcoming collapse toggle
+  // Feedback toast
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
-  const [isUpcomingExpanded, setIsUpcomingExpanded] = useState<boolean>(true);
   const lastConsumedTargetNonceRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -375,7 +372,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
     currentMonthFixedUpcoming,
     currentMonthAdditionalTotal,
     currentMonthAdditionalUpcoming,
-    currentMonthUpcomingItems,
   } = useMemo(() => {
     const rec = allMonthlyData[currentMonth];
     if (!rec || !Array.isArray(rec.incomes)) {
@@ -386,7 +382,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
         currentMonthFixedUpcoming: 0,
         currentMonthAdditionalTotal: 0,
         currentMonthAdditionalUpcoming: 0,
-        currentMonthUpcomingItems: [] as Array<FlattenedIncomeEntry & { dateKey: string }>,
       };
     }
     let realized = 0;
@@ -395,7 +390,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
     let fixedUpcoming = 0;
     let additionalRealized = 0;
     let additionalUpcoming = 0;
-    const upcomingList: Array<FlattenedIncomeEntry & { dateKey: string }> = [];
 
     rec.incomes.forEach((i) => {
       const amt = Number(i.amount) || 0;
@@ -408,15 +402,8 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
         upcoming += amt;
         if (isFixed) fixedUpcoming += amt;
         else additionalUpcoming += amt;
-        upcomingList.push({
-          item: i,
-          monthKey: currentMonth,
-          dateKey: resolveRecordDateKey(i, currentMonth),
-        });
       }
     });
-
-    upcomingList.sort((a, b) => a.dateKey.localeCompare(b.dateKey));
 
     return {
       currentMonthTotal: realized,
@@ -425,7 +412,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
       currentMonthFixedUpcoming: fixedUpcoming,
       currentMonthAdditionalTotal: additionalRealized,
       currentMonthAdditionalUpcoming: additionalUpcoming,
-      currentMonthUpcomingItems: upcomingList,
     };
   }, [allMonthlyData, currentMonth]);
 
@@ -1326,202 +1312,6 @@ export const IncomeTab: React.FC<IncomeTabProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
-      )}
-
-      {/* Standout Amber Upcoming Incomes Section (for IncomeItems with Изпълнено = false) */}
-      {currentMonthUpcomingItems.length > 0 && (
-        <section
-          aria-label={t("income.upcomingSectionAria")}
-          className="bg-gradient-to-br from-amber-50/90 via-amber-50/40 to-white dark:from-amber-950/35 dark:via-slate-900 dark:to-slate-900 rounded-2xl border border-amber-300/90 dark:border-amber-800/80 p-4 sm:p-5 shadow-xs space-y-3 transition-colors"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-900/70 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0 border border-amber-200/80 dark:border-amber-700/60">
-                <Clock className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
-                    {t("income.upcomingSectionAria")}
-                  </h3>
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-200/85 dark:bg-amber-900/80 text-amber-900 dark:text-amber-200 tabular-nums">
-                    {currentMonthUpcomingItems.length}
-                  </span>
-                </div>
-                <p className="text-xs text-amber-800/85 dark:text-amber-300/85">
-                  {t("income.upcomingSubtitleMonth", {
-                    month: formatLocalizedMonthYear(currentMonth, language),
-                  })}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2.5">
-              <span className="text-lg sm:text-xl font-black text-emerald-700 dark:text-emerald-300 tabular-nums mr-1">
-                +€{currentMonthUpcomingTotal.toFixed(2)}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    monthFilter: "current",
-                    statusFilter: prev.statusFilter === "planned" ? "all" : "planned",
-                  }))
-                }
-                className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                  filters.statusFilter === "planned"
-                    ? "bg-amber-600 text-white border-amber-600"
-                    : "bg-white dark:bg-slate-800 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-800 hover:bg-amber-100/70 dark:hover:bg-amber-950/60"
-                }`}
-              >
-                <span>
-                  {filters.statusFilter === "planned"
-                    ? t("income.showAllPlain")
-                    : t("income.filterUpcomingBtn")}
-                </span>
-              </button>
-              {onOpenCalendar && (
-                <button
-                  type="button"
-                  onClick={() => onOpenCalendar(currentMonthUpcomingItems[0]?.dateKey)}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-600 hover:bg-amber-700 text-white transition-colors cursor-pointer shadow-2xs"
-                >
-                  <CalendarDays className="w-3.5 h-3.5" />
-                  <span>{t("income.calendarBtn")}</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setIsUpcomingExpanded((prev) => !prev)}
-                className="min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl text-amber-800 dark:text-amber-300 hover:bg-amber-100/80 dark:hover:bg-amber-900/50 transition-colors cursor-pointer"
-                aria-label={isUpcomingExpanded ? t("income.hideList") : t("income.showList")}
-                title={isUpcomingExpanded ? t("income.hideList") : t("income.showList")}
-              >
-                {isUpcomingExpanded ? (
-                  <ChevronUp className="w-4 h-4" />
-                ) : (
-                  <ChevronDown className="w-4 h-4" />
-                )}
-              </button>
-            </div>
-          </div>
-
-          {isUpcomingExpanded && (
-            <div className="divide-y divide-amber-200/70 dark:divide-amber-800/60 bg-white dark:bg-slate-900 rounded-xl border border-amber-200/80 dark:border-amber-800/70 overflow-hidden">
-              {currentMonthUpcomingItems.map(({ item, monthKey, dateKey }) => {
-                const formattedDate = formatLocalizedDate(parseLocalDateKey(dateKey), language);
-                const isRepeat = isRepeatingFrequency(item.repeat);
-                const localizedCategory = translateCategoryName(item.categoryName, language);
-                return (
-                  <div
-                    key={`upcoming_inc_${monthKey}_${item.id}`}
-                    className="px-3.5 py-2.5 space-y-1.5 hover:bg-amber-50/60 dark:hover:bg-amber-950/25 transition-colors"
-                  >
-                    {/* Row 1: Icon + Title + Status Tag | Amount + Desktop Controls */}
-                    <div className="flex items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <div
-                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${getCategoryBadgeClasses(
-                            item.categoryColor || "bg-emerald-100 text-emerald-600"
-                          )}`}
-                        >
-                          {renderCategoryIcon(item.categoryIcon, "w-4 h-4")}
-                        </div>
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <span className="font-semibold text-slate-900 dark:text-white text-sm truncate">
-                            {localizedCategory}
-                          </span>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/70 shrink-0">
-                            <Clock className="w-3 h-3 shrink-0" />
-                            <span>{t("income.expectedChip")}</span>
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <span className="font-bold text-sm sm:text-base text-emerald-700 dark:text-emerald-300 tabular-nums mr-1">
-                          +€{Number(item.amount).toFixed(2)}
-                        </span>
-                        <div className="hidden sm:flex items-center gap-1.5">
-                          <CompletionSwitch
-                            checked={false}
-                            onChange={(val) => handleToggleIncomeCompletion({ item, monthKey }, val)}
-                            ariaLabel={t("income.markCompletedAria", { name: localizedCategory })}
-                            size="sm"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditEntry({ item, monthKey })}
-                            className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                            title={t("income.editTooltip")}
-                            aria-label={t("income.editTooltip")}
-                          >
-                            <Pencil className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Row 2: Horizontal Metadata Chips + Note | Mobile Compact Controls */}
-                    <div className="flex items-center justify-between gap-2 pl-10">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
-                        {onOpenCalendar ? (
-                          <button
-                            type="button"
-                            onClick={() => onOpenCalendar(dateKey)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100/85 hover:bg-amber-200/85 dark:bg-amber-950/70 dark:hover:bg-amber-900/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 transition-colors cursor-pointer tabular-nums shrink-0"
-                            title={t("income.openDateInCalendarTitle")}
-                          >
-                            <CalendarDays className="w-3 h-3 shrink-0" />
-                            <span>{formattedDate}</span>
-                          </button>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100/85 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 tabular-nums shrink-0">
-                            <CalendarDays className="w-3 h-3 shrink-0" />
-                            <span>{formattedDate}</span>
-                          </span>
-                        )}
-                        <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${
-                            isRepeat
-                              ? "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/70"
-                              : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
-                          }`}
-                        >
-                          {isRepeat ? t("income.typeRecurringSingle") : t("income.typeAdditionalSingle")}
-                        </span>
-                        {item.note && (
-                          <span className="text-xs text-slate-500 dark:text-slate-400 truncate min-w-0">
-                            {item.note}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex sm:hidden items-center gap-1 shrink-0">
-                        <CompletionSwitch
-                          checked={false}
-                          onChange={(val) => handleToggleIncomeCompletion({ item, monthKey }, val)}
-                          ariaLabel={t("income.markCompletedAria", { name: localizedCategory })}
-                          size="sm"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEditEntry({ item, monthKey })}
-                          className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-lg text-slate-500 hover:text-indigo-600 dark:text-slate-400 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                          title={t("income.editTooltip")}
-                          aria-label={t("income.editTooltip")}
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
       )}
 
       {/* Expected Income Banner / Confirmation Section (Recurring Templates Due) */}

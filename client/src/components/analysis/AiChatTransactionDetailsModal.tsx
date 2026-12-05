@@ -602,13 +602,18 @@ export const AiChatTransactionDetailsModal: React.FC<
                             <Target className="w-4 h-4" />
                           )}
                         </div>
-                        <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                          {resolveAllocationLabel(entry)}
-                        </span>
+                        <div className="min-w-0 flex-1 leading-snug">
+                          <span className="font-bold text-slate-900 dark:text-white tabular-nums">
+                            €{entry.amount.toFixed(2)}
+                          </span>
+                          <span className="text-slate-400 dark:text-slate-500 mx-1.5">
+                            →
+                          </span>
+                          <span className="font-medium text-slate-800 dark:text-slate-200 break-words">
+                            {resolveAllocationLabel(entry)}
+                          </span>
+                        </div>
                       </div>
-                      <span className="font-bold text-slate-900 dark:text-white tabular-nums shrink-0">
-                        €{entry.amount.toFixed(2)}
-                      </span>
                     </div>
                   );
                 })}

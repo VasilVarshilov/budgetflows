@@ -572,34 +572,34 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
 
         {/* Sub-Tabs Switcher + KPI Strip */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-slate-100 dark:border-slate-800">
-          <div className="inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 self-start">
+          <div className="w-full sm:w-auto max-w-full grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700">
             <button
               type="button"
               onClick={() => setSubTab("inventory")}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              className={`min-w-0 min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer sm:whitespace-nowrap ${
                 subTab === "inventory"
                   ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
                   : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Package className="w-4 h-4 shrink-0" />
-              <span>{t("inventory.subTabInventory")}</span>
-              <span className="tabular-nums text-xs opacity-75">
+              <span className="truncate">{t("inventory.subTabInventory")}</span>
+              <span className="tabular-nums text-[11px] sm:text-xs opacity-75 shrink-0">
                 ({stats.total})
               </span>
             </button>
             <button
               type="button"
               onClick={() => setSubTab("movements")}
-              className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+              className={`min-w-0 min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer sm:whitespace-nowrap ${
                 subTab === "movements"
                   ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
                   : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <History className="w-4 h-4 shrink-0" />
-              <span>{t("inventory.subTabMovements")}</span>
-              <span className="tabular-nums text-xs opacity-75">
+              <span className="truncate">{t("inventory.subTabMovements")}</span>
+              <span className="tabular-nums text-[11px] sm:text-xs opacity-75 shrink-0">
                 ({movements.length})
               </span>
             </button>
@@ -1169,49 +1169,54 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
         </>
       ) : (
         /* Movement History Sub-Tab */
-        <div className="space-y-4">
+        <div className="space-y-4 min-w-0 max-w-full">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
                 {t("inventory.movements.title")}
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400 break-words">
                 {t("inventory.movements.subtitle")}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  { id: "all", label: t("inventory.movements.filterAll") },
-                  {
-                    id: "receive",
-                    label: t("inventory.movements.filterReceive"),
-                  },
-                  { id: "remove", label: t("inventory.movements.filterRemove") },
-                  {
-                    id: "expiration",
-                    label: t("inventory.movements.filterExpiration"),
-                  },
-                  {
-                    id: "adjustment",
-                    label: t("inventory.movements.filterAdjustment"),
-                  },
-                ] as { id: MovementFilter; label: string }[]
-              ).map((chip) => (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => setMovementFilter(chip.id)}
-                  className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    movementFilter === chip.id
-                      ? "bg-slate-900 dark:bg-indigo-600 text-white"
-                      : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700"
-                  }`}
+            <div className="w-full sm:w-64 shrink-0">
+              <label
+                htmlFor="inventory-movement-filter"
+                className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1"
+              >
+                {t("inventory.movements.filterTypeLabel")}
+              </label>
+              <div className="relative">
+                <select
+                  id="inventory-movement-filter"
+                  value={movementFilter}
+                  onChange={(e) =>
+                    setMovementFilter(e.target.value as MovementFilter)
+                  }
+                  className="w-full min-h-[44px] pl-3.5 pr-9 py-2 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 appearance-none cursor-pointer"
                 >
-                  {chip.label}
-                </button>
-              ))}
+                  <option value="all">
+                    {t("inventory.movements.filterAll")}
+                  </option>
+                  <option value="receive">
+                    {t("inventory.movements.filterReceive")}
+                  </option>
+                  <option value="remove">
+                    {t("inventory.movements.filterRemove")}
+                  </option>
+                  <option value="expiration">
+                    {t("inventory.movements.filterExpiration")}
+                  </option>
+                  <option value="adjustment">
+                    {t("inventory.movements.filterAdjustment")}
+                  </option>
+                </select>
+                <ChevronDown
+                  className="w-4 h-4 text-slate-400 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
+                  aria-hidden="true"
+                />
+              </div>
             </div>
           </div>
 
@@ -1329,7 +1334,7 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
               </div>
 
               {/* Mobile Movements List */}
-              <div className="md:hidden space-y-2.5">
+              <div className="md:hidden space-y-2.5 min-w-0 max-w-full">
                 {filteredMovements.map((mov) => {
                   const unitLabel = t(`inventory.units.${mov.unit}`);
                   const prevQty = getMovementPreviousQuantity(mov);
@@ -1339,10 +1344,10 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
                   return (
                     <div
                       key={mov.id}
-                      className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2"
+                      className="p-3.5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2 min-w-0 overflow-hidden"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-start justify-between gap-2 min-w-0">
+                        <div className="space-y-0.5 min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                               {dateDmy} {timeHm}
@@ -1394,10 +1399,14 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
                       </div>
 
                       {(mov.notes || mov.actor) && (
-                        <div className="text-xs text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-x-2 gap-y-0.5">
-                          {mov.notes && <span>{mov.notes}</span>}
+                        <div className="text-xs text-slate-600 dark:text-slate-300 pt-1 border-t border-slate-100 dark:border-slate-800 flex flex-wrap gap-x-2 gap-y-0.5 min-w-0">
+                          {mov.notes && (
+                            <span className="break-words min-w-0">
+                              {mov.notes}
+                            </span>
+                          )}
                           {mov.actor && (
-                            <span className="text-slate-400">
+                            <span className="text-slate-400 break-words">
                               · {mov.actor}
                             </span>
                           )}
