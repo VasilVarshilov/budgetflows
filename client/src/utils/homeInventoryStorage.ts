@@ -1151,3 +1151,373 @@ export function removeInventoryStock(
     removedCount,
   };
 }
+
+// =========================================================================
+// Expense Import Linking & Batch Management Helpers
+// =========================================================================
+
+export interface InventoryProductGroup {
+  key: string;
+  name: string;
+  templateItem: HomeInventoryItem;
+  batches: HomeInventoryItem[];
+  totalQuantity: number;
+}
+
+export function normalizeProductMatchKey(name: string): string {
+  return String(name || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+function stripPunctuationForMatch(value: string): string {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9а-яё\u00C0-\u024F\s]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function groupInventoryProducts(
+  itemsParam?: HomeInventoryItem[]
+): InventoryProductGroup[] {
+  const items = itemsParam ?? loadHomeInventory();
+  const buckets = new Map<string, HomeInventoryItem[]>();
+
+  for (const item of items) {
+    const key = normalizeProductMatchKey(item.name);
+    if (!key) continue;
+    const list = buckets.get(key);
+    if (list) {
+      list.push(item);
+    } else {
+      buckets.set(key, [item]);
+    }
+  }
+
+  const groups: InventoryProductGroup[] = [];
+  for (const [key, groupItems] of Array.from(buckets.entries())) {
+    const sortedBatches = [...groupItems].sort((a, b) => {
+      const aExp = normalizeExpirationDateKey(a.expirationDate) || "";
+      const bExp = normalizeExpirationDateKey(b.expirationDate) || "";
+      if (aExp && bExp && aExp !== bExp) return aExp.localeCompare(bExp);
+      if (aExp && !bExp) return -1;
+      if (!aExp && bExp) return 1;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+
+    const latestByUpdate = [...groupItems].sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    )[0];
+    const templateItem = latestByUpdate || sortedBatches[0];
+    const totalQuantity =
+      Math.round(
+        groupItems.reduce((sum, item) => sum + (item.quantity || 0), 0) * 1000
+      ) / 1000;
+
+    groups.push({
+      key,
+      name: templateItem.name,
+      templateItem,
+      batches: sortedBatches,
+      totalQuantity,
+    });
+  }
+
+  return groups.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function findMatchingInventoryProduct(
+  expenseItemName: string,
+  groups: InventoryProductGroup[]
+): InventoryProductGroup | null {
+  const exactKey = normalizeProductMatchKey(expenseItemName);
+  if (!exactKey || groups.length === 0) return null;
+
+  const exactMatch = groups.find((g) => g.key === exactKey);
+  if (exactMatch) return exactMatch;
+
+  const cleanInput = stripPunctuationForMatch(expenseItemName);
+  if (!cleanInput) return null;
+
+  const cleanExact = groups.find(
+    (g) => stripPunctuationForMatch(g.name) === cleanInput
+  );
+  if (cleanExact) return cleanExact;
+
+  const paddedInput = ` ${cleanInput} `;
+  const unambiguousPartialMatches = groups.filter((g) => {
+    const cleanGroup = stripPunctuationForMatch(g.name);
+    if (!cleanGroup || Math.min(cleanGroup.length, cleanInput.length) < 4) {
+      return false;
+    }
+    const paddedGroup = ` ${cleanGroup} `;
+    return (
+      paddedInput.includes(paddedGroup) || paddedGroup.includes(paddedInput)
+    );
+  });
+
+  return unambiguousPartialMatches.length === 1
+    ? unambiguousPartialMatches[0]
+    : null;
+}
+
+export type ExpenseInventoryImportMode =
+  | "existing_batch"
+  | "new_batch"
+  | "new_product";
+
+export interface ExpenseImportInventoryEntry {
+  mode: ExpenseInventoryImportMode;
+  targetBatchId?: string;
+  name: string;
+  categoryId?: string;
+  categoryName?: string;
+  quantity: number;
+  minQuantity?: number;
+  unit: InventoryUnit;
+  expirationDate?: string;
+  notes?: string;
+  sourceExpenseId?: string;
+  sourceMerchant?: string;
+}
+
+export interface ExpenseImportLabels {
+  sourceExpenseImport?: string;
+  batchExpirationLabel?: string;
+  newBatchCreatedLabel?: string;
+  expirationLabel?: string;
+  noExpiryLabel?: string;
+}
+
+export interface ExpenseImportInventoryResult {
+  ok: boolean;
+  errorCode?: "empty_entries" | "invalid_entry" | "batch_not_found";
+  errorIndex?: number;
+  items: HomeInventoryItem[];
+  movements: InventoryMovementRecord[];
+  importedCount: number;
+  updatedBatchCount: number;
+  createdBatchCount: number;
+  createdProductCount: number;
+}
+
+function buildExpenseImportMovementNotes(
+  mode: ExpenseInventoryImportMode,
+  expDate: string | undefined,
+  sourceMerchant: string | undefined,
+  userNote: string | undefined,
+  labels?: ExpenseImportLabels
+): string {
+  const sourceLabel = labels?.sourceExpenseImport || "Expense Import";
+  const batchExpLabel = labels?.batchExpirationLabel || "Batch Expiration";
+  const newBatchLabel = labels?.newBatchCreatedLabel || "New Batch Created";
+  const expLabel = labels?.expirationLabel || "Expiration";
+  const noExpiryLabel = labels?.noExpiryLabel || "No expiration";
+
+  const sourcePart = sourceMerchant?.trim()
+    ? `${sourceLabel} (${sourceMerchant.trim()})`
+    : sourceLabel;
+  const formattedExp = expDate ? formatInventoryDateDmy(expDate) : "";
+
+  const parts: string[] = [sourcePart];
+  if (mode === "existing_batch") {
+    parts.push(`${batchExpLabel}: ${formattedExp || noExpiryLabel}`);
+  } else if (mode === "new_batch") {
+    parts.push(newBatchLabel);
+    parts.push(`${expLabel}: ${formattedExp || noExpiryLabel}`);
+  } else if (formattedExp) {
+    parts.push(`${expLabel}: ${formattedExp}`);
+  }
+
+  if (userNote?.trim()) {
+    parts.push(userNote.trim());
+  }
+
+  return parts.join(" · ");
+}
+
+export function importExpenseItemsToInventory(
+  entries: ExpenseImportInventoryEntry[],
+  options?: {
+    actor?: string;
+    referenceDate?: Date;
+    labels?: ExpenseImportLabels;
+  },
+  specificUid?: string
+): ExpenseImportInventoryResult {
+  const currentItems = loadHomeInventory(specificUid);
+  const currentMovements = loadInventoryMovements(specificUid);
+
+  if (!Array.isArray(entries) || entries.length === 0) {
+    return {
+      ok: false,
+      errorCode: "empty_entries",
+      items: currentItems,
+      movements: currentMovements,
+      importedCount: 0,
+      updatedBatchCount: 0,
+      createdBatchCount: 0,
+      createdProductCount: 0,
+    };
+  }
+
+  const refDate = options?.referenceDate
+    ? new Date(options.referenceDate)
+    : new Date();
+  const nowIso = refDate.toISOString();
+
+  const workingItems = currentItems.map((i) => ({ ...i }));
+  const newMovements: InventoryMovementRecord[] = [];
+  let updatedBatchCount = 0;
+  let createdBatchCount = 0;
+  let createdProductCount = 0;
+
+  for (let idx = 0; idx < entries.length; idx++) {
+    const entry = entries[idx];
+    const delta = normalizePositiveQuantity(entry.quantity);
+    if (delta <= 0) {
+      return {
+        ok: false,
+        errorCode: "invalid_entry",
+        errorIndex: idx,
+        items: currentItems,
+        movements: currentMovements,
+        importedCount: 0,
+        updatedBatchCount: 0,
+        createdBatchCount: 0,
+        createdProductCount: 0,
+      };
+    }
+
+    const expDate = normalizeExpirationDateKey(entry.expirationDate);
+    const userNote = entry.notes?.trim() || undefined;
+    const sourceMerchant = entry.sourceMerchant?.trim() || undefined;
+    const sourceExpenseId = entry.sourceExpenseId?.trim() || undefined;
+    const movementNotes = buildExpenseImportMovementNotes(
+      entry.mode,
+      expDate,
+      sourceMerchant,
+      userNote,
+      options?.labels
+    );
+
+    if (entry.mode === "existing_batch") {
+      const targetIdx = workingItems.findIndex(
+        (item) => item.id === entry.targetBatchId
+      );
+      if (targetIdx === -1) {
+        return {
+          ok: false,
+          errorCode: "batch_not_found",
+          errorIndex: idx,
+          items: currentItems,
+          movements: currentMovements,
+          importedCount: 0,
+          updatedBatchCount: 0,
+          createdBatchCount: 0,
+          createdProductCount: 0,
+        };
+      }
+
+      const target = workingItems[targetIdx];
+      const nextQty = Math.round((target.quantity + delta) * 1000) / 1000;
+      const nextExp = expDate ?? target.expirationDate;
+      const updatedItem: HomeInventoryItem = {
+        ...target,
+        quantity: nextQty,
+        ...(nextExp ? { expirationDate: nextExp } : {}),
+        ...(userNote ? { notes: userNote } : {}),
+        ...(sourceExpenseId ? { sourceExpenseId } : {}),
+        ...(sourceMerchant ? { sourceMerchant } : {}),
+        updatedAt: nowIso,
+      };
+      workingItems[targetIdx] = updatedItem;
+
+      newMovements.push(
+        createMovementRecord({
+          action: "receive",
+          item: updatedItem,
+          quantityBefore: target.quantity,
+          quantityDelta: delta,
+          quantityAfter: nextQty,
+          notes: movementNotes,
+          actor: options?.actor,
+          referenceDate: refDate,
+        })
+      );
+      updatedBatchCount += 1;
+    } else {
+      const trimmedName = (entry.name || "").trim();
+      if (!trimmedName) {
+        return {
+          ok: false,
+          errorCode: "invalid_entry",
+          errorIndex: idx,
+          items: currentItems,
+          movements: currentMovements,
+          importedCount: 0,
+          updatedBatchCount: 0,
+          createdBatchCount: 0,
+          createdProductCount: 0,
+        };
+      }
+
+      const createdItem: HomeInventoryItem = {
+        id: makeInventoryId("inv"),
+        name: trimmedName,
+        ...(entry.categoryId ? { categoryId: entry.categoryId } : {}),
+        ...(entry.categoryName
+          ? { categoryName: entry.categoryName.trim() }
+          : {}),
+        quantity: delta,
+        minQuantity: normalizeMinStockThreshold(entry.minQuantity),
+        unit: normalizeInventoryUnit(entry.unit ?? "pcs"),
+        ...(expDate ? { expirationDate: expDate } : {}),
+        ...(userNote ? { notes: userNote } : {}),
+        ...(sourceExpenseId ? { sourceExpenseId } : {}),
+        ...(sourceMerchant ? { sourceMerchant } : {}),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      workingItems.unshift(createdItem);
+
+      newMovements.push(
+        createMovementRecord({
+          action: "receive",
+          item: createdItem,
+          quantityBefore: 0,
+          quantityDelta: delta,
+          quantityAfter: delta,
+          notes: movementNotes,
+          actor: options?.actor,
+          referenceDate: refDate,
+        })
+      );
+
+      if (entry.mode === "new_batch") {
+        createdBatchCount += 1;
+      } else {
+        createdProductCount += 1;
+      }
+    }
+  }
+
+  const savedItems = saveHomeInventory(workingItems, specificUid);
+  const savedMovements = saveInventoryMovements(
+    [...newMovements.reverse(), ...currentMovements],
+    specificUid
+  );
+
+  return {
+    ok: true,
+    items: savedItems,
+    movements: savedMovements,
+    importedCount: updatedBatchCount + createdBatchCount + createdProductCount,
+    updatedBatchCount,
+    createdBatchCount,
+    createdProductCount,
+  };
+}
+
