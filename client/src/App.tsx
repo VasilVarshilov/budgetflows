@@ -1882,17 +1882,17 @@ const AppContent: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsSupportOpen(true)}
-              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/35 hover:bg-amber-100/80 dark:hover:bg-amber-950/55 border border-amber-200/80 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-amber-600/10 dark:bg-amber-300/10 hover:bg-amber-600/15 dark:hover:bg-amber-300/15 active:bg-amber-600/20 dark:active:bg-amber-300/20 border border-amber-600/25 dark:border-amber-300/30 hover:border-amber-600/45 dark:hover:border-amber-300/50 text-amber-600 dark:text-amber-300 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Coffee className="w-3.5 h-3.5 shrink-0" />
+              <Coffee className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
               <span className="truncate">{t("brand.supportMenu")}</span>
             </button>
             <button
               type="button"
               onClick={handleShareApp}
-              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-sky-50/80 dark:bg-sky-950/35 hover:bg-sky-100/80 dark:hover:bg-sky-950/55 border border-sky-200/80 dark:border-sky-800/60 text-sky-700 dark:text-sky-300 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-sky-600/10 dark:bg-sky-400/10 hover:bg-sky-600/15 dark:hover:bg-sky-400/15 active:bg-sky-600/20 dark:active:bg-sky-400/20 border border-sky-600/25 dark:border-sky-400/35 hover:border-sky-600/45 dark:hover:border-sky-400/55 text-sky-600 dark:text-sky-400 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Share2 className="w-3.5 h-3.5 shrink-0" />
+              <Share2 className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
               <span className="truncate">{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
             </button>
           </div>
@@ -2006,9 +2006,9 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     setIsSupportOpen(true);
                   }}
-                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-amber-50/85 dark:bg-amber-950/35 hover:bg-amber-100/85 dark:hover:bg-amber-950/55 border border-amber-200/80 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
+                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-amber-600/10 dark:bg-amber-300/10 hover:bg-amber-600/15 dark:hover:bg-amber-300/15 active:bg-amber-600/20 dark:active:bg-amber-300/20 border border-amber-600/25 dark:border-amber-300/30 hover:border-amber-600/45 dark:hover:border-amber-300/50 text-amber-600 dark:text-amber-300 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
                 >
-                  <Coffee className="w-4 h-4 shrink-0" />
+                  <Coffee className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-300" />
                   <span className="w-full min-[460px]:w-auto truncate">{t("brand.supportMenu")}</span>
                 </button>
                 <button
@@ -2017,9 +2017,9 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     handleShareApp();
                   }}
-                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-sky-50/85 dark:bg-sky-950/35 hover:bg-sky-100/85 dark:hover:bg-sky-950/55 border border-sky-200/80 dark:border-sky-800/60 text-sky-700 dark:text-sky-300 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
+                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-sky-600/10 dark:bg-sky-400/10 hover:bg-sky-600/15 dark:hover:bg-sky-400/15 active:bg-sky-600/20 dark:active:bg-sky-400/20 border border-sky-600/25 dark:border-sky-400/35 hover:border-sky-600/45 dark:hover:border-sky-400/55 text-sky-600 dark:text-sky-400 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
                 >
-                  <Share2 className="w-4 h-4 shrink-0" />
+                  <Share2 className="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400" />
                   <span className="w-full min-[460px]:w-auto truncate">
                     {shareCopied ? t("header.copiedShort") : t("brand.share")}
                   </span>
