@@ -1870,11 +1870,11 @@ const AppContent: React.FC = () => {
             <span aria-hidden="true">·</span>
             <BrandTagline />
           </div>
-          <div className="grid grid-cols-3 gap-2 w-full sm:w-auto sm:inline-grid text-[11px] sm:text-xs">
+          <div className="flex flex-nowrap items-center justify-center gap-x-4 sm:gap-x-5 text-[11px] min-[390px]:text-xs max-w-full">
             <button
               type="button"
               onClick={() => setIsAboutOpen(true)}
-              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-w-0 inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
             >
               <Info className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
               <span className="truncate">{t("header.aboutApp")}</span>
@@ -1882,7 +1882,7 @@ const AppContent: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsSupportOpen(true)}
-              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-amber-600/10 dark:bg-amber-300/10 hover:bg-amber-600/15 dark:hover:bg-amber-300/15 active:bg-amber-600/20 dark:active:bg-amber-300/20 border border-amber-600/25 dark:border-amber-300/30 hover:border-amber-600/45 dark:hover:border-amber-300/50 text-amber-600 dark:text-amber-300 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-w-0 inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
               <Coffee className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
               <span className="truncate">{t("brand.supportMenu")}</span>
@@ -1890,7 +1890,7 @@ const AppContent: React.FC = () => {
             <button
               type="button"
               onClick={handleShareApp}
-              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-sky-600/10 dark:bg-sky-400/10 hover:bg-sky-600/15 dark:hover:bg-sky-400/15 active:bg-sky-600/20 dark:active:bg-sky-400/20 border border-sky-600/25 dark:border-sky-400/35 hover:border-sky-600/45 dark:hover:border-sky-400/55 text-sky-600 dark:text-sky-400 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="min-w-0 inline-flex items-center gap-1.5 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
               <Share2 className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
               <span className="truncate">{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
@@ -1987,7 +1987,7 @@ const AppContent: React.FC = () => {
               <div
                 role="group"
                 aria-label={t("header.moreTitle")}
-                className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-2 sm:gap-2.5"
+                className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-nowrap items-center justify-center gap-x-3.5 min-[390px]:gap-x-5 text-[11px] min-[390px]:text-xs"
               >
                 <button
                   type="button"
@@ -1995,10 +1995,10 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     setIsAboutOpen(true);
                   }}
-                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
+                  className="min-h-[44px] min-w-0 px-1.5 inline-flex items-center justify-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white active:opacity-75 font-medium transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Info className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" />
-                  <span className="w-full min-[460px]:w-auto truncate">{t("header.aboutApp")}</span>
+                  <Info className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                  <span className="truncate">{t("header.aboutApp")}</span>
                 </button>
                 <button
                   type="button"
@@ -2006,10 +2006,10 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     setIsSupportOpen(true);
                   }}
-                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-amber-600/10 dark:bg-amber-300/10 hover:bg-amber-600/15 dark:hover:bg-amber-300/15 active:bg-amber-600/20 dark:active:bg-amber-300/20 border border-amber-600/25 dark:border-amber-300/30 hover:border-amber-600/45 dark:hover:border-amber-300/50 text-amber-600 dark:text-amber-300 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
+                  className="min-h-[44px] min-w-0 px-1.5 inline-flex items-center justify-center gap-1.5 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 active:opacity-75 font-semibold transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Coffee className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-300" />
-                  <span className="w-full min-[460px]:w-auto truncate">{t("brand.supportMenu")}</span>
+                  <Coffee className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
+                  <span className="truncate">{t("brand.supportMenu")}</span>
                 </button>
                 <button
                   type="button"
@@ -2017,10 +2017,10 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     handleShareApp();
                   }}
-                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-sky-600/10 dark:bg-sky-400/10 hover:bg-sky-600/15 dark:hover:bg-sky-400/15 active:bg-sky-600/20 dark:active:bg-sky-400/20 border border-sky-600/25 dark:border-sky-400/35 hover:border-sky-600/45 dark:hover:border-sky-400/55 text-sky-600 dark:text-sky-400 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
+                  className="min-h-[44px] min-w-0 px-1.5 inline-flex items-center justify-center gap-1.5 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 active:opacity-75 font-semibold transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  <Share2 className="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400" />
-                  <span className="w-full min-[460px]:w-auto truncate">
+                  <Share2 className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                  <span className="truncate">
                     {shareCopied ? t("header.copiedShort") : t("brand.share")}
                   </span>
                 </button>
