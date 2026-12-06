@@ -3,13 +3,11 @@ import {
   AlertTriangle,
   ArrowDownToLine,
   ArrowUpFromLine,
+  Check,
   CheckCircle2,
   ChevronDown,
   Download,
-  FileSpreadsheet,
-  FileText,
   History,
-  Image as ImageIcon,
   Package,
   Pencil,
   Plus,
@@ -51,14 +49,10 @@ import {
   getCategoryBadgeClasses,
   loadStoredInventoryCategories,
 } from "@/utils/categoryStorage";
-import {
-  exportInventoryToExcel,
-  exportInventoryToPng,
-  exportInventoryToTxt,
-} from "@/utils/inventoryExport";
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { CategoryPicker } from "@/components/ui/CategoryPicker";
 import { InventoryItemFormModal } from "./AddToInventoryModal";
+import { InventoryExportModal } from "./InventoryExportModal";
 import { ReceiveStockModal, RemoveStockModal } from "./StockOperationsModal";
 import { translateCategoryName, useI18n } from "@/i18n";
 
@@ -112,8 +106,9 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
   const [pendingDeleteItem, setPendingDeleteItem] =
     useState<HomeInventoryItem | null>(null);
 
-  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
-  const exportMenuRef = useRef<HTMLDivElement | null>(null);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isViewMenuOpen, setIsViewMenuOpen] = useState(false);
+  const viewMenuRef = useRef<HTMLDivElement | null>(null);
 
   const syncAllInventoryState = useCallback(() => {
     const loadedItems = loadHomeInventory();
@@ -163,18 +158,18 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
   }, [syncAllInventoryState]);
 
   useEffect(() => {
-    if (!isExportMenuOpen) return;
+    if (!isViewMenuOpen) return;
     const handlePointerDown = (ev: PointerEvent) => {
       if (
-        exportMenuRef.current &&
+        viewMenuRef.current &&
         ev.target instanceof Node &&
-        !exportMenuRef.current.contains(ev.target)
+        !viewMenuRef.current.contains(ev.target)
       ) {
-        setIsExportMenuOpen(false);
+        setIsViewMenuOpen(false);
       }
     };
     const handleKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") setIsExportMenuOpen(false);
+      if (ev.key === "Escape") setIsViewMenuOpen(false);
     };
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
@@ -182,7 +177,7 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [isExportMenuOpen]);
+  }, [isViewMenuOpen]);
 
   const categoriesById = useMemo(
     () => new Map(categories.map((cat) => [cat.id, cat])),
@@ -357,20 +352,6 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
     onInventoryChanged?.();
   };
 
-  const handleExport = (format: "txt" | "png" | "excel") => {
-    setIsExportMenuOpen(false);
-    const params = {
-      items,
-      movements,
-      categories,
-      language,
-      referenceDate: new Date(),
-    };
-    if (format === "txt") exportInventoryToTxt(params);
-    else if (format === "png") exportInventoryToPng(params);
-    else exportInventoryToExcel(params);
-  };
-
   const renderStockStatus = (
     health: ReturnType<typeof getInventoryItemHealth>
   ) => {
@@ -518,88 +499,151 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
               <span>{t("inventory.manageCategoriesBtn")}</span>
             </button>
 
-            {/* Export Inventory Menu */}
-            <div className="relative" ref={exportMenuRef}>
+            {/* Open Inventory Export Dialog */}
+            <button
+              type="button"
+              onClick={() => setIsExportModalOpen(true)}
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>{t("inventory.exportBtn")}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Sub-Tabs Switcher: Mobile "View" Dropdown + Tablet/Desktop Full-Label Segmented Control */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-slate-100 dark:border-slate-800">
+          {/* Mobile View Selector Dropdown (Option A - full untruncated labels) */}
+          <div className="sm:hidden w-full" ref={viewMenuRef}>
+            <span
+              id="inventory-view-label"
+              className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1"
+            >
+              {t("inventory.viewLabel")}
+            </span>
+            <div className="relative">
               <button
                 type="button"
-                onClick={() => setIsExportMenuOpen((prev) => !prev)}
-                aria-expanded={isExportMenuOpen}
-                aria-haspopup="menu"
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-300 dark:border-slate-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                onClick={() => setIsViewMenuOpen((prev) => !prev)}
+                aria-labelledby="inventory-view-label"
+                aria-expanded={isViewMenuOpen}
+                aria-haspopup="listbox"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm font-bold text-slate-900 dark:text-white flex items-center justify-between gap-2.5 cursor-pointer transition-colors hover:bg-slate-100 dark:hover:bg-slate-700/80"
               >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>{t("inventory.exportBtn")}</span>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="flex items-center gap-2 text-left leading-snug">
+                  {subTab === "inventory" ? (
+                    <Package className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  ) : (
+                    <History className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  )}
+                  <span>
+                    {subTab === "inventory"
+                      ? t("inventory.subTabInventory")
+                      : t("inventory.subTabMovements")}
+                  </span>
+                  <span className="tabular-nums text-xs font-semibold text-slate-500 dark:text-slate-400 shrink-0">
+                    ({subTab === "inventory" ? stats.total : movements.length})
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 text-slate-400 shrink-0 transition-transform duration-150 ${
+                    isViewMenuOpen ? "rotate-180" : ""
+                  }`}
+                  aria-hidden="true"
+                />
               </button>
 
-              {isExportMenuOpen && (
+              {isViewMenuOpen && (
                 <div
-                  role="menu"
-                  className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1.5 z-40"
+                  role="listbox"
+                  aria-labelledby="inventory-view-label"
+                  className="absolute left-0 right-0 mt-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg py-1.5 z-40"
                 >
                   <button
                     type="button"
-                    role="menuitem"
-                    onClick={() => handleExport("txt")}
-                    className="w-full px-3.5 py-2.5 text-left text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    role="option"
+                    aria-selected={subTab === "inventory"}
+                    onClick={() => {
+                      setSubTab("inventory");
+                      setIsViewMenuOpen(false);
+                    }}
+                    className={`w-full min-h-[44px] px-3.5 py-2.5 text-left text-sm font-bold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      subTab === "inventory"
+                        ? "bg-indigo-50/80 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300"
+                        : "text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    }`}
                   >
-                    <FileText className="w-4 h-4 text-slate-500 shrink-0" />
-                    <span>{t("inventory.exportTxt")}</span>
+                    <span className="flex items-center gap-2.5 leading-snug">
+                      <Package className="w-4 h-4 shrink-0" />
+                      <span>{t("inventory.subTabInventory")}</span>
+                      <span className="tabular-nums text-xs opacity-75 shrink-0">
+                        ({stats.total})
+                      </span>
+                    </span>
+                    {subTab === "inventory" && (
+                      <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
                   </button>
+
                   <button
                     type="button"
-                    role="menuitem"
-                    onClick={() => handleExport("png")}
-                    className="w-full px-3.5 py-2.5 text-left text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                    role="option"
+                    aria-selected={subTab === "movements"}
+                    onClick={() => {
+                      setSubTab("movements");
+                      setIsViewMenuOpen(false);
+                    }}
+                    className={`w-full min-h-[44px] px-3.5 py-2.5 text-left text-sm font-bold flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                      subTab === "movements"
+                        ? "bg-indigo-50/80 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300"
+                        : "text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    }`}
                   >
-                    <ImageIcon className="w-4 h-4 text-indigo-500 shrink-0" />
-                    <span>{t("inventory.exportPng")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => handleExport("excel")}
-                    className="w-full px-3.5 py-2.5 text-left text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
-                  >
-                    <FileSpreadsheet className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>{t("inventory.exportExcel")}</span>
+                    <span className="flex items-center gap-2.5 leading-snug">
+                      <History className="w-4 h-4 shrink-0" />
+                      <span>{t("inventory.subTabMovements")}</span>
+                      <span className="tabular-nums text-xs opacity-75 shrink-0">
+                        ({movements.length})
+                      </span>
+                    </span>
+                    {subTab === "movements" && (
+                      <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
               )}
             </div>
           </div>
-        </div>
 
-        {/* Sub-Tabs Switcher + KPI Strip */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1 border-t border-slate-100 dark:border-slate-800">
-          <div className="w-full sm:w-auto max-w-full grid grid-cols-2 sm:inline-flex items-center p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700">
+          {/* Tablet & Desktop Segmented Navigation (full untruncated labels with wrap fallback) */}
+          <div className="hidden sm:inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 max-w-full">
             <button
               type="button"
               onClick={() => setSubTab("inventory")}
-              className={`min-w-0 min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer sm:whitespace-nowrap ${
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                 subTab === "inventory"
                   ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
                   : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <Package className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t("inventory.subTabInventory")}</span>
-              <span className="tabular-nums text-[11px] sm:text-xs opacity-75 shrink-0">
+              <span>{t("inventory.subTabInventory")}</span>
+              <span className="tabular-nums text-xs opacity-75 shrink-0">
                 ({stats.total})
               </span>
             </button>
             <button
               type="button"
               onClick={() => setSubTab("movements")}
-              className={`min-w-0 min-h-[44px] sm:min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer sm:whitespace-nowrap ${
+              className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                 subTab === "movements"
                   ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs"
                   : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
               }`}
             >
               <History className="w-4 h-4 shrink-0" />
-              <span className="truncate">{t("inventory.subTabMovements")}</span>
-              <span className="tabular-nums text-[11px] sm:text-xs opacity-75 shrink-0">
+              <span>{t("inventory.subTabMovements")}</span>
+              <span className="tabular-nums text-xs opacity-75 shrink-0">
                 ({movements.length})
               </span>
             </button>
@@ -1492,6 +1536,15 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
             ? `${t("inventory.deleteDetailPrefix")} ${pendingDeleteItem.name}`
             : undefined
         }
+      />
+
+      {/* Export Modal */}
+      <InventoryExportModal
+        isOpen={isExportModalOpen}
+        onClose={() => setIsExportModalOpen(false)}
+        items={items}
+        movements={movements}
+        categories={categories}
       />
     </div>
   );

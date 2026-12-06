@@ -225,10 +225,134 @@ const DEFAULT_PALETTE = [
   "#a855f7", // violet
 ];
 
-function parseIsoDateLocal(isoDate: string): Date | null {
+export type ExportDateWindowPreset =
+  | "current_month"
+  | "previous_month"
+  | "last_3_months"
+  | "last_6_months"
+  | "last_12_months"
+  | "custom"
+  | "all";
+
+export interface ExportPeriodWindow {
+  preset: ExportDateWindowPreset;
+  startDateKey: string | null; // YYYY-MM-DD inclusive
+  endDateKey: string | null; // YYYY-MM-DD inclusive
+}
+
+export function parseIsoDateLocal(isoDate: string): Date | null {
   const m = (isoDate || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return null;
-  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12, 0, 0);
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const dt = new Date(year, month - 1, day, 12, 0, 0);
+  if (
+    dt.getFullYear() !== year ||
+    dt.getMonth() !== month - 1 ||
+    dt.getDate() !== day
+  ) {
+    return null;
+  }
+  return dt;
+}
+
+export function formatLocalDateKey(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/**
+ * Shared period-window resolver for export modules (Current/Previous month,
+ * Last 3/6/12 months, Custom Range, All Time).
+ */
+export function resolveExportPeriodWindow(params: {
+  preset: ExportDateWindowPreset;
+  customStartDate?: string;
+  customEndDate?: string;
+  referenceDate?: Date;
+}): ExportPeriodWindow {
+  const ref = params.referenceDate ? new Date(params.referenceDate) : new Date();
+  const y = ref.getFullYear();
+  const m = ref.getMonth();
+
+  switch (params.preset) {
+    case "current_month": {
+      const start = new Date(y, m, 1, 12, 0, 0);
+      const end = new Date(y, m + 1, 0, 12, 0, 0);
+      return {
+        preset: params.preset,
+        startDateKey: formatLocalDateKey(start),
+        endDateKey: formatLocalDateKey(end),
+      };
+    }
+    case "previous_month": {
+      const start = new Date(y, m - 1, 1, 12, 0, 0);
+      const end = new Date(y, m, 0, 12, 0, 0);
+      return {
+        preset: params.preset,
+        startDateKey: formatLocalDateKey(start),
+        endDateKey: formatLocalDateKey(end),
+      };
+    }
+    case "last_3_months": {
+      const start = new Date(y, m - 2, 1, 12, 0, 0);
+      const end = new Date(y, m + 1, 0, 12, 0, 0);
+      return {
+        preset: params.preset,
+        startDateKey: formatLocalDateKey(start),
+        endDateKey: formatLocalDateKey(end),
+      };
+    }
+    case "last_6_months": {
+      const start = new Date(y, m - 5, 1, 12, 0, 0);
+      const end = new Date(y, m + 1, 0, 12, 0, 0);
+      return {
+        preset: params.preset,
+        startDateKey: formatLocalDateKey(start),
+        endDateKey: formatLocalDateKey(end),
+      };
+    }
+    case "last_12_months": {
+      const start = new Date(y, m - 11, 1, 12, 0, 0);
+      const end = new Date(y, m + 1, 0, 12, 0, 0);
+      return {
+        preset: params.preset,
+        startDateKey: formatLocalDateKey(start),
+        endDateKey: formatLocalDateKey(end),
+      };
+    }
+    case "custom": {
+      const defaultStart = formatLocalDateKey(new Date(y, m, 1, 12, 0, 0));
+      const defaultEnd = formatLocalDateKey(ref);
+      const parsedStart = parseIsoDateLocal(params.customStartDate || "");
+      const parsedEnd = parseIsoDateLocal(params.customEndDate || "");
+      const sKey = parsedStart ? formatLocalDateKey(parsedStart) : defaultStart;
+      const eKey = parsedEnd ? formatLocalDateKey(parsedEnd) : defaultEnd;
+      if (sKey <= eKey) {
+        return { preset: params.preset, startDateKey: sKey, endDateKey: eKey };
+      }
+      return { preset: params.preset, startDateKey: eKey, endDateKey: sKey };
+    }
+    case "all":
+    default:
+      return {
+        preset: "all",
+        startDateKey: null,
+        endDateKey: null,
+      };
+  }
+}
+
+export function isDateKeyInExportWindow(
+  dateKey: string | null | undefined,
+  window: ExportPeriodWindow
+): boolean {
+  if (!window.startDateKey && !window.endDateKey) return true;
+  if (!dateKey) return false;
+  if (window.startDateKey && dateKey < window.startDateKey) return false;
+  if (window.endDateKey && dateKey > window.endDateKey) return false;
+  return true;
 }
 
 function formatBgTimestamp(d: Date): string {

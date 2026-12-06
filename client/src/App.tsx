@@ -1870,30 +1870,30 @@ const AppContent: React.FC = () => {
             <span aria-hidden="true">·</span>
             <BrandTagline />
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
+          <div className="grid grid-cols-3 gap-2 w-full sm:w-auto sm:inline-grid text-[11px] sm:text-xs">
             <button
               type="button"
               onClick={() => setIsAboutOpen(true)}
-              className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Info className="w-3.5 h-3.5 shrink-0" />
-              <span>{t("header.aboutApp")}</span>
+              <Info className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+              <span className="truncate">{t("header.aboutApp")}</span>
             </button>
             <button
               type="button"
               onClick={() => setIsSupportOpen(true)}
-              className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/35 hover:bg-amber-100/80 dark:hover:bg-amber-950/55 border border-amber-200/80 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Coffee className="w-3.5 h-3.5 shrink-0" />
-              <span>{t("brand.supportMenu")}</span>
+              <span className="truncate">{t("brand.supportMenu")}</span>
             </button>
             <button
               type="button"
               onClick={handleShareApp}
-              className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              className="min-h-[40px] sm:min-h-[36px] min-w-0 w-full px-2 sm:px-3 py-1.5 rounded-xl bg-sky-50/80 dark:bg-sky-950/35 hover:bg-sky-100/80 dark:hover:bg-sky-950/55 border border-sky-200/80 dark:border-sky-800/60 text-sky-700 dark:text-sky-300 font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Share2 className="w-3.5 h-3.5 shrink-0" />
-              <span>{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
+              <span className="truncate">{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
             </button>
           </div>
         </div>
@@ -1984,17 +1984,21 @@ const AppContent: React.FC = () => {
                 })}
               </div>
 
-              <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-slate-500 dark:text-slate-400">
+              <div
+                role="group"
+                aria-label={t("header.moreTitle")}
+                className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800 grid grid-cols-3 gap-2 sm:gap-2.5"
+              >
                 <button
                   type="button"
                   onClick={() => {
                     setIsMobileMoreOpen(false);
                     setIsAboutOpen(true);
                   }}
-                  className="min-h-[44px] px-2.5 inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/75 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
                 >
-                  <Info className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t("header.aboutApp")}</span>
+                  <Info className="w-4 h-4 shrink-0 text-slate-500 dark:text-slate-400" />
+                  <span className="w-full min-[460px]:w-auto truncate">{t("header.aboutApp")}</span>
                 </button>
                 <button
                   type="button"
@@ -2002,10 +2006,10 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     setIsSupportOpen(true);
                   }}
-                  className="min-h-[44px] px-2.5 inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-amber-50/85 dark:bg-amber-950/35 hover:bg-amber-100/85 dark:hover:bg-amber-950/55 border border-amber-200/80 dark:border-amber-800/60 text-amber-700 dark:text-amber-300 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
                 >
-                  <Coffee className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t("brand.supportMenu")}</span>
+                  <Coffee className="w-4 h-4 shrink-0" />
+                  <span className="w-full min-[460px]:w-auto truncate">{t("brand.supportMenu")}</span>
                 </button>
                 <button
                   type="button"
@@ -2013,10 +2017,12 @@ const AppContent: React.FC = () => {
                     setIsMobileMoreOpen(false);
                     handleShareApp();
                   }}
-                  className="min-h-[44px] px-2.5 inline-flex items-center gap-1.5 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  className="min-h-[54px] min-[460px]:min-h-[46px] min-w-0 w-full px-1.5 sm:px-3 py-2 rounded-xl bg-sky-50/85 dark:bg-sky-950/35 hover:bg-sky-100/85 dark:hover:bg-sky-950/55 border border-sky-200/80 dark:border-sky-800/60 text-sky-700 dark:text-sky-300 font-semibold flex flex-col min-[460px]:flex-row items-center justify-center gap-1 min-[460px]:gap-1.5 text-[11px] sm:text-xs leading-tight text-center transition-colors cursor-pointer"
                 >
-                  <Share2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
+                  <Share2 className="w-4 h-4 shrink-0" />
+                  <span className="w-full min-[460px]:w-auto truncate">
+                    {shareCopied ? t("header.copiedShort") : t("brand.share")}
+                  </span>
                 </button>
               </div>
             </div>
