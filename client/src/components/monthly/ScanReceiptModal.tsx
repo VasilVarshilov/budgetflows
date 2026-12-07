@@ -2157,16 +2157,28 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   };
                   return res;
                 })
+                .map((it: ReconcileItemInput) => {
+                  if (it.price < 0 && !/[а-яА-Яa-zA-Z]{2,}/.test(it.name)) {
+                    const pctMatch = it.name.match(/(\d+(?:[.,]\d+)?)\s*%/);
+                    const pctClean = pctMatch
+                      ? ` ${pctMatch[1].replace(/\.00$/, "").replace(/,00$/, "")}%`
+                      : "";
+                    return { ...it, name: `Отстъпка${pctClean}` };
+                  }
+                  return it;
+                })
                 .filter((it: ReconcileItemInput) => {
                   if (it.name.length === 0) return false;
                   if (it.price > 0 || (it.discount ?? 0) > 0) return true;
-                  if (
-                    it.price < 0 &&
-                    /(?:отстъпк|намалени|промо|лоял|бонус|ваучер|купон|корекц|discount|loyalty|promo|coupon|voucher|rebate|reduction|adjustment|credit)/i.test(
-                      it.name
-                    )
-                  ) {
-                    return true;
+                  if (it.price < 0 && it.price > -50000) {
+                    const isPaymentOrTax =
+                      /(?:РЕСТО|ВЪРНАТИ|В\s*БРОЙ|ПЛАТЕНО|ПОС\s*ТЕРМИНАЛ|CHANGE|CASH|PAID|ДДС|VAT|TAX)/i.test(
+                        it.name
+                      ) &&
+                      !/(?:отстъпк|намалени|промо|лоял|бонус|ваучер|купон|корекц|акция|спестен|карта|discount|loyalty|promo|coupon|voucher|rebate|reduction|adjustment|credit|saved|card)/i.test(
+                        it.name
+                      );
+                    return !isPaymentOrTax;
                   }
                   return false;
                 })
@@ -2218,12 +2230,33 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
             localParsed.items,
             Array.isArray(gData.quantityLines) ? gData.quantityLines : []
           ).map(({ unitPrice: _unitPrice, ...rest }) => rest);
-          const discountReconcile = reconcileReceiptLevelDiscounts(
+          const primaryRawTextForDiscount = gData.rawText || ocrRawText;
+          let discountReconcile = reconcileReceiptLevelDiscounts(
             qtyReconciledItems,
             finalTotal,
-            gData.rawText || ocrRawText,
+            primaryRawTextForDiscount,
             resolvedCurrency
           );
+          if (
+            discountReconcile.totalAddedDiscount === 0 &&
+            typeof gData.notesFormatted === "string" &&
+            gData.notesFormatted.trim().length > 0
+          ) {
+            const notesNegativeLines = gData.notesFormatted
+              .split(/\r?\n/)
+              .filter((ln: string) =>
+                /(?:^|[\s:=($€£])[−–—-]\s*(?:[$€£]|EUR|BGN)?\s*\d+[.,]\d{2}|\d+[.,]\d{2}\s*[−–—-]/.test(ln)
+              )
+              .join("\n");
+            if (notesNegativeLines) {
+              discountReconcile = reconcileReceiptLevelDiscounts(
+                qtyReconciledItems,
+                finalTotal,
+                notesNegativeLines,
+                resolvedCurrency
+              );
+            }
+          }
           const resolvedItems: ReceiptItemDetail[] = discountReconcile.items;
           const totalAttachedDisc = parseFloat(
             resolvedItems.reduce((s, it) => s + (it.discount || 0), 0).toFixed(2)

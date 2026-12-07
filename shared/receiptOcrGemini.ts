@@ -850,16 +850,28 @@ export async function analyzeReceiptWithGemini(input: {
                   }
                   return item;
                 })
+                .map((it: GeminiReceiptItem) => {
+                  if (it.price < 0 && !/[а-яА-Яa-zA-Z]{2,}/.test(it.name)) {
+                    const pctMatch = it.name.match(/(\d+(?:[.,]\d+)?)\s*%/);
+                    const pctClean = pctMatch
+                      ? ` ${pctMatch[1].replace(/\.00$/, "").replace(/,00$/, "")}%`
+                      : "";
+                    return { ...it, name: `Отстъпка${pctClean}` };
+                  }
+                  return it;
+                })
                 .filter((it: GeminiReceiptItem) => {
                   if (it.name.length === 0) return false;
                   if (it.price > 0 || (it.originalPrice ?? 0) > 0) return true;
-                  if (
-                    it.price < 0 &&
-                    /(?:отстъпк|намалени|промо|лоял|бонус|ваучер|купон|корекц|discount|loyalty|promo|coupon|voucher|rebate|reduction|adjustment|credit)/i.test(
-                      it.name
-                    )
-                  ) {
-                    return true;
+                  if (it.price < 0 && it.price > -50000) {
+                    const isPaymentOrTax =
+                      /(?:РЕСТО|ВЪРНАТИ|В\s*БРОЙ|ПЛАТЕНО|ПОС\s*ТЕРМИНАЛ|CHANGE|CASH|PAID|ДДС|VAT|TAX)/i.test(
+                        it.name
+                      ) &&
+                      !/(?:отстъпк|намалени|промо|лоял|бонус|ваучер|купон|корекц|акция|спестен|карта|discount|loyalty|promo|coupon|voucher|rebate|reduction|adjustment|credit|saved|card)/i.test(
+                        it.name
+                      );
+                    return !isPaymentOrTax;
                   }
                   return false;
                 })
