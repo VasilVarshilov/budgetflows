@@ -1899,9 +1899,9 @@ export function extractItems(
       }
       const cyrCleaned = toCyrillicMatchForm(cleaned);
       const packAndMeasureRe =
-        /^(?:(?:кутия|кут\.?|опаковка|опак\.?|пакет|буркан|бутилка|бут\.?|кен|флакон|туба|тарелка|плик|торба|кашон|стик|box|pack|bottle|jar|can|tray|bag)\s+)*\d+(?:[.,]\d+)?\s*(?:гр\.?|г\.?|кг\.?|мл\.?|л\.?|см\.?|мм\.?|бр\.?|шт\.?|оп\.?|g|gr|kg|ml|l|pcs|cm|mm)(?:\s+(?:кутия|опаковка|пакет|буркан|бутилка|кен|тарелка|box|pack|bottle|can))?$/i;
+        /^(?:[вВ]\s+)?(?:(?:кутия|кут\.|кут\s|опаковка|опак\.|опак\s|пакет|буркан|бутилка|бут\.|бут\s|кен|флакон|туба|тарелка|плик|торба|кашон|стик|box|pack|bottle|jar|can|tray|bag)\s*)*\d+(?:[.,]\d+)?\s*(?:гр\.?|г\.?|кг\.?|мл\.?|л\.?|см\.?|мм\.?|бр\.?|шт\.?|оп\.?|g|gr|kg|ml|l|pcs|cm|mm)(?:\s+(?:кутия|опаковка|пакет|буркан|бутилка|кен|тарелка|box|pack|bottle|can))?$/i;
       const standalonePackWordRe =
-        /^(?:кутия|опаковка|тарелка|буркан|бутилка)$/i;
+        /^(?:[вВ]\s+)?(?:кутия|опаковка|тарелка|буркан|бутилка)$/i;
       return packAndMeasureRe.test(cyrCleaned) || packAndMeasureRe.test(cleaned) || standalonePackWordRe.test(cyrCleaned);
     };
 

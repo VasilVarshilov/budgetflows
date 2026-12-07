@@ -197,7 +197,7 @@ export function parseGeminiNum(val: unknown): number {
 }
 
 const PURE_PACKAGING_CONTINUATION_RE =
-  /^(?:кутия|опаковка|пакет|буркан|бутилка|кен|флакон|туба|тарелка|плик|торба|box|pack|bottle|jar|can|tray|bag)?\s*\d+(?:[.,]\d+)?\s*(?:гр\.?|г\.?|кг\.?|мл\.?|л\.?|бр\.?|шт\.?|см\.?|мм\.?|g|gr|kg|ml|l|pcs)\s*$/i;
+  /^(?:[вВ]\s+)?(?:(?:кутия|кут\.|опаковка|опак\.|пакет|буркан|бутилка|бут\.|кен|флакон|туба|тарелка|плик|торба|box|pack|bottle|jar|can|tray|bag)\s*)*\d+(?:[.,]\d+)?\s*(?:гр\.?|г\.?|кг\.?|мл\.?|л\.?|бр\.?|шт\.?|см\.?|мм\.?|g|gr|kg|ml|l|pcs)\s*$/i;
 
 export function deduplicateReceiptContinuationItems<
   T extends { name: string; price: number; originalPrice?: number; finalPrice?: number }

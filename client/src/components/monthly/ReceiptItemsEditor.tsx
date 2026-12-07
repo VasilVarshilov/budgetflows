@@ -699,7 +699,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
             : t("expenses.emptyManualItemsHint")}
         </div>
       ) : (
-        <div className="space-y-1.5 max-h-72 overflow-y-auto pr-0.5">
+        <div className="space-y-1.5 max-h-80 sm:max-h-96 overflow-y-auto pr-0.5">
           {items.map((item, idx) => {
             const isChecked = !isScanReview || activeSelected.has(idx);
             const isEditing = editingItemIndex === idx;
@@ -812,7 +812,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
             return (
               <div
                 key={`${idx}-${item.name}`}
-                className={`min-h-[46px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-all ${
+                className={`min-h-[46px] flex items-start justify-between gap-2 px-3 py-2 rounded-xl border transition-all ${
                   !isChecked
                     ? "bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 opacity-75 hover:opacity-100"
                     : isNegDiscount
@@ -834,12 +834,12 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                     />
                     <div className="min-w-0 flex-1">
                       <span
-                        className={`block text-xs sm:text-sm font-semibold truncate ${
+                        className={`block text-xs sm:text-sm font-semibold whitespace-normal break-words leading-snug ${
                           !isChecked ? "line-through" : ""
                         }`}
                       >
                         {isTip ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-xs font-bold">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-xs font-bold whitespace-normal break-words max-w-full">
                             <span aria-hidden="true">💰</span>
                             <span>
                               {language === "bg"
@@ -848,7 +848,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                             </span>
                           </span>
                         ) : isNegDiscount ? (
-                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/55 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 text-xs font-bold">
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/55 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 text-xs font-bold whitespace-normal break-words max-w-full">
                             <span aria-hidden="true">🏷</span>
                             <span>
                               {item.quantity && item.quantity > 1
@@ -886,10 +886,10 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                     </div>
                   </label>
                 ) : (
-                  <div className="min-w-0 flex-1">
-                    <span className="block text-xs sm:text-sm font-semibold truncate">
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <span className="block text-xs sm:text-sm font-semibold whitespace-normal break-words leading-snug">
                       {isTip ? (
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-xs font-bold">
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700 text-xs font-bold whitespace-normal break-words max-w-full">
                           <span aria-hidden="true">💰</span>
                           <span>
                             {language === "bg"
@@ -898,7 +898,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                           </span>
                         </span>
                       ) : isNegDiscount ? (
-                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/55 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 text-xs font-bold">
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/55 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 text-xs font-bold whitespace-normal break-words max-w-full">
                           <span aria-hidden="true">🏷</span>
                           <span>
                             {item.quantity && item.quantity > 1
