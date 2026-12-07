@@ -196,6 +196,79 @@ export function parseGeminiNum(val: unknown): number {
   return 0;
 }
 
+const PURE_PACKAGING_CONTINUATION_RE =
+  /^(?:кутия|опаковка|пакет|буркан|бутилка|кен|флакон|туба|тарелка|плик|торба|box|pack|bottle|jar|can|tray|bag)?\s*\d+(?:[.,]\d+)?\s*(?:гр\.?|г\.?|кг\.?|мл\.?|л\.?|бр\.?|шт\.?|см\.?|мм\.?|g|gr|kg|ml|l|pcs)\s*$/i;
+
+export function deduplicateReceiptContinuationItems<
+  T extends { name: string; price: number; originalPrice?: number; finalPrice?: number }
+>(items: T[], receiptTotal?: number): T[] {
+  if (!Array.isArray(items) || items.length < 2) return items;
+
+  const normText = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const out: T[] = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const curr = items[i];
+    const prev = out[out.length - 1];
+    if (!prev || curr.price < 0) {
+      out.push(curr);
+      continue;
+    }
+
+    const prevNorm = normText(prev.name);
+    const currNorm = normText(curr.name);
+    const prevEff = Number(prev.finalPrice ?? prev.price) || 0;
+    const currEff = Number(curr.finalPrice ?? curr.price) || 0;
+    const isStrictSuffix =
+      currNorm.length >= 3 &&
+      prevNorm.length > currNorm.length &&
+      prevNorm.endsWith(` ${currNorm}`);
+    const isPurePack = PURE_PACKAGING_CONTINUATION_RE.test(currNorm);
+
+    if (isStrictSuffix) {
+      if (currEff <= 0) {
+        continue;
+      }
+      if (prevEff <= 0 && currEff > 0) {
+        prev.price = curr.price;
+        if (curr.finalPrice !== undefined) prev.finalPrice = curr.finalPrice;
+        if (curr.originalPrice !== undefined) prev.originalPrice = curr.originalPrice;
+        continue;
+      }
+      if (Math.abs(currEff - prevEff) <= 0.02) {
+        if (receiptTotal && receiptTotal > 0) {
+          const currentSum = out.reduce((s, x) => s + (Number(x.finalPrice ?? x.price) || 0), 0) +
+            items.slice(i).reduce((s, x) => s + (Number(x.finalPrice ?? x.price) || 0), 0);
+          const withoutCurrSum = currentSum - currEff;
+          if (Math.abs(withoutCurrSum - receiptTotal) + 0.01 < Math.abs(currentSum - receiptTotal)) {
+            continue;
+          }
+        } else {
+          continue;
+        }
+      }
+    } else if (isPurePack && !prevNorm.includes(currNorm)) {
+      if (currEff <= 0) {
+        prev.name = `${prev.name.trim()} ${curr.name.trim()}`;
+        continue;
+      }
+      if (Math.abs(currEff - prevEff) <= 0.02 && receiptTotal && receiptTotal > 0) {
+        const currentSum = out.reduce((s, x) => s + (Number(x.finalPrice ?? x.price) || 0), 0) +
+          items.slice(i).reduce((s, x) => s + (Number(x.finalPrice ?? x.price) || 0), 0);
+        const withoutCurrSum = currentSum - currEff;
+        if (Math.abs(withoutCurrSum - receiptTotal) + 0.01 < Math.abs(currentSum - receiptTotal)) {
+          prev.name = `${prev.name.trim()} ${curr.name.trim()}`;
+          continue;
+        }
+      }
+    }
+
+    out.push(curr);
+  }
+
+  return out;
+}
+
 export function buildBulgarianReceiptPrompt(ocrText?: string): string {
   return `Analyze this receipt (primarily Bulgarian supermarket receipts in Cyrillic/Latin: Lidl, Billa, Kaufland, Fantastico, T Market, Metro, or English receipts). Return ONLY a valid JSON object matching this exact schema:
 {
@@ -207,10 +280,10 @@ export function buildBulgarianReceiptPrompt(ocrText?: string): string {
   "currency": "€",
   "suggestedCategory": "One of: храна, ресторант, гориво, кино, козметика, аптека, кола, дрехи, фризьор, домашни любимци, почистване, други",
   "items": [
-    { "name": "Readable Item Name", "price": 2.04, "quantity": 1, "unitPrice": 2.04, "originalPrice": 3.06, "discount": 1.02, "finalPrice": 2.04, "discountLabel": "Lidl Plus" }
+    { "name": "FULL PRINTED PRODUCT NAME", "price": 2.04, "quantity": 1, "unitPrice": 2.04, "originalPrice": 3.06, "discount": 1.02, "finalPrice": 2.04, "discountLabel": "Lidl Plus" }
   ],
   "quantityLines": ["4.000 x 0.15", "3.000 x 0.79"],
-  "notesFormatted": "2 x Coca Cola - €4.80\\n1 x Снакс с фъстъци - €2.04 (ориг. €3.06, -€1.02 Lidl Plus)"
+  "notesFormatted": "2 x Coca Cola - €4.80\n1 x Снакс с фъстъци - €2.04 (ориг. €3.06, -€1.02 Lidl Plus)"
 }
 Important rules for Bulgarian & international receipts (especially long 15-30 item supermarket receipts):
 - "merchantName": Extract ONLY the store/restaurant/brand name. IGNORE EIK/BULSTAT (ЕИК, БУЛСТАТ), VAT numbers (BG...), fiscal device IDs (ФУ, ФП, УНП, КАСА), and street addresses (гр., ул., бул.).
@@ -219,7 +292,7 @@ Important rules for Bulgarian & international receipts (especially long 15-30 it
 - "totalAmount": MUST be the final amount paid in the receipt's primary currency (ОБЩО, ОБЩА СУМА, КРАЙНА СУМА, ЗА ПЛАЩАНЕ, СУМА ЗА ПЛАЩАНЕ, TOTAL, GRAND TOTAL). NEVER pick VAT (ДДС), discount (ОТСТЪПКА), subtotal (МЕЖДИННА СУМА), or change (РЕСТО).
 - "expectedItemsCount": Integer count if printed on receipt (e.g. "17 АРТИКУЛА", "ITEMS SOLD: 17"), otherwise null.
 - "currency": Bulgaria uses the Euro (€, EUR). Always return "€" for Bulgarian receipts (including dual-display receipts), or "$" / "£" only if explicitly printed in USD or GBP. Never return "лв." or "BGN", and never convert prices — extract the exact EUR printed values.
-- "items": CRITICAL — Do NOT truncate, sample, or skip any purchased items. Extract EVERY single item line from top to bottom until Subtotal/Total/VAT/Payment! On a 17-item receipt, return all 17 items so the sum of item "price" matches totalAmount. Fix garbled Cyrillic/Latin OCR letters using the receipt image and raw OCR text (e.g. ПРЯСНО МЛЯКО, ХЛЯБ БЯЛ, СИРЕНЕ, ДОМАТИ), merge multi-line wrapped product names into one readable item name, extract exact integer quantity ("quantity": 2 for "2 x Coca Cola" or "2 x 2.40  4.80"; default 1), optional "unitPrice" when printed (e.g. 0.15 for "4.000 x 0.15"), and the final line price ("price").
+- "items": CRITICAL — Do NOT truncate, sample, or skip any purchased items. Extract EVERY single item line from top to bottom until Subtotal/Total/VAT/Payment! On a 17-item receipt, return all 17 items so the sum of item "price" matches totalAmount. Preserve the FULL original printed product wording, abbreviations, packaging, and sizes (e.g. "ЛЕКСИ ЧАНТА 40/60 НО", "КОКА КОЛА ГАЗ.НАПИТК", "БАГЕТА ЧЕРНА С ЛУК") — do NOT shorten or paraphrase names, only fix obvious garbled Cyrillic/Latin OCR letters. Whenever a product name wraps across 2+ lines (e.g. line 1 "ПИЛЕШКИ ХАПКИ В СЛАД" followed by line 2 "КУТИЯ 500ГР", or "ФИШ ЕКСПРЕС САЛАТА Т" + "КУТИЯ 500ГР", or "МАСЛИНИ УСЛУ В КУТИЯ" + "250ГР"), merge ALL continuation lines into ONE single item name ("ПИЛЕШКИ ХАПКИ В СЛАД КУТИЯ 500ГР") and NEVER emit a continuation/packaging/weight line (like "КУТИЯ 500ГР" or "250ГР") as a separate item! Extract exact integer quantity ("quantity": 2 for "2 x Coca Cola" or "2 x 2.40  4.80"; default 1), optional "unitPrice" when printed (e.g. 0.15 for "4.000 x 0.15"), and the final line price ("price").
   * GENERIC QUANTITY CALCULATION & PRICE-LOCK RULE (CRITICAL): Different stores place standalone calculation rows "QTY x UNIT_PRICE" (e.g. "4.000 x 0.15", "3.000 x 0.79", "2 x 0.40") either BEFORE (above) or AFTER (below) the product they belong to. NEVER guess by fixed direction ("always previous" or "always next") and NEVER move or swap product line totals ("price") between adjacent items! Keep every product's printed line total strictly paired with its own product name. For every standalone "QTY x UNIT_PRICE" row:
       1) Compute EXPECTED_TOTAL = QTY * UNIT_PRICE.
       2) Inspect nearby products (both above and below) and assign "quantity" and "unitPrice" ONLY to the product whose printed total (or pre-discount originalPrice) equals EXPECTED_TOTAL (within ±0.02).
@@ -877,6 +950,12 @@ export async function analyzeReceiptWithGemini(input: {
                 })
             : [];
 
+          const parsedReceiptTotal = parseFloat(parseGeminiNum(parsedData?.totalAmount).toFixed(2));
+          const deduplicatedItems = deduplicateReceiptContinuationItems(
+            normalizedItems,
+            parsedReceiptTotal > 0 ? parsedReceiptTotal : undefined
+          );
+
           const normalizedQuantityLines: string[] = Array.isArray(parsedData?.quantityLines)
             ? parsedData.quantityLines
                 .map((q: unknown) => (typeof q === "string" ? q.trim() : ""))
@@ -894,7 +973,7 @@ export async function analyzeReceiptWithGemini(input: {
                 : "",
             date:
               typeof parsedData?.date === "string" ? parsedData.date.trim() : "",
-            totalAmount: parseFloat(parseGeminiNum(parsedData?.totalAmount).toFixed(2)),
+            totalAmount: parsedReceiptTotal,
             expectedItemsCount:
               typeof parsedData?.expectedItemsCount === "number" &&
               Number.isFinite(parsedData.expectedItemsCount)
@@ -908,7 +987,7 @@ export async function analyzeReceiptWithGemini(input: {
               typeof parsedData?.suggestedCategory === "string"
                 ? parsedData.suggestedCategory.trim()
                 : "",
-            items: normalizedItems,
+            items: deduplicatedItems,
             ...(normalizedQuantityLines.length > 0
               ? { quantityLines: normalizedQuantityLines }
               : {}),

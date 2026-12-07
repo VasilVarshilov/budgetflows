@@ -1487,9 +1487,20 @@ function extractTrailingItemPrice(
     /(?:EUR|BGN|USD|GBP|[$€£])?\s*(\d{1,5}[.,]\d{2})(?!\s*%)\s*(?:лв\.?|BGN|EUR|USD|GBP|€|\$|£)?\s*(?:[([]?\s*[*#]?\s*(?!(?:лв|бр|кг|гр|мл|шт|pcs|kg|gr|ml)(?:\s|$|\.|[)\]]))[АБВГДЕабвгдеA-DSR685](?:[brбв685])?\s*[)\]]?)?\s*[-.,|*_~/'"]*$/i
   );
   if (singleMatch && singleMatch.index !== undefined) {
-    // Reject if preceded immediately by a minus sign (discount row handled separately)
+    // Reject if preceded by a minus sign (discount row handled separately),
+    // EXCEPT dash-separated product prices like "ПИЛЕШКИ ХАПКИ - 5.60 Б"
     const beforeChar = singleMatch.index > 0 ? line[singleMatch.index - 1] : "";
-    if (beforeChar === "-") return null;
+    if (beforeChar === "-") {
+      const beforeMinus = line.slice(0, singleMatch.index - 1);
+      const digitStartOffset = singleMatch[0].indexOf(singleMatch[1]);
+      const isSpacedDashAfterProduct =
+        /\s$/.test(beforeMinus) &&
+        digitStartOffset > 0 &&
+        /^\s/.test(singleMatch[0]) &&
+        /[а-яА-Яa-zA-Z]{2,}/.test(beforeMinus) &&
+        !hasReceiptDiscountKeyword(line);
+      if (!isSpacedDashAfterProduct) return null;
+    }
     // Reject trailing minus right after the matched price digits (e.g. "1,02-" or "1,02 - Б")
     const afterDigits = line.slice(singleMatch.index + singleMatch[0].indexOf(singleMatch[1]) + singleMatch[1].length);
     if (/^\s*(?:€|EUR|лв\.?|BGN)?\s*-/.test(afterDigits)) return null;
@@ -1497,7 +1508,7 @@ function extractTrailingItemPrice(
     if (price && price > 0 && price < 50000) {
       return {
         price,
-        cleanPrefix: line.slice(0, singleMatch.index).trim(),
+        cleanPrefix: line.slice(0, singleMatch.index).replace(/\s*-\s*$/, "").trim(),
       };
     }
   }
@@ -1570,12 +1581,18 @@ function extractDiscountAmount(line: string, preferredCurrency: string = "€"):
   const dualDiscMatch = noPctLine.match(
     /(\(?\s*-?\s*(?:EUR|BGN|[$€£])?\s*-?\s*\d{1,4}[.,]\d{2}\s*-?\s*(?:EUR|BGN|€|лв\.?)?\s*\)?)\s*(?:[/|=]|или|\s)\s*(\(?\s*-?\s*(?:EUR|BGN|[$€£])?\s*-?\s*\d{1,4}[.,]\d{2}\s*-?\s*(?:EUR|BGN|€|лв\.?)?\s*\)?)\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*[.\-*_|~'"\s]*$/i
   );
-  const hasExplicitMinus = /(?:^|[\s:=($€£])-\s*(?:[$€£]\s*)?\d{1,4}[.,]\d{2}|\d{1,4}[.,]\d{2}\s*-/.test(noPctLine);
+  const hasExplicitMinus =
+    /(?:^\s*-\s*(?:[$€£]\s*)?\d{1,4}[.,]\d{2}|(?:^|[\s:=($€£])(?:[$€£]\s*-\s*|-\s*[$€£]\s*|-(?=\d)|[:=]\s*-\s*(?:[$€£]\s*)?)\d{1,4}[.,]\d{2}|\(\s*-\s*(?:[$€£]\s*)?\d{1,4}[.,]\d{2}|\d{1,4}[.,]\d{2}\s*-)/.test(
+      noPctLine
+    );
   const hasDiscountKeyword =
     /(?:ОТСТЪПК[АИ]?|ОТСТ\.|НАМАЛЕНИ[ЕЯ]|СПЕСТЕН[ИО]?|ПРОМО(?:ЦИЯ)?|ЛОЯЛН[АИ]|КЛУБН[АИ]|БОНУС|ВАУЧЕР|КУПОН|КОРЕКЦИЯ|LIDL\s*PLUS|КАУФЛАНД\s*КАРТ|BILLA\s*CARD|КАРТА\s*(?:КЛИЕНТ|ЛОЯЛ|БОНУС))/.test(cyr) ||
     /(?:DISCOUNT|SAVED|SAVINGS|PROMO(?:TION)?|LOYALTY|COUPON|VOUCHER|REBATE|REDUCTION|DEDUCTION|ADJUSTMENT|LIDL\s*PLUS|KAUFLAND\s*CARD|BILLA\s*CARD)/.test(lat);
+  const hasAnyExplicitOrKeywordMinus =
+    hasExplicitMinus ||
+    (hasDiscountKeyword && /(?:^|[\s:=($€£])-\s*(?:[$€£]\s*)?\d{1,4}[.,]\d{2}/.test(noPctLine));
 
-  if (dualDiscMatch && (hasExplicitMinus || hasDiscountKeyword)) {
+  if (dualDiscMatch && (hasAnyExplicitOrKeywordMinus || hasDiscountKeyword)) {
     const pA = parsePrice(dualDiscMatch[1].replace(/[-()]/g, ""));
     const pB = parsePrice(dualDiscMatch[2].replace(/[-()]/g, ""));
     if (pA && pB && (Math.abs(pA / pB - 1.95583) < 0.05 || Math.abs(pB / pA - 1.95583) < 0.05)) {
@@ -1598,9 +1615,12 @@ function extractDiscountAmount(line: string, preferredCurrency: string = "€"):
   }
 
   // Leading minus ("-1.02", "- 0,84 €", "€-1.02", "-€0.24", "Отстъпка: -0.24 *")
-  const leadingMinusMatch = noPctLine.match(
-    /(?:^|[\s:=($€£])(?:[$€£]\s*-\s*|-\s*(?:[$€£]\s*)?)(\d{1,4}[.,]\d{2})(?:\s*(?:€|EUR|лв\.?|BGN))?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*[).*_|~'"\s]*$/i
-  );
+  // Avoid false positives on product lines like "ПИЛЕШКИ ХАПКИ - 5.60 Б" when no discount keyword is present.
+  const leadingMinusMatch = hasAnyExplicitOrKeywordMinus
+    ? noPctLine.match(
+        /(?:^|[\s:=($€£])(?:[$€£]\s*-\s*|-\s*(?:[$€£]\s*)?)(\d{1,4}[.,]\d{2})(?:\s*(?:€|EUR|лв\.?|BGN))?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*[).*_|~'"\s]*$/i
+      )
+    : null;
   if (leadingMinusMatch) {
     const val = parsePrice(leadingMinusMatch[1]);
     if (val && val > 0) return val;
@@ -1616,7 +1636,7 @@ function extractDiscountAmount(line: string, preferredCurrency: string = "€"):
   }
 
   // Fallback explicit negative anywhere on line (e.g. merged columns "МЕЖДИННА СУМА 16.77 Отстъпка -0.24")
-  if (hasExplicitMinus) {
+  if (hasAnyExplicitOrKeywordMinus) {
     const negTokenMatch =
       noPctLine.match(/(?:^|[\s:=($€£])(?:[$€£]\s*-\s*|-\s*(?:[$€£]\s*)?)(\d{1,4}[.,]\d{2})(?=$|[\s€$£),.*_|~'"АБВГДЕабвгдеA-Z]|EUR|BGN|лв)/i) ||
       noPctLine.match(/(\d{1,4}[.,]\d{2})\s*-(?=$|[\s€$£),.*_|~'"АБВГДЕабвгдеA-Z]|EUR|BGN|лв)/i);
@@ -1862,6 +1882,64 @@ export function extractItems(
       continue;
     }
 
+    const isPurePackagingOrWeightContinuation = (candidate: string): boolean => {
+      const cleaned = candidate.replace(/[.\-_=~*:\s]+$/, "").replace(/\s+/g, " ").trim();
+      if (!cleaned || cleaned.length > 35) return false;
+      if (
+        isTotalsOrPaymentBoundaryLine(cleaned) ||
+        isNonItemSummaryOrMetaLine(cleaned) ||
+        isReceiptHeaderLineForItems(cleaned, preferredCurrency) ||
+        extractTrailingItemPrice(cleaned, preferredCurrency) ||
+        standalonePriceLineRegex.test(cleaned) ||
+        qtyCalculationOnlyRegex.test(cleaned) ||
+        qtyCalculationWithTotalRegex.test(cleaned) ||
+        extractDiscountAmount(cleaned, preferredCurrency) > 0
+      ) {
+        return false;
+      }
+      const cyrCleaned = toCyrillicMatchForm(cleaned);
+      const packAndMeasureRe =
+        /^(?:(?:кутия|кут\.?|опаковка|опак\.?|пакет|буркан|бутилка|бут\.?|кен|флакон|туба|тарелка|плик|торба|кашон|стик|box|pack|bottle|jar|can|tray|bag)\s+)*\d+(?:[.,]\d+)?\s*(?:гр\.?|г\.?|кг\.?|мл\.?|л\.?|см\.?|мм\.?|бр\.?|шт\.?|оп\.?|g|gr|kg|ml|l|pcs|cm|mm)(?:\s+(?:кутия|опаковка|пакет|буркан|бутилка|кен|тарелка|box|pack|bottle|can))?$/i;
+      const standalonePackWordRe =
+        /^(?:кутия|опаковка|тарелка|буркан|бутилка)$/i;
+      return packAndMeasureRe.test(cyrCleaned) || packAndMeasureRe.test(cleaned) || standalonePackWordRe.test(cyrCleaned);
+    };
+
+    // 0.5 Attach wrapped unpriced packaging/weight continuation line backward onto the preceding priced item
+    //     e.g. "ПИЛЕШКИ ХАПКИ В СЛАД  5.60 Б" followed by unpriced "КУТИЯ 500ГР" or "250ГР"
+    if (
+      pendingNameBuffer.length === 0 &&
+      items.length > 0 &&
+      lastItemEligibleForDiscount &&
+      isPurePackagingOrWeightContinuation(line)
+    ) {
+      let nextIdx = i + 1;
+      while (
+        nextIdx < lines.length &&
+        (/^\d{8,14}$/.test(lines[nextIdx].trim()) || isSeparatorOrHeaderNoise(lines[nextIdx]))
+      ) {
+        nextIdx++;
+      }
+      const nextLine = nextIdx < lines.length ? lines[nextIdx] : "";
+      const nextFollowsWithPriceForThisLine =
+        Boolean(nextLine) &&
+        (standalonePriceLineRegex.test(nextLine) || qtyCalculationWithTotalRegex.test(nextLine));
+      if (!nextFollowsWithPriceForThisLine) {
+        const prevItem = items[items.length - 1];
+        const repairedCont = repairCyrillicWordTokens(line.replace(/[.\-_=~*:\s]+$/, "").trim(), true)
+          .replace(/\s+/g, " ")
+          .trim();
+        const prevLetters = prevItem.name.replace(/[^а-яА-Яa-zA-Z]/g, "");
+        const prevHasLower = /[а-яa-z]/.test(prevLetters.slice(1));
+        const contFormatted = prevHasLower ? repairedCont.toLowerCase() : repairedCont;
+        if (contFormatted && !prevItem.name.toLowerCase().endsWith(contFormatted.toLowerCase())) {
+          prevItem.name = `${prevItem.name.trim()} ${contFormatted}`;
+        }
+        consumedLineIndices.add(i);
+        continue;
+      }
+    }
+
     // 1. Two/Three-line Pattern A:
     //    Line(s) in buffer: "ПИЛЕШКО ФИЛЕ ОХЛАДЕНО" + "ТАРЕЛКА 650Г"
     //    Line i           : "2 x 2.40            €4.80" or "2 x 1.20 € = 2.40 Б"
@@ -2023,10 +2101,12 @@ export function extractItems(
           const nextPriceInfo = extractTrailingItemPrice(candidateLine, preferredCurrency);
           if (nextPriceInfo) {
             const nextHasOwnName = /[а-яА-Яa-zA-Z]{2,}/.test(nextPriceInfo.cleanPrefix);
+            const includeBufferedPrefix =
+              Boolean(bufferedPrefixText) && (!nextHasOwnName || upcomingCandidates.length === 0);
             const rawName = (
-              nextHasOwnName
-                ? nextPriceInfo.cleanPrefix
-                : `${bufferedPrefixText ? bufferedPrefixText + " " : ""}${nextPriceInfo.cleanPrefix}`
+              includeBufferedPrefix
+                ? `${bufferedPrefixText} ${nextPriceInfo.cleanPrefix}`
+                : nextPriceInfo.cleanPrefix
             )
               .replace(/[.\-_=~*:\s]+$/, "")
               .trim();
@@ -2074,7 +2154,9 @@ export function extractItems(
                 : null;
               const followPrefix = followTrailing ? followTrailing.cleanPrefix : "";
               if (followPrice && followPrice > 0 && followPrice < 50000) {
-                const rawName = `${candidateLine}${followPrefix ? " " + followPrefix : ""}`
+                const leadPrefix =
+                  bufferedPrefixText && upcomingCandidates.length === 0 ? `${bufferedPrefixText} ` : "";
+                const rawName = `${leadPrefix}${candidateLine}${followPrefix ? " " + followPrefix : ""}`
                   .replace(/[.\-_=~*:\s]+$/, "")
                   .trim();
                 const name = formatReadableItemName(rawName);
@@ -2117,7 +2199,9 @@ export function extractItems(
                     : null;
                   const thirdPrefix = thirdTrailing ? thirdTrailing.cleanPrefix : "";
                   if (thirdPrice && thirdPrice > 0 && thirdPrice < 50000) {
-                    const rawName = `${candidateLine} ${followingLine}${thirdPrefix ? " " + thirdPrefix : ""}`
+                    const leadPrefix =
+                      bufferedPrefixText && upcomingCandidates.length === 0 ? `${bufferedPrefixText} ` : "";
+                    const rawName = `${leadPrefix}${candidateLine} ${followingLine}${thirdPrefix ? " " + thirdPrefix : ""}`
                       .replace(/[.\-_=~*:\s]+$/, "")
                       .trim();
                     const name = formatReadableItemName(rawName);
@@ -2324,12 +2408,36 @@ export function extractItems(
                   standalonePriceLineRegex.test(lines[afterNameIdx]);
 
                 if (!afterHasOwnPrice) {
+                  let combinedNameSource = nextNameLine;
+                  let consumedAfterIdx: number | null = null;
+                  if (
+                    afterNameIdx < lines.length &&
+                    isPurePackagingOrWeightContinuation(lines[afterNameIdx])
+                  ) {
+                    let thirdIdx = afterNameIdx + 1;
+                    while (
+                      thirdIdx < lines.length &&
+                      (/^\d{8,14}$/.test(lines[thirdIdx].trim()) ||
+                        isSeparatorOrHeaderNoise(lines[thirdIdx]))
+                    ) {
+                      thirdIdx++;
+                    }
+                    const thirdHasPriceForAfter =
+                      thirdIdx < lines.length &&
+                      (standalonePriceLineRegex.test(lines[thirdIdx]) ||
+                        qtyCalculationWithTotalRegex.test(lines[thirdIdx]));
+                    if (!thirdHasPriceForAfter) {
+                      combinedNameSource = `${nextNameLine} ${lines[afterNameIdx]}`;
+                      consumedAfterIdx = afterNameIdx;
+                    }
+                  }
+
                   const unitLabelMatch = isWeightOrVolume
                     ? line.match(/^[*#•\s]*\(?(\d+(?:[.,]\d+)?\s*(?:кг|л|гр|мл|kg|l|g|ml))(?=$|[^а-яА-Яa-zA-Z])/i)
                     : null;
                   const mathMatchesTotal =
                     getQtyPriceMatchError(expectedTotal, totalLinePrice) !== null;
-                  const formatted = formatReadableItemName(nextNameLine);
+                  const formatted = formatReadableItemName(combinedNameSource);
                   const displayName =
                     unitLabelMatch && mathMatchesTotal
                       ? `${formatted} (${unitLabelMatch[1].trim()})`
@@ -2343,6 +2451,9 @@ export function extractItems(
                     });
                     consumedLineIndices.add(i);
                     consumedLineIndices.add(probeIdx);
+                    if (consumedAfterIdx !== null) {
+                      consumedLineIndices.add(consumedAfterIdx);
+                    }
                     continue;
                   }
                 }
@@ -2637,16 +2748,20 @@ export function extractItems(
     const looksLikeStandaloneQtyCalc =
       qtyCalculationOnlyRegex.test(line) ||
       /^\s*[*#•]?\s*\d+(?:[.,]\d+)?\s*(?:бр\.?|шт\.?|оп\.?|pcs|кг\.?|kg)?\s*[xхХX*×@]\s*(?:EUR|BGN|USD|GBP|[$€£])?\s*\d+[.,]\d{2,3}/i.test(line);
+    const hasUnitOrSuffixContinuation =
+      pendingNameBuffer.length > 0 &&
+      /\d+\s*[а-яА-Яa-zA-Z]\.?$/i.test(line.replace(/\s+/g, " ").trim());
 
     if (
-      hasLetters &&
+      (hasLetters || hasUnitOrSuffixContinuation) &&
       !looksLikeStandaloneQtyCalc &&
       !isReceiptHeaderLineForItems(line, preferredCurrency) &&
       (seenItemsStart || !KNOWN_BG_MERCHANTS.some((m) => m.patterns.some((p) => p.test(line))))
     ) {
       pendingNameBuffer.push({ index: i, text: line });
-      // Cap wrapped product name buffer at 2 preceding lines so distant header text cannot bleed into an item
-      if (pendingNameBuffer.length > 2) {
+      // Cap wrapped product name buffer (3 lines once inside items block, 2 before) so multi-line descriptions stay intact
+      const maxBufLines = seenItemsStart ? 3 : 2;
+      if (pendingNameBuffer.length > maxBufLines) {
         pendingNameBuffer.shift();
       }
     } else if (!looksLikeStandaloneQtyCalc) {
@@ -5398,6 +5513,21 @@ export function reconcileReceiptItemQuantities<
       );
     };
 
+    const isTailContinuationAlreadyMerged = (anchorIdx: number, tailName: string): boolean => {
+      const tokTail = tokenizeItemNameForMatch(tailName);
+      const nearby = result.slice(Math.max(0, anchorIdx - 1));
+      return nearby.some((rIt) => {
+        if (hasNameOverlap(rIt.name, tailName)) return true;
+        const tokExisting = tokenizeItemNameForMatch(rIt.name);
+        return (
+          tokTail.length > 0 &&
+          tokTail.every((tt) =>
+            tokExisting.some((te) => te === tt || te.startsWith(tt) || tt.startsWith(te))
+          )
+        );
+      });
+    };
+
     for (let p = 0; p < paired.length; p++) {
       if (isLegitimateDiscountMatch(paired[p].rIdx, paired[p].lIdx)) {
         continue;
@@ -5502,10 +5632,7 @@ export function reconcileReceiptItemQuantities<
             // Recover any trailing local OCR item right after runEnd whose price was consumed by the upward shift
             for (let s = 1; s <= detectedEndShift && lastLocalIdx + s < effectiveLocalItems.length; s++) {
               const tailLocal = effectiveLocalItems[lastLocalIdx + s];
-              const alreadyInResultAfter = result
-                .slice(lastResultIdx + 1)
-                .some((rIt) => hasNameOverlap(rIt.name, tailLocal.name));
-              if (!alreadyInResultAfter) {
+              if (!isTailContinuationAlreadyMerged(lastResultIdx, tailLocal.name)) {
                 pendingTailInsertions.push({ afterIdx: lastResultIdx + (s - 1), item: tailLocal });
               }
             }
@@ -5530,7 +5657,9 @@ export function reconcileReceiptItemQuantities<
           confirmedByLocalQty.add(paired[p].rIdx);
         }
         const tailLocal = effectiveLocalItems[paired[p].lIdx + 1];
-        pendingTailInsertions.push({ afterIdx: paired[p].rIdx, item: tailLocal });
+        if (!isTailContinuationAlreadyMerged(paired[p].rIdx, tailLocal.name)) {
+          pendingTailInsertions.push({ afterIdx: paired[p].rIdx, item: tailLocal });
+        }
       }
     }
 

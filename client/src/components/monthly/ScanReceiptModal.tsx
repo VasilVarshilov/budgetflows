@@ -72,6 +72,7 @@ import { useI18n } from "@/i18n";
 import { translateBudgetName, translateCategoryName } from "@/i18n/helpers";
 import {
   GEMINI_RECEIPT_MODELS,
+  deduplicateReceiptContinuationItems,
   type GeminiProgressEvent,
 } from "@shared/receiptOcrGemini";
 
@@ -2089,7 +2090,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
 
           // Normalize Gemini items & compare against local OCR items to prevent truncation
           type ReconcileItemInput = ReceiptItemDetail & { unitPrice?: number };
-          const geminiNormalizedItems: ReconcileItemInput[] = Array.isArray(gData.items)
+          const geminiRawNormalized: ReconcileItemInput[] = Array.isArray(gData.items)
             ? gData.items
                 .map((it: any) => {
                   const rawPrice =
@@ -2183,6 +2184,10 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   return false;
                 })
             : [];
+          const geminiNormalizedItems: ReconcileItemInput[] = deduplicateReceiptContinuationItems(
+            geminiRawNormalized,
+            finalTotal > 0 ? finalTotal : undefined
+          );
 
           const bestChoice = chooseBestItemSet(
             initialItems,
