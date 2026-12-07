@@ -1551,17 +1551,20 @@ function isReceiptFooterDiscountSummary(line: string): boolean {
  * - Dual-currency discount lines (picks preferred currency).
  */
 function extractDiscountAmount(line: string, preferredCurrency: string = "€"): number {
-  const cyr = toCyrillicMatchForm(line);
-  const lat = toLatinMatchForm(line);
+  const normLine = line.replace(/[−–—]/g, "-");
+  // Strip percentage tokens (e.g. "2.00%", "20%") so they are never misread as monetary amounts
+  const noPctLine = normLine.replace(/\d+(?:[.,]\d+)?\s*%/g, " ");
+  const cyr = toCyrillicMatchForm(noPctLine);
+  const lat = toLatinMatchForm(noPctLine);
 
   // Dual-currency discount line (e.g. "ОТСТЪПКИ 2,00- лв / 1,02- EUR" or "ОТСТЪПКА -2.00 / -1.02 €")
-  const dualDiscMatch = line.match(
+  const dualDiscMatch = noPctLine.match(
     /(-?\s*\d{1,4}[.,]\d{2}\s*-?\s*(?:EUR|BGN|€|лв\.?)?)\s*(?:[/|=]|или|\s)\s*(-?\s*\d{1,4}[.,]\d{2}\s*-?\s*(?:EUR|BGN|€|лв\.?)?)\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*$/i
   );
-  const hasExplicitMinus = /(?:^|\s|[$€£])-\s*\d{1,4}[.,]\d{2}|\d{1,4}[.,]\d{2}\s*-/.test(line);
+  const hasExplicitMinus = /(?:^|[\s:=($€£])-\s*\d{1,4}[.,]\d{2}|\d{1,4}[.,]\d{2}\s*-/.test(noPctLine);
   const hasDiscountKeyword =
-    /(?:ОТСТЪПК[АИ]?|НАМАЛЕНИ[ЕЯ]|СПЕСТЕН[ИО]?|ПРОМО(?:ЦИЯ)?|LIDL\s*PLUS|КАУФЛАНД\s*КАРТ|BILLA\s*CARD)/.test(cyr) ||
-    /(?:DISCOUNT|SAVED|PROMO|LIDL\s*PLUS|KAUFLAND\s*CARD|BILLA\s*CARD)/.test(lat);
+    /(?:ОТСТЪПК[АИ]?|ОТСТ\.|НАМАЛЕНИ[ЕЯ]|СПЕСТЕН[ИО]?|ПРОМО(?:ЦИЯ)?|ЛОЯЛН[АИ]|КЛУБН[АИ]|БОНУС|ВАУЧЕР|КУПОН|КОРЕКЦИЯ|LIDL\s*PLUS|КАУФЛАНД\s*КАРТ|BILLA\s*CARD|КАРТА\s*КЛИЕНТ)/.test(cyr) ||
+    /(?:DISCOUNT|SAVED|SAVINGS|PROMO(?:TION)?|LOYALTY|COUPON|VOUCHER|REBATE|REDUCTION|DEDUCTION|ADJUSTMENT|LIDL\s*PLUS|KAUFLAND\s*CARD|BILLA\s*CARD)/.test(lat);
 
   if (dualDiscMatch && (hasExplicitMinus || hasDiscountKeyword)) {
     const pA = parsePrice(dualDiscMatch[1].replace(/-/g, ""));
@@ -1577,7 +1580,7 @@ function extractDiscountAmount(line: string, preferredCurrency: string = "€"):
   }
 
   // Trailing minus (Lidl standard: "ОТСТЪПКИ 1,02-", "1,02- Б", "0.84 - EUR")
-  const trailingMinusMatch = line.match(
+  const trailingMinusMatch = noPctLine.match(
     /(\d{1,4}[.,]\d{2})\s*-(?:\s*(?:€|EUR|лв\.?|BGN))?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*$/i
   );
   if (trailingMinusMatch) {
@@ -1585,9 +1588,9 @@ function extractDiscountAmount(line: string, preferredCurrency: string = "€"):
     if (val && val > 0) return val;
   }
 
-  // Leading minus ("-1.02", "- 0,84 €", "€-1.02")
-  const leadingMinusMatch = line.match(
-    /(?:[$€£]\s*-\s*|-\s*(?:[$€£]\s*)?)(\d{1,4}[.,]\d{2})(?:\s*(?:€|EUR|лв\.?|BGN))?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*$/i
+  // Leading minus ("-1.02", "- 0,84 €", "€-1.02", "Отстъпка: -0.24")
+  const leadingMinusMatch = noPctLine.match(
+    /(?:^|[\s:=($€£])(?:[$€£]\s*-\s*|-\s*(?:[$€£]\s*)?)(\d{1,4}[.,]\d{2})(?:\s*(?:€|EUR|лв\.?|BGN))?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*\)?\s*$/i
   );
   if (leadingMinusMatch) {
     const val = parsePrice(leadingMinusMatch[1]);
@@ -1596,7 +1599,7 @@ function extractDiscountAmount(line: string, preferredCurrency: string = "€"):
 
   // Keyword discount line with positive number ("ОТСТЪПКИ 1,02", "LIDL PLUS 0.84")
   if (hasDiscountKeyword) {
-    const posMatch = line.match(
+    const posMatch = noPctLine.match(
       /(\d{1,4}[.,]\d{2})\s*(?:€|EUR|лв\.?|BGN)?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*$/i
     );
     if (posMatch) {
@@ -1747,8 +1750,10 @@ export function extractItems(
         continue;
       }
 
+      // Percentage discount rows (e.g. "Отстъпка 2.00% -0.24") are receipt/subtotal discounts rather than Lidl per-item rebates
+      const isReceiptPctDiscountLine = /\d+(?:[.,]\d+)?\s*%/.test(line);
       discountTotal = parseFloat((discountTotal + disc).toFixed(2));
-      if (lastItemEligibleForDiscount && items.length > 0) {
+      if (!isReceiptPctDiscountLine && lastItemEligibleForDiscount && items.length > 0) {
         const prevItem = items[items.length - 1];
         const origPrice = prevItem.originalPrice ?? prevItem.price;
         if (disc <= origPrice) {
@@ -1770,6 +1775,7 @@ export function extractItems(
         }
       }
       unattachedDiscountTotal = parseFloat((unattachedDiscountTotal + disc).toFixed(2));
+      lastItemEligibleForDiscount = false;
       pendingDiscountLabel = undefined;
       continue;
     }
@@ -2733,7 +2739,8 @@ export function formatReceiptNotes(
   if (!items || items.length === 0) return "";
 
   const sym = currency === "лв." || currency === "BGN" ? "€" : currency || "€";
-  const fmt = (val: number) => `${sym}${val.toFixed(2)}`;
+  const fmt = (val: number) =>
+    val < 0 ? `-${sym}${Math.abs(val).toFixed(2)}` : `${sym}${val.toFixed(2)}`;
 
   return items
     .map((it) => {
@@ -2747,6 +2754,405 @@ export function formatReceiptNotes(
       return base;
     })
     .join("\n");
+}
+
+export interface ReceiptLevelDiscountCandidate {
+  label: string;
+  amount: number;
+  lineIndex: number;
+  isRecapSummary: boolean;
+  isExplicitNegative: boolean;
+  isPostSubtotalOrTotal: boolean;
+}
+
+function hasReceiptDiscountKeyword(line: string): boolean {
+  const cyr = toCyrillicMatchForm(line);
+  const lat = toLatinMatchForm(line);
+  return (
+    /(?:^|[\s#*:\-(])(?:ОТСТЪПК[АИ]?|ОТСТ\.|НАМАЛЕНИ[ЕЯ]|ПРОМО(?:ЦИЯ)?|ЛОЯЛН[АИ](?:\s+ОТСТЪПК[АИ]?)?|КЛУБН[АИ](?:\s+ОТСТЪПК[АИ]?)?|КАРТОВ[АИ]\s+ОТСТЪПК[АИ]?|БОНУС|ВАУЧЕР|КУПОН|КОРЕКЦИЯ|LIDL\s*PLUS|КАУФЛАНД\s*КАРТ|BILLA\s*CARD|КАРТА\s*(?:КЛИЕНТ|ЛОЯЛ|БОНУС))(?=$|[\s:.,\-0-9%])/i.test(
+      cyr
+    ) ||
+    /(?:^|[\s#*:\-(])(?:DISCOUNT|LOYALTY(?:\s+DISCOUNT)?|PROMO(?:TION)?|COUPON|VOUCHER|REBATE|REDUCTION|DEDUCTION|ADJUSTMENT|CLUB\s*(?:CARD|DISCOUNT)|MEMBER\s*DISCOUNT|LIDL\s*PLUS|KAUFLAND\s*CARD|BILLA\s*CARD)(?=$|[\s:.,\-0-9%])/i.test(
+      lat
+    )
+  );
+}
+
+function isDisqualifiedDiscountCandidateLine(line: string): boolean {
+  const cyr = toCyrillicMatchForm(line);
+  const lat = toLatinMatchForm(line);
+
+  if (
+    /(?:^|\s)(?:МЕЖДИННА\s*СУМА|ОБЩА\s*СУМА|КРАЙНА\s*СУМА|СУМА\s*ЗА\s*ПЛАЩАНЕ|ОБЩО\s*ЗА\s*ПЛАЩАНЕ|ДЪЛЖИМА\s*СУМА|ЗА\s*ПЛАЩАНЕ|ОБЩО|ВСИЧКО|ТОТАЛ|СУМА|SUB\s*TOTAL|SUBTOTAL|GRAND\s*TOTAL|TOTAL\s*DUE|AMOUNT\s*DUE|BALANCE\s*DUE|TOTAL)(?:$|\s*[:=€$£]|\s+\d)/i.test(
+      cyr
+    ) ||
+    /(?:^|\s)(?:SUB\s*TOTAL|SUBTOTAL|GRAND\s*TOTAL|TOTAL\s*DUE|AMOUNT\s*DUE|BALANCE\s*DUE|TOTAL)(?:$|\s*[:=€$£]|\s+\d)/i.test(
+      lat
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    /(?:^|\s)(?:ДДС|ДАНЪЧНА\s*(?:ГРУПА|ОСНОВА)|ОБЛАГАЕМА|ДАНЪК|НЕТО|ГРУПА\s*[АБВГA-D]|VAT|TAX)(?:$|\s*[:=(%]|\s+\d)/i.test(
+      cyr
+    ) ||
+    /(?:^|\s)(?:РЕСТО|ВЪРНАТИ|В\s*БРОЙ|ПЛАТЕНО|ПЛАЩАНЕ|ПОС\s*ТЕРМИНАЛ|ТЕРМИНАЛ|ОДОБРЕНИЕ|ОДОБРЕНА|CHANGE|CASH|PAID|VISA|MASTERCARD|AMEX)(?:$|\s*[:=€$£]|\s+\d)/i.test(
+      cyr
+    ) ||
+    /(?:^|\s)(?:РЕСТО|ВЪРНАТИ|CHANGE|CASH|PAID|VISA|MASTERCARD|AMEX)(?:$|\s*[:=€$£]|\s+\d)/i.test(
+      lat
+    )
+  ) {
+    return true;
+  }
+
+  // Regular card tender payment lines (e.g. "БАНКОВА КАРТА 16.53") without discount/minus sign
+  const hasExplicitMinus = /(?:^|[\s:=($€£])[−–—-]\s*\d{1,4}[.,]\d{2}|\d{1,4}[.,]\d{2}\s*[−–—-]/.test(
+    line
+  );
+  if (
+    !hasExplicitMinus &&
+    !hasReceiptDiscountKeyword(line) &&
+    /(?:КАРТА|CARD|BGN|EUR)\b/i.test(cyr)
+  ) {
+    return true;
+  }
+
+  if (
+    /\d{1,2}[./-]\d{1,2}[./-]\d{2,4}/.test(line) ||
+    /\d+\s*(?:[xхХX*×@])\s*\d+[.,]\d{2}/.test(line) ||
+    /^\d{8,14}$/.test(line.trim()) ||
+    /(?:ЕИК|БУЛСТАТ|ИН\s*ПО\s*ДДС|УНП|ФУ|ФП)\b/i.test(cyr)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function formatCleanDiscountLabel(rawLine: string): string {
+  const repaired = repairCyrillicWordTokens(rawLine, true)
+    .replace(/[−–—]/g, "-")
+    .replace(/^[•\-*#]+\s*/, "")
+    .trim();
+
+  // Strip monetary values & currency markers while preserving percentage modifiers like "2%" or "2.00%"
+  const withoutPrices = repaired
+    .replace(
+      /(?:[-+]?\s*(?:[$€£]|EUR|BGN|лв\.?)?\s*[-+]?\s*\d{1,5}[.,]\d{2}(?!\s*%)\s*[-]?\s*(?:€|EUR|лв\.?|BGN|\$|£)?(?:\s*[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?)\s*(?:[/|=]|или)?/gi,
+      " "
+    )
+    .replace(/[:=*_~|]+/g, " ")
+    .replace(/(\d+)\.00\s*%/g, "$1%")
+    .replace(/(\d+),00\s*%/g, "$1%")
+    .replace(/\s+/g, " ")
+    .replace(/[-]+$/g, "")
+    .trim();
+
+  if (!withoutPrices || !/[а-яА-Яa-zA-Z]{2,}/.test(withoutPrices)) {
+    return "Отстъпка";
+  }
+
+  const formatted = formatReadableItemName(withoutPrices);
+  return formatted.length >= 2 ? formatted : "Отстъпка";
+}
+
+function parseSingleOrDualMonetaryAmount(
+  line: string,
+  preferredCurrency: string = "€"
+): { amount: number; isExplicitNegative: boolean } | null {
+  const normLine = line.replace(/[−–—]/g, "-");
+  const noPct = normLine.replace(/\d+(?:[.,]\d+)?\s*%/g, " ").trim();
+  const isExplicitNegative =
+    /(?:^|[\s:=($€£])-\s*\d{1,5}[.,]\d{2}|\d{1,5}[.,]\d{2}\s*-|\(\s*\d{1,5}[.,]\d{2}\s*\)/.test(
+      noPct
+    );
+
+  // Dual-currency pair on same line
+  const dualMatch = noPct.match(
+    /(-?\s*\d{1,5}[.,]\d{2}\s*-?\s*(?:EUR|BGN|€|лв\.?)?)\s*(?:[/|=]|или|\s)\s*(-?\s*\d{1,5}[.,]\d{2}\s*-?\s*(?:EUR|BGN|€|лв\.?)?)/i
+  );
+  if (dualMatch) {
+    const pA = parsePrice(dualMatch[1].replace(/-/g, ""));
+    const pB = parsePrice(dualMatch[2].replace(/-/g, ""));
+    if (
+      pA &&
+      pB &&
+      (Math.abs(pA / pB - 1.95583) < 0.05 || Math.abs(pB / pA - 1.95583) < 0.05)
+    ) {
+      if (preferredCurrency === "€") {
+        if (/(?:€|EUR)/i.test(dualMatch[1]) && !/(?:€|EUR)/i.test(dualMatch[2])) {
+          return { amount: parseFloat(pA.toFixed(2)), isExplicitNegative };
+        }
+        if (/(?:€|EUR)/i.test(dualMatch[2]) && !/(?:€|EUR)/i.test(dualMatch[1])) {
+          return { amount: parseFloat(pB.toFixed(2)), isExplicitNegative };
+        }
+        return { amount: parseFloat(Math.min(pA, pB).toFixed(2)), isExplicitNegative };
+      }
+      return { amount: parseFloat(Math.max(pA, pB).toFixed(2)), isExplicitNegative };
+    }
+  }
+
+  const singleMatch = noPct.match(
+    /(?:[$€£]\s*-\s*|-\s*(?:[$€£]\s*)?)?(\d{1,5}[.,]\d{2})\s*(?:-)?\s*(?:€|EUR|лв\.?|BGN|\$|£)?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?\s*\)?\s*$/i
+  );
+  if (!singleMatch) return null;
+  let val = parsePrice(singleMatch[1]);
+  if (!val || val <= 0 || val >= 50000) return null;
+
+  // Convert explicit BGN-only discount value to EUR when receipt currency is EUR
+  const hasBgnUnit = /(?:лв\.?|BGN)/i.test(noPct) || /(?:ЛВ\.?|BGN)/.test(toCyrillicMatchForm(noPct));
+  const hasEurUnit = /(?:€|EUR)/i.test(noPct);
+  if (preferredCurrency === "€" && hasBgnUnit && !hasEurUnit) {
+    val = parseFloat((val / 1.95583).toFixed(2));
+  }
+
+  return { amount: parseFloat(val.toFixed(2)), isExplicitNegative };
+}
+
+/**
+ * Extracts generic receipt-level discount / loyalty / promotion / negative adjustment candidates
+ * across both single-line and multi-line layouts (including subtotal-to-total sections).
+ */
+export function extractReceiptLevelDiscountCandidates(
+  rawTextOrLines: string | string[],
+  preferredCurrency: string = "€"
+): ReceiptLevelDiscountCandidate[] {
+  const lines = Array.isArray(rawTextOrLines) ? rawTextOrLines : cleanLines(rawTextOrLines);
+  const candidates: ReceiptLevelDiscountCandidate[] = [];
+  let seenSubtotalOrTotal = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const cyr = toCyrillicMatchForm(line);
+    const lat = toLatinMatchForm(line);
+
+    const isSubtotalOrTotalBoundary =
+      isTotalsOrPaymentBoundaryLine(line) ||
+      /(?:^|\s)(?:МЕЖДИННА\s*СУМА|ОБЩА\s*СУМА|КРАЙНА\s*СУМА|ОБЩО|СУМА|SUB\s*TOTAL|SUBTOTAL|GRAND\s*TOTAL|TOTAL)(?:$|\s*[:=€$£]|\s+\d)/i.test(
+        cyr
+      ) ||
+      /(?:^|\s)(?:SUB\s*TOTAL|SUBTOTAL|GRAND\s*TOTAL|TOTAL)(?:$|\s*[:=€$£]|\s+\d)/i.test(lat);
+
+    if (isDisqualifiedDiscountCandidateLine(line)) {
+      if (isSubtotalOrTotalBoundary) {
+        seenSubtotalOrTotal = true;
+      }
+      continue;
+    }
+
+    const isKeywordLine = hasReceiptDiscountKeyword(line);
+    const isRecap = isReceiptFooterDiscountSummary(line);
+
+    // 1. Single-line discount / explicit negative adjustment (e.g. "Отстъпка 2.00% -0.24", "-0.24 €", "ОТСТЪПКА 0.24-")
+    const singleAmt = extractDiscountAmount(line, preferredCurrency);
+    if (singleAmt > 0 && singleAmt < 50000) {
+      const parsedMeta = parseSingleOrDualMonetaryAmount(line, preferredCurrency);
+      const amount = parsedMeta ? parsedMeta.amount : singleAmt;
+      const isExplicitNegative =
+        parsedMeta?.isExplicitNegative ??
+        /(?:^|[\s:=($€£])[−–—-]\s*\d{1,5}[.,]\d{2}|\d{1,5}[.,]\d{2}\s*[−–—-]/.test(line);
+
+      if (isKeywordLine || isExplicitNegative) {
+        candidates.push({
+          label: formatCleanDiscountLabel(line),
+          amount,
+          lineIndex: i,
+          isRecapSummary: isRecap,
+          isExplicitNegative,
+          isPostSubtotalOrTotal: seenSubtotalOrTotal,
+        });
+        continue;
+      }
+    }
+
+    // 2. Two-line discount header followed by standalone monetary value (e.g. "Отстъпка 2.00%" \n "-0.24")
+    if (isKeywordLine && singleAmt === 0 && i + 1 < lines.length) {
+      const nextLine = lines[i + 1];
+      if (!isDisqualifiedDiscountCandidateLine(nextLine)) {
+        const nextLooksStandalonePrice =
+          /^\s*(?:[−–—-]\s*)?(?:EUR|BGN|[$€£])?\s*(?:[−–—-]\s*)?\d{1,5}[.,]\d{2}\s*(?:[−–—-])?\s*(?:€|EUR|лв\.?|BGN|\$|£)?\s*(?:[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?(?:\s*(?:[/|=]|или|\s)\s*(?:[−–—-]\s*)?(?:EUR|BGN|[$€£])?\s*(?:[−–—-]\s*)?\d{1,5}[.,]\d{2}\s*(?:[−–—-])?\s*(?:€|EUR|лв\.?|BGN|\$|£)?(?:\s*[([]?\s*[*#]?\s*[АБВГДЕабвгдеA-DSR685]\s*[)\]]?)?)?\s*$/i.test(
+            nextLine
+          );
+
+        if (nextLooksStandalonePrice) {
+          const nextMeta = parseSingleOrDualMonetaryAmount(nextLine, preferredCurrency);
+          if (nextMeta && nextMeta.amount > 0) {
+            candidates.push({
+              label: formatCleanDiscountLabel(line),
+              amount: nextMeta.amount,
+              lineIndex: i + 1,
+              isRecapSummary: isRecap || isReceiptFooterDiscountSummary(nextLine),
+              isExplicitNegative: nextMeta.isExplicitNegative,
+              isPostSubtotalOrTotal: seenSubtotalOrTotal,
+            });
+            i++;
+            continue;
+          }
+        }
+      }
+    }
+  }
+
+  return candidates;
+}
+
+/**
+ * Reconciles items total against receipt total by automatically appending generic receipt-level
+ * negative discount items ONLY when:
+ * 1) Items Total exceeds Receipt Total (> 0.01 difference),
+ * 2) Extracted discount/loyalty/promo/negative adjustment row(s) match the remaining difference,
+ * 3) Not already applied as per-item discounts or negative adjustment entries.
+ */
+export function reconcileReceiptLevelDiscounts<
+  T extends {
+    name: string;
+    price: number;
+    quantity?: number;
+    originalPrice?: number;
+    discount?: number;
+    finalPrice?: number;
+    discountLabel?: string;
+  }
+>(
+  items: T[],
+  receiptTotal: number,
+  rawText: string,
+  currency: string = "€"
+): {
+  items: T[];
+  addedDiscounts: Array<{ name: string; amount: number }>;
+  totalAddedDiscount: number;
+} {
+  if (
+    !items ||
+    items.length === 0 ||
+    !Number.isFinite(receiptTotal) ||
+    receiptTotal <= 0 ||
+    !rawText ||
+    !rawText.trim()
+  ) {
+    return { items, addedDiscounts: [], totalAddedDiscount: 0 };
+  }
+
+  const itemsTotal = parseFloat(
+    items.reduce((sum, it) => sum + (Number(it.finalPrice ?? it.price) || 0), 0).toFixed(2)
+  );
+  const diff = parseFloat((itemsTotal - receiptTotal).toFixed(2));
+  if (diff <= 0.015) {
+    return { items, addedDiscounts: [], totalAddedDiscount: 0 };
+  }
+
+  const rawCandidates = extractReceiptLevelDiscountCandidates(rawText, currency);
+  if (rawCandidates.length === 0) {
+    return { items, addedDiscounts: [], totalAddedDiscount: 0 };
+  }
+
+  // Exclude candidates that already correspond to attached per-item discounts or existing negative items
+  const attachedPool = items
+    .map((it) => parseFloat((it.discount || 0).toFixed(2)))
+    .filter((d) => d > 0);
+  const existingNegPool = items
+    .filter((it) => Number(it.finalPrice ?? it.price) < 0)
+    .map((it) => parseFloat(Math.abs(Number(it.finalPrice ?? it.price)).toFixed(2)));
+
+  const remainingCandidates: ReceiptLevelDiscountCandidate[] = [];
+  for (const cand of rawCandidates) {
+    const existingNegIdx = existingNegPool.findIndex((v) => Math.abs(v - cand.amount) <= 0.01);
+    if (existingNegIdx !== -1) {
+      existingNegPool.splice(existingNegIdx, 1);
+      continue;
+    }
+    if (!cand.isPostSubtotalOrTotal) {
+      const attachedIdx = attachedPool.findIndex((v) => Math.abs(v - cand.amount) <= 0.01);
+      if (attachedIdx !== -1) {
+        attachedPool.splice(attachedIdx, 1);
+        continue;
+      }
+    }
+    remainingCandidates.push(cand);
+  }
+
+  if (remainingCandidates.length === 0) {
+    return { items, addedDiscounts: [], totalAddedDiscount: 0 };
+  }
+
+  const nonRecap = remainingCandidates.filter((c) => !c.isRecapSummary);
+  const recapOnly = remainingCandidates.filter((c) => c.isRecapSummary);
+
+  let matched: ReceiptLevelDiscountCandidate[] = [];
+
+  // 1. Single explicit non-recap discount matching (itemsTotal - receiptTotal) within ±0.03
+  const singleMatches = nonRecap
+    .map((c) => ({ cand: c, err: Math.abs(c.amount - diff) }))
+    .filter((m) => m.err <= 0.03)
+    .sort((a, b) => {
+      if (Math.abs(a.err - b.err) > 0.005) return a.err - b.err;
+      if (a.cand.isPostSubtotalOrTotal !== b.cand.isPostSubtotalOrTotal) {
+        return a.cand.isPostSubtotalOrTotal ? -1 : 1;
+      }
+      if (a.cand.isExplicitNegative !== b.cand.isExplicitNegative) {
+        return a.cand.isExplicitNegative ? -1 : 1;
+      }
+      return b.cand.lineIndex - a.cand.lineIndex;
+    });
+
+  if (singleMatches.length > 0) {
+    matched = [singleMatches[0].cand];
+  } else if (nonRecap.length >= 2) {
+    // 2. Multiple receipt-level non-recap discounts (e.g. loyalty % + coupon) whose sum matches diff
+    const capped = nonRecap.slice(0, 6);
+    const totalNonRecap = parseFloat(capped.reduce((s, c) => s + c.amount, 0).toFixed(2));
+    if (Math.abs(totalNonRecap - diff) <= 0.03 * capped.length) {
+      matched = capped;
+    } else {
+      // Check subset pair match
+      for (let a = 0; a < capped.length && matched.length === 0; a++) {
+        for (let b = a + 1; b < capped.length; b++) {
+          if (Math.abs(capped[a].amount + capped[b].amount - diff) <= 0.03) {
+            matched = [capped[a], capped[b]];
+            break;
+          }
+        }
+      }
+    }
+  } else if (
+    attachedPool.length === 0 &&
+    items.every((it) => !it.discount) &&
+    recapOnly.length > 0
+  ) {
+    // 3. Fallback: receipt only shows a total-discount line matching exact diff with no per-item discounts
+    const recapMatch = recapOnly.find((c) => Math.abs(c.amount - diff) <= 0.03);
+    if (recapMatch) {
+      matched = [recapMatch];
+    }
+  }
+
+  if (matched.length === 0) {
+    return { items, addedDiscounts: [], totalAddedDiscount: 0 };
+  }
+
+  const nextItems = [...items];
+  const addedDiscounts: Array<{ name: string; amount: number }> = [];
+  let totalAddedDiscount = 0;
+
+  for (const m of matched) {
+    const cleanVal = parseFloat(m.amount.toFixed(2));
+    nextItems.push({
+      name: m.label || "Отстъпка",
+      quantity: 1,
+      price: parseFloat((-cleanVal).toFixed(2)),
+    } as T);
+    addedDiscounts.push({ name: m.label || "Отстъпка", amount: cleanVal });
+    totalAddedDiscount = parseFloat((totalAddedDiscount + cleanVal).toFixed(2));
+  }
+
+  return {
+    items: nextItems,
+    addedDiscounts,
+    totalAddedDiscount,
+  };
 }
 
 /**
@@ -5202,6 +5608,29 @@ export function parseReceiptTextLocally(rawText: string): ParsedReceiptData {
     );
     finalConfidence = "medium";
     finalRule = `Sum of ${items.length} extracted items`;
+  }
+
+  // Reconcile unattached / subtotal-level receipt discounts (e.g. "Отстъпка 2.00%\n-0.24") into explicit negative Discount item(s)
+  const reconciledDiscounts = reconcileReceiptLevelDiscounts(
+    items,
+    finalTotal,
+    rawText,
+    currency
+  );
+  if (reconciledDiscounts.totalAddedDiscount > 0) {
+    items = reconciledDiscounts.items;
+    const itemizedAttachedDisc = items.reduce((s, it) => s + (it.discount || 0), 0);
+    const itemizedNegativeDisc = items
+      .filter((it) => (it.finalPrice ?? it.price) < 0)
+      .reduce((s, it) => s + Math.abs(it.finalPrice ?? it.price), 0);
+    discountTotal = Math.max(
+      discountTotal,
+      parseFloat((itemizedAttachedDisc + itemizedNegativeDisc).toFixed(2))
+    );
+    unattachedDiscountTotal = Math.max(
+      0,
+      parseFloat((unattachedDiscountTotal - reconciledDiscounts.totalAddedDiscount).toFixed(2))
+    );
   }
 
   const validation = validateReceiptTotals(

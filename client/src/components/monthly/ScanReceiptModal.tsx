@@ -54,8 +54,10 @@ import {
   isReceiptHqAddressCandidate,
   findStorePlaceNameNearAddress,
   reconcileReceiptItemQuantities,
+  reconcileReceiptLevelDiscounts,
   hasReceiptItemNameOverlap,
 } from "@/utils/receiptParser";
+import { parseDecimalInput, sanitizeDecimalInput } from "@/utils/formatting";
 import { runClientOcr } from "@/utils/tesseractOcr";
 import {
   parseExpenseNote,
@@ -2155,7 +2157,19 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   };
                   return res;
                 })
-                .filter((it: ReconcileItemInput) => it.name.length > 0 && it.price >= 0 && (it.price > 0 || (it.discount ?? 0) > 0))
+                .filter((it: ReconcileItemInput) => {
+                  if (it.name.length === 0) return false;
+                  if (it.price > 0 || (it.discount ?? 0) > 0) return true;
+                  if (
+                    it.price < 0 &&
+                    /(?:отстъпк|намалени|промо|лоял|бонус|ваучер|купон|корекц|discount|loyalty|promo|coupon|voucher|rebate|reduction|adjustment|credit)/i.test(
+                      it.name
+                    )
+                  ) {
+                    return true;
+                  }
+                  return false;
+                })
             : [];
 
           const bestChoice = chooseBestItemSet(
@@ -2198,21 +2212,37 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   return merged;
                 })
               : (bestChoice.items as ReconcileItemInput[]);
-          const resolvedItems: ReceiptItemDetail[] = reconcileReceiptItemQuantities(
+          const qtyReconciledItems: ReceiptItemDetail[] = reconcileReceiptItemQuantities(
             mergedGeminiItems,
             gData.rawText || ocrRawText,
             localParsed.items,
             Array.isArray(gData.quantityLines) ? gData.quantityLines : []
           ).map(({ unitPrice: _unitPrice, ...rest }) => rest);
+          const discountReconcile = reconcileReceiptLevelDiscounts(
+            qtyReconciledItems,
+            finalTotal,
+            gData.rawText || ocrRawText,
+            resolvedCurrency
+          );
+          const resolvedItems: ReceiptItemDetail[] = discountReconcile.items;
           const totalAttachedDisc = parseFloat(
             resolvedItems.reduce((s, it) => s + (it.discount || 0), 0).toFixed(2)
           );
+          const negativeItemDisc = parseFloat(
+            resolvedItems
+              .filter(isDiscountReceiptItem)
+              .reduce((s, it) => s + Math.abs(it.finalPrice ?? it.price), 0)
+              .toFixed(2)
+          );
+          const totalAppliedDisc = parseFloat(
+            (totalAttachedDisc + negativeItemDisc).toFixed(2)
+          );
           const unattachedDisc = Math.max(
             0,
-            parseFloat(((localParsed.discountTotal || 0) - totalAttachedDisc).toFixed(2))
+            parseFloat(((localParsed.discountTotal || 0) - totalAppliedDisc).toFixed(2))
           );
-          if (totalAttachedDisc > 0) {
-            setDetectedDiscount(Math.max(localParsed.discountTotal || 0, totalAttachedDisc));
+          if (totalAppliedDisc > 0) {
+            setDetectedDiscount(Math.max(localParsed.discountTotal || 0, totalAppliedDisc));
           }
           const validation = validateReceiptTotals(
             resolvedItems,
@@ -2840,7 +2870,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
   };
 
   const handleSaveTip = () => {
-    const parsedTip = parseFloat(tipInputAmount.replace(",", "."));
+    const parsedTip = parseDecimalInput(tipInputAmount);
     if (isNaN(parsedTip) || parsedTip <= 0) {
       setTipError(t("ocr.tipInvalidError"));
       return;
@@ -2848,7 +2878,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
 
     const cleanTip = parseFloat(parsedTip.toFixed(2));
     const hadItemsBeforeTip = receiptItems.length > 0;
-    const prevAmountNum = parseFloat(amount) || 0;
+    const prevAmountNum = parseDecimalInput(amount) || 0;
     const existingIdx = receiptItems.findIndex(isTipReceiptItem);
 
     let nextItems: ReceiptItemDetail[];
@@ -2885,7 +2915,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
   };
 
   const handleSaveDiscount = () => {
-    const parsedDiscount = parseFloat(discountInputAmount.replace(",", "."));
+    const parsedDiscount = parseDecimalInput(discountInputAmount);
     if (isNaN(parsedDiscount) || parsedDiscount <= 0) {
       setDiscountError(t("ocr.discountInvalidError"));
       return;
@@ -2893,7 +2923,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
 
     const cleanDiscount = parseFloat(parsedDiscount.toFixed(2));
     const hadItemsBeforeDiscount = receiptItems.length > 0;
-    const prevAmountNum = parseFloat(amount) || 0;
+    const prevAmountNum = parseDecimalInput(amount) || 0;
 
     const nextItems: ReceiptItemDetail[] = [
       ...receiptItems,
@@ -4055,14 +4085,14 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                     {receiptCurrency || "€"}
                   </span>
                   <input
-                    type="number"
+                    type="text"
                     inputMode="decimal"
-                    min="0.01"
-                    step="0.01"
+                    autoComplete="off"
+                    spellCheck={false}
                     placeholder="0.00"
                     value={tipInputAmount}
                     onChange={(e) => {
-                      setTipInputAmount(e.target.value);
+                      setTipInputAmount(sanitizeDecimalInput(e.target.value));
                       if (tipError) setTipError(null);
                     }}
                     onKeyDown={(e) => {
@@ -4147,14 +4177,14 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                     {receiptCurrency || "€"}
                   </span>
                   <input
-                    type="number"
+                    type="text"
                     inputMode="decimal"
-                    min="0.01"
-                    step="0.01"
+                    autoComplete="off"
+                    spellCheck={false}
                     placeholder="0.00"
                     value={discountInputAmount}
                     onChange={(e) => {
-                      setDiscountInputAmount(e.target.value);
+                      setDiscountInputAmount(sanitizeDecimalInput(e.target.value));
                       if (discountError) setDiscountError(null);
                     }}
                     onKeyDown={(e) => {

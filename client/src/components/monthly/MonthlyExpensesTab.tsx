@@ -359,14 +359,125 @@ export function buildCombinedExpenseNote(
     : itemsFormattedNote || undefined;
 }
 
+export function getReceiptItemsSum(items: ReceiptItemDetail[]): number {
+  return parseFloat(
+    items.reduce((sum, it) => sum + (it.finalPrice ?? it.price), 0).toFixed(2)
+  );
+}
+
+export function getTipDiscountAdjustmentSum(
+  items: ReceiptItemDetail[]
+): number {
+  return parseFloat(
+    items
+      .filter((it) => isTipReceiptItem(it) || isDiscountReceiptItem(it))
+      .reduce((sum, it) => sum + (it.finalPrice ?? it.price), 0)
+      .toFixed(2)
+  );
+}
+
+export function hasNonAdjustmentItems(items: ReceiptItemDetail[]): boolean {
+  return items.some((it) => !isTipReceiptItem(it) && !isDiscountReceiptItem(it));
+}
+
+export function hasSameNonAdjustmentItems(
+  prevItems: ReceiptItemDetail[],
+  nextItems: ReceiptItemDetail[]
+): boolean {
+  const serialize = (items: ReceiptItemDetail[]) =>
+    items
+      .filter((it) => !isTipReceiptItem(it) && !isDiscountReceiptItem(it))
+      .map((it) => ({
+        name: it.name,
+        quantity: it.quantity || 1,
+        price: it.price,
+        finalPrice: it.finalPrice ?? null,
+        discount: it.discount ?? null,
+        originalPrice: it.originalPrice ?? null,
+        isPriceUnset: Boolean(it.isPriceUnset),
+      }));
+  const a = serialize(prevItems);
+  const b = serialize(nextItems);
+  if (a.length !== b.length) return false;
+  return a.every(
+    (item, idx) =>
+      item.name === b[idx].name &&
+      item.quantity === b[idx].quantity &&
+      item.price === b[idx].price &&
+      item.finalPrice === b[idx].finalPrice &&
+      item.discount === b[idx].discount &&
+      item.originalPrice === b[idx].originalPrice &&
+      item.isPriceUnset === b[idx].isPriceUnset
+  );
+}
+
+export function computeNextExpenseAmountAfterItemsChange({
+  prevAmountStr,
+  prevItems,
+  nextItems,
+  amountLocked,
+  clearWhenEmpty,
+}: {
+  prevAmountStr: string;
+  prevItems: ReceiptItemDetail[];
+  nextItems: ReceiptItemDetail[];
+  amountLocked: boolean;
+  clearWhenEmpty: boolean;
+}): { nextAmountStr: string | null; shouldClearError: boolean } {
+  if (!amountLocked) {
+    if (nextItems.length === 0) {
+      return {
+        nextAmountStr: clearWhenEmpty ? "" : null,
+        shouldClearError: false,
+      };
+    }
+    const itemsSum = getReceiptItemsSum(nextItems);
+    const hasPriced = nextItems.some((it) => !it.isPriceUnset);
+    if (itemsSum > 0) {
+      return {
+        nextAmountStr: itemsSum.toFixed(2),
+        shouldClearError: true,
+      };
+    }
+    if (hasPriced && itemsSum <= 0) {
+      return {
+        nextAmountStr: "0.00",
+        shouldClearError: true,
+      };
+    }
+    return {
+      nextAmountStr: clearWhenEmpty ? "" : null,
+      shouldClearError: false,
+    };
+  }
+
+  if (hasSameNonAdjustmentItems(prevItems, nextItems)) {
+    const adjDelta = parseFloat(
+      (
+        getTipDiscountAdjustmentSum(nextItems) -
+        getTipDiscountAdjustmentSum(prevItems)
+      ).toFixed(2)
+    );
+    if (adjDelta !== 0) {
+      const parsedBase = parseDecimalInput(prevAmountStr);
+      const baseAmount = isNaN(parsedBase) ? 0 : parsedBase;
+      const updated = Math.max(0, parseFloat((baseAmount + adjDelta).toFixed(2)));
+      return {
+        nextAmountStr: updated.toFixed(2),
+        shouldClearError: true,
+      };
+    }
+  }
+
+  return { nextAmountStr: null, shouldClearError: false };
+}
+
 function doesExpenseAmountMatchItems(
   expenseAmount: number,
   items: ReceiptItemDetail[]
 ): boolean {
   if (items.length === 0) return false;
-  const itemsSum = parseFloat(
-    items.reduce((sum, it) => sum + (it.finalPrice ?? it.price), 0).toFixed(2)
-  );
+  const itemsSum = getReceiptItemsSum(items);
   return itemsSum > 0 && Math.abs(expenseAmount - itemsSum) <= 0.01;
 }
 
@@ -1247,21 +1358,19 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   };
 
   const handleManualExpenseItemsChange = (nextItems: ReceiptItemDetail[]) => {
+    const result = computeNextExpenseAmountAfterItemsChange({
+      prevAmountStr: amount,
+      prevItems: manualExpenseItems,
+      nextItems,
+      amountLocked: manualAmountLocked,
+      clearWhenEmpty: true,
+    });
     setManualExpenseItems(nextItems);
-    if (!manualAmountLocked) {
-      if (nextItems.length === 0) {
-        setAmount("");
-      } else {
-        const itemsSum = parseFloat(
-          nextItems
-            .reduce((sum, it) => sum + (it.finalPrice ?? it.price), 0)
-            .toFixed(2)
-        );
-        setAmount(itemsSum > 0 ? itemsSum.toFixed(2) : "");
-        if (itemsSum > 0) {
-          setAddExpenseErrors((prev) => clearFieldError(prev, "amount"));
-        }
-      }
+    if (result.nextAmountStr !== null) {
+      setAmount(result.nextAmountStr);
+    }
+    if (result.shouldClearError) {
+      setAddExpenseErrors((prev) => clearFieldError(prev, "amount"));
     }
   };
 
@@ -1353,17 +1462,19 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   };
 
   const handleEditExpenseItemsChange = (nextItems: ReceiptItemDetail[]) => {
+    const result = computeNextExpenseAmountAfterItemsChange({
+      prevAmountStr: editExpenseAmount,
+      prevItems: editExpenseItems,
+      nextItems,
+      amountLocked: editExpenseAmountLocked,
+      clearWhenEmpty: false,
+    });
     setEditExpenseItems(nextItems);
-    if (!editExpenseAmountLocked && nextItems.length > 0) {
-      const itemsSum = parseFloat(
-        nextItems
-          .reduce((sum, it) => sum + (it.finalPrice ?? it.price), 0)
-          .toFixed(2)
-      );
-      if (itemsSum > 0) {
-        setEditExpenseAmount(itemsSum.toFixed(2));
-        setEditExpenseErrors((prev) => clearFieldError(prev, "amount"));
-      }
+    if (result.nextAmountStr !== null) {
+      setEditExpenseAmount(result.nextAmountStr);
+    }
+    if (result.shouldClearError) {
+      setEditExpenseErrors((prev) => clearFieldError(prev, "amount"));
     }
   };
 
@@ -1808,17 +1919,19 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   };
 
   const handleEditFixedItemsChange = (nextItems: ReceiptItemDetail[]) => {
+    const result = computeNextExpenseAmountAfterItemsChange({
+      prevAmountStr: editFixedAmount,
+      prevItems: editFixedItems,
+      nextItems,
+      amountLocked: editFixedAmountLocked,
+      clearWhenEmpty: false,
+    });
     setEditFixedItems(nextItems);
-    if (!editFixedAmountLocked && nextItems.length > 0) {
-      const itemsSum = parseFloat(
-        nextItems
-          .reduce((sum, it) => sum + (it.finalPrice ?? it.price), 0)
-          .toFixed(2)
-      );
-      if (itemsSum > 0) {
-        setEditFixedAmount(itemsSum.toFixed(2));
-        setEditFixedErrors((prev) => clearFieldError(prev, "amount"));
-      }
+    if (result.nextAmountStr !== null) {
+      setEditFixedAmount(result.nextAmountStr);
+    }
+    if (result.shouldClearError) {
+      setEditFixedErrors((prev) => clearFieldError(prev, "amount"));
     }
   };
 
@@ -2505,13 +2618,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
             currency="€"
             showSyncAmountAction={
               manualAmountLocked &&
-              manualExpenseItems.length > 0 &&
+              hasNonAdjustmentItems(manualExpenseItems) &&
               Math.abs(
                 (parseDecimalInput(amount) || 0) -
-                  manualExpenseItems.reduce(
-                    (sum, it) => sum + (it.finalPrice ?? it.price),
-                    0
-                  )
+                  getReceiptItemsSum(manualExpenseItems)
               ) > 0.01
             }
             onRequestSyncAmount={(itemsSum) => {
@@ -2938,13 +3048,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                       currency={editFixedCurrency || "€"}
                       showSyncAmountAction={
                         editFixedAmountLocked &&
-                        editFixedItems.length > 0 &&
+                        hasNonAdjustmentItems(editFixedItems) &&
                         Math.abs(
                           (parseDecimalInput(editFixedAmount) || 0) -
-                            editFixedItems.reduce(
-                              (sum, it) => sum + (it.finalPrice ?? it.price),
-                              0
-                            )
+                            getReceiptItemsSum(editFixedItems)
                         ) > 0.01
                       }
                       onRequestSyncAmount={(itemsSum) => {
@@ -3216,23 +3323,57 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                               {t("expenses.itemsHeaderCount", { count: parsedFixed.items.length })}
                             </span>
                             <ul className="space-y-1 pt-1 border-t border-slate-200/60 dark:border-slate-700/60">
-                              {parsedFixed.items.map((sub, idx) => (
-                                <li
-                                  key={idx}
-                                  className="flex items-start justify-between gap-2 text-slate-700 dark:text-slate-300"
-                                >
-                                  <span className="break-words min-w-0 flex-1">
-                                    • {sub.quantity && sub.quantity >= 1 ? `${sub.quantity} x ` : ""}
-                                    {sub.name}
-                                  </span>
-                                  <span className="font-mono font-semibold tabular-nums shrink-0 text-slate-900 dark:text-slate-100">
-                                    {formatSignedCurrency(
-                                      sub.finalPrice ?? sub.price,
-                                      parsedFixed.currencySymbol || "€"
-                                    )}
-                                  </span>
-                                </li>
-                              ))}
+                              {parsedFixed.items.map((sub, idx) => {
+                                const isNegDiscount = isDiscountReceiptItem(sub);
+                                const isTip = isTipReceiptItem(sub);
+                                return (
+                                  <li
+                                    key={idx}
+                                    className="flex items-start justify-between gap-2 text-slate-700 dark:text-slate-300"
+                                  >
+                                    <span className="break-words min-w-0 flex-1">
+                                      {isNegDiscount ? (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100/80 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 font-semibold">
+                                          <span aria-hidden="true">🏷</span>
+                                          <span>
+                                            {sub.quantity && sub.quantity > 1
+                                              ? `${sub.quantity} x ${sub.name}`
+                                              : sub.name}
+                                          </span>
+                                        </span>
+                                      ) : isTip ? (
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100/80 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 font-semibold">
+                                          <span aria-hidden="true">💰</span>
+                                          <span>
+                                            {language === "bg"
+                                              ? sub.name
+                                              : t("expenses.tipLabel").replace(/:$/, "")}
+                                          </span>
+                                        </span>
+                                      ) : (
+                                        <>
+                                          • {sub.quantity && sub.quantity >= 1 ? `${sub.quantity} x ` : ""}
+                                          {sub.name}
+                                        </>
+                                      )}
+                                    </span>
+                                    <span
+                                      className={`font-mono font-semibold tabular-nums shrink-0 ${
+                                        isNegDiscount
+                                          ? "text-emerald-700 dark:text-emerald-400"
+                                          : "text-slate-900 dark:text-slate-100"
+                                      }`}
+                                    >
+                                      {sub.isPriceUnset
+                                        ? "—"
+                                        : formatSignedCurrency(
+                                            sub.finalPrice ?? sub.price,
+                                            parsedFixed.currencySymbol || "€"
+                                          )}
+                                    </span>
+                                  </li>
+                                );
+                              })}
                             </ul>
                           </div>
                         )}
@@ -3475,13 +3616,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                         currency={editExpenseCurrency || "€"}
                         showSyncAmountAction={
                           editExpenseAmountLocked &&
-                          editExpenseItems.length > 0 &&
+                          hasNonAdjustmentItems(editExpenseItems) &&
                           Math.abs(
                             (parseDecimalInput(editExpenseAmount) || 0) -
-                              editExpenseItems.reduce(
-                                (sum, it) => sum + (it.finalPrice ?? it.price),
-                                0
-                              )
+                              getReceiptItemsSum(editExpenseItems)
                           ) > 0.01
                         }
                         onRequestSyncAmount={(itemsSum) => {
@@ -3853,7 +3991,11 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                                         ) : isTip ? (
                                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100/80 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 font-semibold">
                                             <span aria-hidden="true">💰</span>
-                                            <span>{item.name}</span>
+                                            <span>
+                                              {language === "bg"
+                                                ? item.name
+                                                : t("expenses.tipLabel").replace(/:$/, "")}
+                                            </span>
                                           </span>
                                         ) : (
                                           <>
@@ -3898,11 +4040,22 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                             </ul>
                           ) : (
                             <div className="text-xs text-slate-500 dark:text-slate-400 italic">
-                              {isDiscountReceiptItem(parsedReceipt.items[0]) ? "🏷 " : "• "}
-                              {parsedReceipt.items[0].quantity && parsedReceipt.items[0].quantity >= 1 && !isDiscountReceiptItem(parsedReceipt.items[0])
+                              {isDiscountReceiptItem(parsedReceipt.items[0])
+                                ? "🏷 "
+                                : isTipReceiptItem(parsedReceipt.items[0])
+                                ? "💰 "
+                                : "• "}
+                              {parsedReceipt.items[0].quantity &&
+                              parsedReceipt.items[0].quantity >= 1 &&
+                              !isDiscountReceiptItem(parsedReceipt.items[0]) &&
+                              !isTipReceiptItem(parsedReceipt.items[0])
                                 ? `${parsedReceipt.items[0].quantity} x `
                                 : ""}
-                              {parsedReceipt.items[0].name}
+                              {isTipReceiptItem(parsedReceipt.items[0])
+                                ? language === "bg"
+                                  ? parsedReceipt.items[0].name
+                                  : t("expenses.tipLabel").replace(/:$/, "")
+                                : parsedReceipt.items[0].name}
                               {!parsedReceipt.items[0].isPriceUnset
                                 ? ` (${formatSignedCurrency(
                                     parsedReceipt.items[0].finalPrice ?? parsedReceipt.items[0].price,

@@ -828,7 +828,7 @@ export async function analyzeReceiptWithGemini(input: {
                   const effectivePrice =
                     finalPrice !== undefined
                       ? finalPrice
-                      : rawPrice > 0
+                      : rawPrice !== 0
                       ? rawPrice
                       : rawOrig;
 
@@ -850,7 +850,19 @@ export async function analyzeReceiptWithGemini(input: {
                   }
                   return item;
                 })
-                .filter((it: GeminiReceiptItem) => it.name.length > 0 && it.price >= 0 && (it.price > 0 || (it.originalPrice ?? 0) > 0))
+                .filter((it: GeminiReceiptItem) => {
+                  if (it.name.length === 0) return false;
+                  if (it.price > 0 || (it.originalPrice ?? 0) > 0) return true;
+                  if (
+                    it.price < 0 &&
+                    /(?:отстъпк|намалени|промо|лоял|бонус|ваучер|купон|корекц|discount|loyalty|promo|coupon|voucher|rebate|reduction|adjustment|credit)/i.test(
+                      it.name
+                    )
+                  ) {
+                    return true;
+                  }
+                  return false;
+                })
             : [];
 
           const normalizedQuantityLines: string[] = Array.isArray(parsedData?.quantityLines)
