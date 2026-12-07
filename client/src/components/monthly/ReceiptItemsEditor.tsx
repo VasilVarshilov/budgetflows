@@ -3,12 +3,10 @@ import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Check,
-  CheckSquare,
   ListChecks,
   Pencil,
   Plus,
   Save,
-  Square,
   Trash2,
   X,
 } from "lucide-react";
@@ -485,7 +483,11 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
             </p>
           )}
         </div>
-        <div className="flex items-center flex-wrap gap-1.5 shrink-0">
+      </div>
+
+      {/* Primary Actions Row: Add Item Manually + Add Tip + Add Discount */}
+      <div className="space-y-2.5 pb-2 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2">
           <button
             type="button"
             onClick={() => {
@@ -493,40 +495,76 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
               setEditingItemIndex(null);
               reportError(null);
             }}
-            className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white transition-colors flex items-center gap-1.5 cursor-pointer shadow-2xs active:scale-[0.99]"
+            className="min-h-[40px] w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-900 dark:text-indigo-200 border border-indigo-300 dark:border-indigo-700/80 transition-colors flex items-center justify-center sm:justify-start gap-2 cursor-pointer shadow-2xs active:scale-[0.99]"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-4 h-4 shrink-0" />
             <span>{t("ocr.addManualItemBtn")}</span>
           </button>
-          {isScanReview && items.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={onSelectAll}
-                disabled={activeSelected.size === items.length}
-                className="min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors flex items-center gap-1 cursor-pointer"
-              >
-                <CheckSquare className="w-3.5 h-3.5" />
-                <span>{t("ocr.selectAllBtn")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={onDeselectAll}
-                disabled={activeSelected.size === 0}
-                className="min-h-[38px] px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors flex items-center gap-1 cursor-pointer"
-              >
-                <Square className="w-3.5 h-3.5" />
-                <span>{t("ocr.clearAllBtn")}</span>
-              </button>
-            </>
+
+          {(!isScanReview || onOpenTipModal) && (
+            <button
+              type="button"
+              onClick={handleOpenTipAction}
+              className="min-h-[40px] w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700/80 transition-colors flex items-center justify-center sm:justify-start gap-2 cursor-pointer shadow-2xs active:scale-[0.99]"
+            >
+              <span aria-hidden="true">💰</span>
+              <span>{t("ocr.addTipLabel")}</span>
+              {resolvedExistingTipItem && (
+                <span className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-200/80 dark:bg-amber-800/80 text-amber-950 dark:text-amber-100 tabular-nums">
+                  {fmtPrice(
+                    resolvedExistingTipItem.finalPrice ??
+                      resolvedExistingTipItem.price
+                  )}
+                </span>
+              )}
+            </button>
+          )}
+
+          {(!isScanReview || onOpenDiscountModal) && (
+            <button
+              type="button"
+              onClick={handleOpenDiscountAction}
+              className="min-h-[40px] w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700/80 transition-colors flex items-center justify-center sm:justify-start gap-2 cursor-pointer shadow-2xs active:scale-[0.99]"
+            >
+              <span aria-hidden="true">🏷</span>
+              <span>{t("ocr.addDiscountLabel")}</span>
+              {resolvedNegativeDiscountSum > 0 && (
+                <span className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-200/80 dark:bg-emerald-800/80 text-emerald-950 dark:text-emerald-100 tabular-nums">
+                  {resolvedNegativeDiscountCount > 1
+                    ? `${resolvedNegativeDiscountCount} · `
+                    : ""}
+                  {fmtPrice(-resolvedNegativeDiscountSum)}
+                </span>
+              )}
+            </button>
           )}
         </div>
-      </div>
 
-      {/* Operations: Split Bill (Scan Review) + Add Tip + Add Discount (Scan Review & Manual Expense) */}
-      {(isScanReview || !isScanReview) && (
-        <div className="space-y-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-          {isScanReview && items.length > 0 && onToggleSplitBill && (
+        {/* Secondary Selection Row (Scan Review): Покажи всички / Изчисти избор */}
+        {isScanReview && items.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80">
+            <button
+              type="button"
+              onClick={onSelectAll}
+              disabled={activeSelected.size === items.length}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50/80 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center cursor-pointer"
+            >
+              <span>{t("ocr.selectAllBtn")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onDeselectAll}
+              disabled={activeSelected.size === 0}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors inline-flex items-center justify-center cursor-pointer"
+            >
+              <span>{t("ocr.clearAllBtn")}</span>
+            </button>
+          </div>
+        )}
+
+        {/* Split Bill Toggle (Scan Review) */}
+        {isScanReview && items.length > 0 && onToggleSplitBill && (
+          <div className="pt-1.5 border-t border-slate-100 dark:border-slate-800/80">
             <button
               type="button"
               role="switch"
@@ -552,61 +590,9 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                 />
               </span>
             </button>
-          )}
-
-          <div
-            className={`${
-              isScanReview ? "space-y-2" : "flex flex-col sm:flex-row sm:flex-wrap gap-2"
-            } ${
-              isScanReview && items.length > 0
-                ? "pt-1.5 border-t border-slate-100 dark:border-slate-800/80"
-                : ""
-            }`}
-          >
-            {(!isScanReview || onOpenTipModal) && (
-              <div>
-                <button
-                  type="button"
-                  onClick={handleOpenTipAction}
-                  className="min-h-[40px] w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-700/80 transition-colors flex items-center justify-center sm:justify-start gap-2 cursor-pointer shadow-2xs active:scale-[0.99]"
-                >
-                  <span aria-hidden="true">💰</span>
-                  <span>{t("ocr.addTipLabel")}</span>
-                  {resolvedExistingTipItem && (
-                    <span className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-200/80 dark:bg-amber-800/80 text-amber-950 dark:text-amber-100 tabular-nums">
-                      {fmtPrice(
-                        resolvedExistingTipItem.finalPrice ??
-                          resolvedExistingTipItem.price
-                      )}
-                    </span>
-                  )}
-                </button>
-              </div>
-            )}
-
-            {(!isScanReview || onOpenDiscountModal) && (
-              <div>
-                <button
-                  type="button"
-                  onClick={handleOpenDiscountAction}
-                  className="min-h-[40px] w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs sm:text-sm font-bold bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-900 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700/80 transition-colors flex items-center justify-center sm:justify-start gap-2 cursor-pointer shadow-2xs active:scale-[0.99]"
-                >
-                  <span aria-hidden="true">🏷</span>
-                  <span>{t("ocr.addDiscountLabel")}</span>
-                  {resolvedNegativeDiscountSum > 0 && (
-                    <span className="ml-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-200/80 dark:bg-emerald-800/80 text-emerald-950 dark:text-emerald-100 tabular-nums">
-                      {resolvedNegativeDiscountCount > 1
-                        ? `${resolvedNegativeDiscountCount} · `
-                        : ""}
-                      {fmtPrice(-resolvedNegativeDiscountSum)}
-                    </span>
-                  )}
-                </button>
-              </div>
-            )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Manual Add Item Inline Form */}
       {showAddItemForm && (

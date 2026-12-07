@@ -2562,9 +2562,9 @@ export const es: TranslationShape<TranslationSchema> = {
     receiptItemsHeader: "Artículos del recibo ({count})",
     receiptItemsSub:
       "Selecciona, edita o añade un artículo faltante manualmente",
-    addManualItemBtn: "+ Añadir artículo manualmente",
-    selectAllBtn: "Todos",
-    clearAllBtn: "Limpiar",
+    addManualItemBtn: "Añadir artículo manualmente",
+    selectAllBtn: "Mostrar todos",
+    clearAllBtn: "Limpiar selección",
     splitBillLabel: "Dividir cuenta",
     addTipLabel: "Añadir propina",
     addDiscountLabel: "Añadir descuento",
