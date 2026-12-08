@@ -199,6 +199,88 @@ export function parseGeminiNum(val: unknown): number {
 const PURE_PACKAGING_CONTINUATION_RE =
   /^(?:[вВ]\s+)?(?:(?:кутия|кут\.|опаковка|опак\.|пакет|буркан|бутилка|бут\.|кен|флакон|туба|тарелка|плик|торба|box|pack|bottle|jar|can|tray|bag)\s*)*\d+(?:[.,]\d+)?\s*(?:гр\.?|г\.?|кг\.?|мл\.?|л\.?|бр\.?|шт\.?|см\.?|мм\.?|g|gr|kg|ml|l|pcs)\s*$/i;
 
+const CYR_TOKEN_HOMOGLYPH_MAP: Record<string, string> = {
+  A: "А",
+  a: "а",
+  B: "В",
+  C: "С",
+  c: "с",
+  E: "Е",
+  e: "е",
+  H: "Н",
+  K: "К",
+  k: "к",
+  M: "М",
+  O: "О",
+  o: "о",
+  P: "Р",
+  p: "р",
+  T: "Т",
+  X: "Х",
+  x: "х",
+  y: "у",
+};
+
+/**
+ * Normalizes OCR-noisy receipt discount labels (e.g. "E «Отстъпка 2% #" -> "Отстъпка 2%")
+ * without altering discount percentages, amounts, or OCR extraction logic.
+ */
+export function cleanReceiptDiscountLabel(rawLabel: string): string {
+  if (!rawLabel || typeof rawLabel !== "string") return "Отстъпка";
+
+  let text = rawLabel
+    .replace(/[−–—\u2212\u2012]/g, "-")
+    // Strip thermal receipt framing quotes, bullets, hashes, brackets, and symbols
+    .replace(/[«»„“"'`•*#_|[\]{}()<>~=+^\\;]+/g, " ")
+    // Strip stray currency symbols and standalone currency codes
+    .replace(/[$€£]+/g, " ")
+    .replace(/(?:^|\s)(?:EUR|BGN|лв\.?)(?=$|\s)/gi, " ")
+    // Strip trailing or embedded explicit negative monetary amounts (never touching percentages like 2.00%)
+    .replace(/(?:^|\s)-\s*\d{1,5}[.,]\d{2}(?!\s*%)(?=$|\s)/g, " ")
+    // Normalize percentage suffixes ("2.00 %" -> "2%", "2 %" -> "2%")
+    .replace(/(\d+)\s*[.,]\s*00\s*%/g, "$1%")
+    .replace(/(\d)\s+%/g, "$1%")
+    .replace(/[:/]+/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[.,\-\s]+|[.,\-\s]+$/g, "")
+    .trim();
+
+  // Repair Latin homoglyphs only inside tokens containing Cyrillic letters (preserves "Lidl Plus", "Card", etc.)
+  text = text
+    .split(" ")
+    .map((tok) =>
+      /[а-яА-Я]/.test(tok)
+        ? tok.replace(/[ABCEHKMOPTXacekopxy]/g, (ch) => CYR_TOKEN_HOMOGLYPH_MAP[ch] || ch)
+        : tok
+    )
+    .join(" ");
+
+  // Strip stray leading single-letter OCR column/border artifacts (e.g. "E Отстъпка 2%" -> "Отстъпка 2%")
+  text = text
+    .replace(/^(?:[A-Za-zА-Яа-я]\s+)+(?=[а-яА-Яa-zA-Z]{2,})/, "")
+    // Strip stray trailing single-letter VAT/OCR artifacts (e.g. "Отстъпка 2% E" -> "Отстъпка 2%")
+    .replace(/\s+[A-Za-zА-Яа-я](?:\s+[A-Za-zА-Яа-я])*$/, "")
+    .replace(/^[.,\-\s]+|[.,\-\s]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!text || !/[а-яА-Яa-zA-Z]{2,}/.test(text)) {
+    const pctMatch = rawLabel.match(/(\d+(?:[.,]\d+)?)\s*%/);
+    const pctClean = pctMatch ? ` ${pctMatch[1].replace(/[.,]00$/, "")}%` : "";
+    return `Отстъпка${pctClean}`;
+  }
+
+  const letters = text.replace(/[^а-яА-Яa-zA-Z]/g, "");
+  const upperCount = (letters.match(/[А-ЯA-Z]/g) || []).length;
+  if (letters.length > 0 && upperCount / letters.length >= 0.75) {
+    text = text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+  } else if (/^[a-zа-я]/.test(text)) {
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  return text;
+}
+
 export function deduplicateReceiptContinuationItems<
   T extends { name: string; price: number; originalPrice?: number; finalPrice?: number }
 >(items: T[], receiptTotal?: number): T[] {
@@ -882,7 +964,7 @@ export async function analyzeReceiptWithGemini(input: {
                   const rawFinal = parseFloat(parseGeminiNum(it?.finalPrice).toFixed(2));
                   const discLabel =
                     typeof it?.discountLabel === "string" && it.discountLabel.trim()
-                      ? it.discountLabel.trim()
+                      ? cleanReceiptDiscountLabel(it.discountLabel.trim())
                       : undefined;
 
                   const hasDiscount = rawDisc > 0 && (rawOrig > rawDisc || rawPrice > 0);
@@ -924,12 +1006,8 @@ export async function analyzeReceiptWithGemini(input: {
                   return item;
                 })
                 .map((it: GeminiReceiptItem) => {
-                  if (it.price < 0 && !/[а-яА-Яa-zA-Z]{2,}/.test(it.name)) {
-                    const pctMatch = it.name.match(/(\d+(?:[.,]\d+)?)\s*%/);
-                    const pctClean = pctMatch
-                      ? ` ${pctMatch[1].replace(/\.00$/, "").replace(/,00$/, "")}%`
-                      : "";
-                    return { ...it, name: `Отстъпка${pctClean}` };
+                  if (it.price < 0) {
+                    return { ...it, name: cleanReceiptDiscountLabel(it.name) };
                   }
                   return it;
                 })

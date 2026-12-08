@@ -69,6 +69,7 @@ import {
   isTipReceiptItem,
 } from "@/utils/expenseFormatter";
 import { formatReceiptNotes } from "@/utils/receiptParser";
+import { cleanReceiptDiscountLabel } from "@shared/receiptOcrGemini";
 import {
   isCompletedExpense,
   isPlannedExpense,
@@ -3337,8 +3338,8 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                                           <span aria-hidden="true">🏷</span>
                                           <span>
                                             {sub.quantity && sub.quantity > 1
-                                              ? `${sub.quantity} x ${sub.name}`
-                                              : sub.name}
+                                              ? `${sub.quantity} x ${cleanReceiptDiscountLabel(sub.name)}`
+                                              : cleanReceiptDiscountLabel(sub.name)}
                                           </span>
                                         </span>
                                       ) : isTip ? (
@@ -3984,8 +3985,8 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                                             <span aria-hidden="true">🏷</span>
                                             <span>
                                               {item.quantity && item.quantity > 1
-                                                ? `${item.quantity} x ${item.name}`
-                                                : item.name}
+                                                ? `${item.quantity} x ${cleanReceiptDiscountLabel(item.name)}`
+                                                : cleanReceiptDiscountLabel(item.name)}
                                             </span>
                                           </span>
                                         ) : isTip ? (
@@ -4010,7 +4011,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                                             {fmtItemPrice(item.originalPrice)}
                                           </span>
                                           <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                                            -{fmtItemPrice(item.discount)} {item.discountLabel || t("ocr.discountWord")}
+                                            -{fmtItemPrice(item.discount)}{" "}
+                                            {item.discountLabel
+                                              ? cleanReceiptDiscountLabel(item.discountLabel)
+                                              : t("ocr.discountWord")}
                                           </span>
                                           <span className="text-slate-600 dark:text-slate-300 font-medium">
                                             {t("ocr.finalItemPrice", { price: fmtItemPrice(netPrice) })}
@@ -4039,30 +4043,49 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                               })}
                             </ul>
                           ) : (
-                            <div className="text-xs text-slate-500 dark:text-slate-400 italic">
-                              {isDiscountReceiptItem(parsedReceipt.items[0])
-                                ? "🏷 "
-                                : isTipReceiptItem(parsedReceipt.items[0])
-                                ? "💰 "
-                                : "• "}
-                              {parsedReceipt.items[0].quantity &&
-                              parsedReceipt.items[0].quantity >= 1 &&
-                              !isDiscountReceiptItem(parsedReceipt.items[0]) &&
-                              !isTipReceiptItem(parsedReceipt.items[0])
-                                ? `${parsedReceipt.items[0].quantity} x `
-                                : ""}
-                              {isTipReceiptItem(parsedReceipt.items[0])
-                                ? language === "bg"
-                                  ? parsedReceipt.items[0].name
-                                  : t("expenses.tipLabel").replace(/:$/, "")
-                                : parsedReceipt.items[0].name}
-                              {!parsedReceipt.items[0].isPriceUnset
-                                ? ` (${formatSignedCurrency(
-                                    parsedReceipt.items[0].finalPrice ?? parsedReceipt.items[0].price,
-                                    parsedReceipt.currencySymbol || "€"
-                                  )})`
-                                : ""}{" "}
-                              {t("expenses.collapsedItemsMore", { count: parsedReceipt.items.length - 1 })}
+                            <div className="text-xs text-slate-500 dark:text-slate-400 italic flex flex-wrap items-center gap-1.5">
+                              {isDiscountReceiptItem(parsedReceipt.items[0]) ? (
+                                <>
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100/80 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 font-semibold not-italic">
+                                    <span aria-hidden="true">🏷</span>
+                                    <span>
+                                      {cleanReceiptDiscountLabel(parsedReceipt.items[0].name)}
+                                    </span>
+                                  </span>
+                                  {!parsedReceipt.items[0].isPriceUnset && (
+                                    <span className="font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400 not-italic">
+                                      {formatSignedCurrency(
+                                        parsedReceipt.items[0].finalPrice ??
+                                          parsedReceipt.items[0].price,
+                                        parsedReceipt.currencySymbol || "€"
+                                      )}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <span>
+                                  {isTipReceiptItem(parsedReceipt.items[0]) ? "💰 " : "• "}
+                                  {parsedReceipt.items[0].quantity &&
+                                  parsedReceipt.items[0].quantity >= 1 &&
+                                  !isTipReceiptItem(parsedReceipt.items[0])
+                                    ? `${parsedReceipt.items[0].quantity} x `
+                                    : ""}
+                                  {isTipReceiptItem(parsedReceipt.items[0])
+                                    ? language === "bg"
+                                      ? parsedReceipt.items[0].name
+                                      : t("expenses.tipLabel").replace(/:$/, "")
+                                    : parsedReceipt.items[0].name}
+                                  {!parsedReceipt.items[0].isPriceUnset
+                                    ? ` (${formatSignedCurrency(
+                                        parsedReceipt.items[0].finalPrice ?? parsedReceipt.items[0].price,
+                                        parsedReceipt.currencySymbol || "€"
+                                      )})`
+                                    : ""}
+                                </span>
+                              )}{" "}
+                              <span>
+                                {t("expenses.collapsedItemsMore", { count: parsedReceipt.items.length - 1 })}
+                              </span>
                             </div>
                           )}
                         </div>
