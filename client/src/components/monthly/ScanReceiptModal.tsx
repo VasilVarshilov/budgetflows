@@ -72,6 +72,7 @@ import { useI18n } from "@/i18n";
 import { translateBudgetName, translateCategoryName } from "@/i18n/helpers";
 import {
   GEMINI_RECEIPT_MODELS,
+  cleanReceiptDiscountLabel,
   deduplicateReceiptContinuationItems,
   type GeminiProgressEvent,
 } from "@shared/receiptOcrGemini";
@@ -2111,7 +2112,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                       : parseFloat(String(it?.finalPrice || "").replace(/[^\d.,-]/g, "").replace(",", "."));
                   const discLabel =
                     typeof it?.discountLabel === "string" && it.discountLabel.trim()
-                      ? it.discountLabel.trim()
+                      ? cleanReceiptDiscountLabel(it.discountLabel.trim())
                       : undefined;
                   const hasDiscount = Number.isFinite(rawDisc) && rawDisc > 0;
                   const origPrice = hasDiscount
@@ -2159,12 +2160,8 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   return res;
                 })
                 .map((it: ReconcileItemInput) => {
-                  if (it.price < 0 && !/[а-яА-Яa-zA-Z]{2,}/.test(it.name)) {
-                    const pctMatch = it.name.match(/(\d+(?:[.,]\d+)?)\s*%/);
-                    const pctClean = pctMatch
-                      ? ` ${pctMatch[1].replace(/\.00$/, "").replace(/,00$/, "")}%`
-                      : "";
-                    return { ...it, name: `Отстъпка${pctClean}` };
+                  if (it.price < 0) {
+                    return { ...it, name: cleanReceiptDiscountLabel(it.name) };
                   }
                   return it;
                 })
