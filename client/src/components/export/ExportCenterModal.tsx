@@ -849,7 +849,17 @@ export const ExportCenterPanel: React.FC<ExportCenterPanelProps> = ({
             {t("exportCenter.formatsFooter")}{" "}
             <strong className="text-slate-700 dark:text-slate-300">TXT</strong>,{" "}
             <strong className="text-slate-700 dark:text-slate-300">PNG</strong>{" "}
-            {language === "bg" ? "и" : language === "es" ? "y" : "&"}{" "}
+            {language === "bg"
+              ? "и"
+              : language === "es"
+              ? "y"
+              : language === "de"
+              ? "und"
+              : language === "fr"
+              ? "et"
+              : language === "it" || language === "pt"
+              ? "e"
+              : "&"}{" "}
             <strong className="text-emerald-700 dark:text-emerald-400">Excel (.xlsx)</strong>
           </div>
 

@@ -29,6 +29,7 @@ import {
   formatShortMonthIndex,
   translateCategoryName,
   useI18n,
+  type SupportedLanguage,
 } from "@/i18n";
 
 interface CategoryTrendsSectionProps {
@@ -43,7 +44,7 @@ const PERIOD_OPTIONS: CategoryTrendPeriod[] = ["3m", "6m", "12m", "all"];
 
 interface MiniChartProps {
   item: CategoryTrendItem;
-  language: "bg" | "en" | "es";
+  language: SupportedLanguage;
 }
 
 const CategoryTrendMiniChart: React.FC<MiniChartProps> = ({ item, language }) => {

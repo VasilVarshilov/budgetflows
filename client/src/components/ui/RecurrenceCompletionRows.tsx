@@ -331,7 +331,11 @@ export const RecurrenceCompletionRows: React.FC<RecurrenceCompletionRowsProps> =
                     {t("recurrence.yearlyDesc", {
                       day: clampedYearlyDay,
                       month:
-                        language === "bg" || language === "es"
+                        language === "bg" ||
+                        language === "es" ||
+                        language === "fr" ||
+                        language === "it" ||
+                        language === "pt"
                           ? formatFullMonthIndex(effectiveMonthOfYear, language).toLowerCase()
                           : formatFullMonthIndex(effectiveMonthOfYear, language),
                     })}

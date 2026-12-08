@@ -28,7 +28,7 @@ import { SavingsTab } from "@/components/savings/SavingsTab";
 import { BackupRestoreSection } from "@/components/backup/BackupRestoreSection";
 import { BudgetManagementTab } from "@/components/budgets/BudgetManagementTab";
 import { AiAnalysisTab } from "@/components/analysis/AiAnalysisTab";
-import { HomeInventoryTab } from "@/components/inventory/HomeInventoryTab";
+import { HomeInventoryTab, type InventoryQuickFilter } from "@/components/inventory/HomeInventoryTab";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { NotificationCenter } from "@/components/notifications/NotificationCenter";
@@ -250,6 +250,11 @@ const AppContent: React.FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>("dashboard");
   const [calendarInitialDate, setCalendarInitialDate] = useState<string | null>(null);
   const [pendingRecordTarget, setPendingRecordTarget] = useState<OpenRecordTarget | null>(null);
+  const [pendingInventoryFilter, setPendingInventoryFilter] = useState<{
+    filter: InventoryQuickFilter;
+    categoryId?: string;
+    nonce: number;
+  } | null>(null);
   const [defaultCurrentMonth] = useState(() => getCurrentMonthBulgarian());
   const [expensesSelectedMonth, setExpensesSelectedMonthState] = useState(() =>
     readStoredTabMonth(STORAGE_BASE_EXPENSES_MONTH)
@@ -1021,6 +1026,19 @@ const AppContent: React.FC = () => {
     setActiveTab("calendar");
   }, []);
 
+  const handleOpenInventoryFilter = useCallback(
+    (filter: InventoryQuickFilter, categoryId?: string) => {
+      setIsMobileMoreOpen(false);
+      setPendingInventoryFilter({
+        filter,
+        ...(categoryId ? { categoryId } : {}),
+        nonce: Date.now(),
+      });
+      setActiveTab("inventory");
+    },
+    []
+  );
+
   const handleOpenRecordFromCalendar = useCallback((ev: CalendarEvent) => {
     if (ev.recordListType === "template") {
       setPendingRecordTarget({
@@ -1756,6 +1774,7 @@ const AppContent: React.FC = () => {
             monthlyData={monthlyData}
             globalSavings={globalSavings}
             onNavigateTab={handleSelectTab}
+            onOpenInventory={handleOpenInventoryFilter}
             onOpenCalendar={handleOpenCalendar}
             onOpenRecord={handleOpenDashboardRecord}
             onTriggerSync={triggerAutoSync}
@@ -1843,6 +1862,8 @@ const AppContent: React.FC = () => {
           <HomeInventoryTab
             onInventoryChanged={triggerAutoSync}
             actor={displayUser?.email || displayUser?.displayName || undefined}
+            pendingQuickFilter={pendingInventoryFilter}
+            onConsumePendingFilter={() => setPendingInventoryFilter(null)}
           />
         )}
 

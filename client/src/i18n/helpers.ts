@@ -7,6 +7,10 @@ import {
 import { bg, type TranslationSchema } from "./resources/bg";
 import { en } from "./resources/en";
 import { es } from "./resources/es";
+import { de } from "./resources/de";
+import { fr } from "./resources/fr";
+import { it } from "./resources/it";
+import { pt } from "./resources/pt";
 import type { TranslationShape } from "./types";
 import type { AppNotification } from "@/types";
 
@@ -14,12 +18,24 @@ export const RESOURCES: Record<SupportedLanguage, TranslationShape<TranslationSc
   bg,
   en,
   es,
+  de,
+  fr,
+  it,
+  pt,
 };
 
 const BG_MONTHS = bg.months.full;
 
 export function isSupportedLanguage(val: unknown): val is SupportedLanguage {
-  return val === "bg" || val === "en" || val === "es";
+  return (
+    val === "bg" ||
+    val === "en" ||
+    val === "es" ||
+    val === "de" ||
+    val === "fr" ||
+    val === "it" ||
+    val === "pt"
+  );
 }
 
 export function getCurrentLanguage(): SupportedLanguage {

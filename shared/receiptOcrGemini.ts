@@ -223,7 +223,7 @@ const CYR_TOKEN_HOMOGLYPH_MAP: Record<string, string> = {
 
 /**
  * Normalizes OCR-noisy receipt discount labels (e.g. "E «Отстъпка 2% #" -> "Отстъпка 2%")
- * without altering numbers/percentages or discount amounts.
+ * without altering discount percentages, amounts, or OCR extraction logic.
  */
 export function cleanReceiptDiscountLabel(rawLabel: string): string {
   if (!rawLabel || typeof rawLabel !== "string") return "Отстъпка";

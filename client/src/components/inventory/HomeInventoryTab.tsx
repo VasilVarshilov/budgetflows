@@ -56,7 +56,7 @@ import { InventoryExportModal } from "./InventoryExportModal";
 import { ReceiveStockModal, RemoveStockModal } from "./StockOperationsModal";
 import { translateCategoryName, useI18n } from "@/i18n";
 
-type InventoryQuickFilter =
+export type InventoryQuickFilter =
   | "all"
   | "expiring"
   | "expired"
@@ -69,6 +69,12 @@ type MovementFilter = "all" | InventoryMovementType;
 interface HomeInventoryTabProps {
   onInventoryChanged?: () => void;
   actor?: string;
+  pendingQuickFilter?: {
+    filter: InventoryQuickFilter;
+    categoryId?: string;
+    nonce: number;
+  } | null;
+  onConsumePendingFilter?: () => void;
 }
 
 function formatSignedQuantity(delta: number): string {
@@ -80,6 +86,8 @@ function formatSignedQuantity(delta: number): string {
 export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
   onInventoryChanged,
   actor,
+  pendingQuickFilter,
+  onConsumePendingFilter,
 }) => {
   const { language, t } = useI18n();
   const [subTab, setSubTab] = useState<InventorySubTab>("inventory");
@@ -156,6 +164,15 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
       );
     };
   }, [syncAllInventoryState]);
+
+  useEffect(() => {
+    if (!pendingQuickFilter) return;
+    setSubTab("inventory");
+    setQuickFilter(pendingQuickFilter.filter);
+    setCategoryFilter(pendingQuickFilter.categoryId || "all");
+    setSearchQuery("");
+    onConsumePendingFilter?.();
+  }, [pendingQuickFilter, onConsumePendingFilter]);
 
   useEffect(() => {
     if (!isViewMenuOpen) return;

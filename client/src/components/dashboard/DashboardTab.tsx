@@ -36,6 +36,8 @@ import {
 import { DashboardCarousel } from "./DashboardCarousel";
 import { DashboardCardContent, UpcomingDashboardItem } from "./DashboardCards";
 import { CategoryTrendsSection } from "./CategoryTrendsSection";
+import { HomeInventoryDashboardSection } from "./HomeInventoryDashboardSection";
+import type { InventoryQuickFilter } from "@/components/inventory/HomeInventoryTab";
 import {
   DashboardCardId,
   loadDashboardCardOrder,
@@ -52,6 +54,7 @@ interface DashboardTabProps {
   monthlyData: Record<string, MonthlyRecord>;
   globalSavings: IncomeItem[];
   onNavigateTab?: (tab: "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "backup" | "budgets" | "ai-analysis") => void;
+  onOpenInventory?: (filter: InventoryQuickFilter, categoryId?: string) => void;
   onOpenCalendar?: (dateKey?: string) => void;
   onOpenRecord?: (target: {
     kind: "fixed" | "additional" | "income";
@@ -111,6 +114,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   monthlyData,
   globalSavings,
   onNavigateTab,
+  onOpenInventory,
   onOpenCalendar,
   onOpenRecord,
   onTriggerSync,
@@ -1105,6 +1109,12 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       <CategoryTrendsSection
         monthlyData={monthlyData}
         categoriesRevision={budgetsRevision}
+      />
+
+      {/* Home Inventory Overview Section */}
+      <HomeInventoryDashboardSection
+        onOpenInventory={onOpenInventory}
+        resetRevision={resetRevision}
       />
 
       {/* Filters & Export Bottom Sheet (mobile) / Modal Dialog (desktop) */}
