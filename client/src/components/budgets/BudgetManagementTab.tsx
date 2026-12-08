@@ -23,7 +23,6 @@ import {
   Settings2,
 } from "lucide-react";
 import { parseExpenseNote, formatSignedCurrency, isDiscountReceiptItem } from "@/utils/expenseFormatter";
-import { cleanReceiptDiscountLabel } from "@shared/receiptOcrGemini";
 import { MonthlyRecord, BudgetConfig, ExpenseCategory } from "@/types";
 import {
   loadBudgets,
@@ -1020,28 +1019,18 @@ export const BudgetManagementTab: React.FC<BudgetManagementTabProps> = ({
                                       return (
                                         <div
                                           key={sIdx}
-                                          className={`flex items-center justify-between gap-2 text-[10px] ${
+                                          className={`flex items-center justify-between text-[10px] ${
                                             isDiscount
-                                              ? "text-emerald-700 dark:text-emerald-400 font-semibold"
+                                              ? "text-emerald-700 dark:text-emerald-400 font-medium"
                                               : "text-slate-500 dark:text-slate-400"
                                           }`}
                                         >
-                                          {isDiscount ? (
-                                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100/80 dark:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 font-semibold max-w-[155px]">
-                                              <span aria-hidden="true">🏷</span>
-                                              <span className="truncate">
-                                                {cleanReceiptDiscountLabel(sub.name)}
-                                              </span>
-                                            </span>
-                                          ) : (
-                                            <span className="truncate max-w-[140px]">
-                                              • {sub.quantity && sub.quantity >= 1 ? `${sub.quantity} x ` : ""}
-                                              {sub.name}
-                                            </span>
-                                          )}
-                                          <span className="tabular-nums font-mono shrink-0">
-                                            {formatSignedCurrency(itemVal, "€")}
+                                          <span className="truncate max-w-[140px]">
+                                            {isDiscount ? "🏷 " : "• "}
+                                            {!isDiscount && sub.quantity && sub.quantity >= 1 ? `${sub.quantity} x ` : ""}
+                                            {sub.name}
                                           </span>
+                                          <span className="tabular-nums">{formatSignedCurrency(itemVal, "€")}</span>
                                         </div>
                                       );
                                     })}

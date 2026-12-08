@@ -44,7 +44,6 @@ import {
   isTipReceiptItem,
   parseExpenseNote,
 } from "@/utils/expenseFormatter";
-import { cleanReceiptDiscountLabel } from "@shared/receiptOcrGemini";
 import {
   getTransactionAllocations,
   loadSavingsGoals,
@@ -509,8 +508,8 @@ export const AiChatTransactionDetailsModal: React.FC<
                               <span aria-hidden="true">🏷</span>
                               <span>
                                 {rItem.quantity && rItem.quantity > 1
-                                  ? `${rItem.quantity} x ${cleanReceiptDiscountLabel(rItem.name)}`
-                                  : cleanReceiptDiscountLabel(rItem.name)}
+                                  ? `${rItem.quantity} x ${rItem.name}`
+                                  : rItem.name}
                               </span>
                             </span>
                           ) : isTip ? (
@@ -537,9 +536,7 @@ export const AiChatTransactionDetailsModal: React.FC<
                               </span>
                               <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                                 -{fmtItemPrice(rItem.discount)}{" "}
-                                {rItem.discountLabel
-                                  ? cleanReceiptDiscountLabel(rItem.discountLabel)
-                                  : t("ocr.discountWord")}
+                                {rItem.discountLabel || t("ocr.discountWord")}
                               </span>
                               <span className="text-slate-600 dark:text-slate-300 font-medium">
                                 {t("ocr.finalItemPrice", {

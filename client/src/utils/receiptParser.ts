@@ -3,8 +3,6 @@
  * Performs deterministic local text extraction on OCR outputs without requiring Gemini.
  */
 
-import { cleanReceiptDiscountLabel } from "@shared/receiptOcrGemini";
-
 export interface ReceiptLocationCandidate {
   placeName?: string;
   address: string;
@@ -1850,13 +1848,12 @@ export function extractItems(
           prevItem.discount = nextDiscount;
           prevItem.finalPrice = nextFinal;
           prevItem.price = nextFinal;
-          prevItem.discountLabel = cleanReceiptDiscountLabel(
+          prevItem.discountLabel =
             prevItem.discountLabel ||
-              pendingDiscountLabel ||
-              (/(?:lidl\s*plus|лидл\s*плюс)/i.test(toLatinMatchForm(line))
-                ? "Lidl Plus"
-                : "Отстъпка")
-          );
+            pendingDiscountLabel ||
+            (/(?:lidl\s*plus|лидл\s*плюс)/i.test(toLatinMatchForm(line))
+              ? "Lidl Plus"
+              : "Отстъпка");
           pendingDiscountLabel = undefined;
           consumedLineIndices.add(i);
           continue;
@@ -2929,14 +2926,9 @@ export function formatReceiptNotes(
     .map((it) => {
       const qty = it.quantity && it.quantity >= 1 ? it.quantity : 1;
       const netPrice = it.finalPrice ?? it.price;
-      const displayName =
-        netPrice < 0 ? cleanReceiptDiscountLabel(it.name) : it.name;
-      const base = `${qty} x ${displayName} - ${fmt(netPrice)}`;
+      const base = `${qty} x ${it.name} - ${fmt(netPrice)}`;
       if (it.discount && it.discount > 0 && it.originalPrice !== undefined) {
-        const cleanedLabel = it.discountLabel
-          ? cleanReceiptDiscountLabel(it.discountLabel)
-          : "";
-        const label = cleanedLabel ? ` ${cleanedLabel}` : "";
+        const label = it.discountLabel ? ` ${it.discountLabel}` : "";
         return `${base} (ориг. ${fmt(it.originalPrice)}, -${fmt(it.discount)}${label})`;
       }
       return base;
@@ -3054,7 +3046,12 @@ function formatCleanDiscountLabel(rawLine: string): string {
     .replace(/[-]+$/g, "")
     .trim();
 
-  return cleanReceiptDiscountLabel(withoutPrices);
+  if (!withoutPrices || !/[а-яА-Яa-zA-Z]{2,}/.test(withoutPrices)) {
+    return "Отстъпка";
+  }
+
+  const formatted = formatReadableItemName(withoutPrices);
+  return formatted.length >= 2 ? formatted : "Отстъпка";
 }
 
 function parseSingleOrDualMonetaryAmount(

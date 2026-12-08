@@ -18,7 +18,6 @@ import {
 } from "@/utils/expenseFormatter";
 import { parseDecimalInput, sanitizeDecimalInput } from "@/utils/formatting";
 import { useI18n } from "@/i18n";
-import { cleanReceiptDiscountLabel } from "@shared/receiptOcrGemini";
 
 export interface ReceiptItemsEditorProps {
   mode: "scanReview" | "manualExpense";
@@ -194,9 +193,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
     const netPrice = target.finalPrice ?? target.price;
     const isNegDiscount = netPrice < 0;
     setEditingItemIndex(idx);
-    setEditItemName(
-      isNegDiscount ? cleanReceiptDiscountLabel(target.name) : target.name
-    );
+    setEditItemName(target.name);
     setEditItemQuantity(
       String(target.quantity && target.quantity >= 1 ? target.quantity : 1)
     );
@@ -855,8 +852,8 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                             <span aria-hidden="true">🏷</span>
                             <span>
                               {item.quantity && item.quantity > 1
-                                ? `${item.quantity} x ${cleanReceiptDiscountLabel(item.name)}`
-                                : cleanReceiptDiscountLabel(item.name)}
+                                ? `${item.quantity} x ${item.name}`
+                                : item.name}
                             </span>
                           </span>
                         ) : (
@@ -877,9 +874,7 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                             </span>
                             <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                               -{fmtPrice(item.discount)}{" "}
-                              {item.discountLabel
-                                ? cleanReceiptDiscountLabel(item.discountLabel)
-                                : t("ocr.discountWord")}
+                              {item.discountLabel || t("ocr.discountWord")}
                             </span>
                             <span className="text-slate-600 dark:text-slate-300 font-medium">
                               {t("ocr.finalItemPrice", {
@@ -907,8 +902,8 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
                           <span aria-hidden="true">🏷</span>
                           <span>
                             {item.quantity && item.quantity > 1
-                              ? `${item.quantity} x ${cleanReceiptDiscountLabel(item.name)}`
-                              : cleanReceiptDiscountLabel(item.name)}
+                              ? `${item.quantity} x ${item.name}`
+                              : item.name}
                           </span>
                         </span>
                       ) : (

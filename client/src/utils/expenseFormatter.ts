@@ -3,7 +3,6 @@
  * Handles structured receipt items and backwards-compatible parsing of legacy single-line notes.
  */
 import { ReceiptItemDetail } from "@/types";
-import { cleanReceiptDiscountLabel } from "@shared/receiptOcrGemini";
 
 export interface ParsedExpenseNote {
   merchantName?: string;
@@ -409,14 +408,9 @@ export function formatReceiptItemsToText(items: ReceiptItemDetail[], currency = 
     .map((item) => {
       const netPrice = item.finalPrice ?? item.price;
       const qty = item.quantity && item.quantity >= 1 ? item.quantity : 1;
-      const displayName =
-        netPrice < 0 ? cleanReceiptDiscountLabel(item.name) : item.name;
-      const base = `• ${qty} x ${displayName} - ${fmt(netPrice)}`;
+      const base = `• ${qty} x ${item.name} - ${fmt(netPrice)}`;
       if (item.discount && item.discount > 0 && item.originalPrice !== undefined) {
-        const cleanedLabel = item.discountLabel
-          ? cleanReceiptDiscountLabel(item.discountLabel)
-          : "";
-        const label = cleanedLabel ? ` ${cleanedLabel}` : "";
+        const label = item.discountLabel ? ` ${item.discountLabel}` : "";
         return `${base} (ориг. ${fmt(item.originalPrice)}, -${fmt(item.discount)}${label})`;
       }
       return base;
