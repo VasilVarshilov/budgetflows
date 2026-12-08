@@ -15,6 +15,7 @@ import {
   SlidersHorizontal,
   Banknote,
   Package,
+  Settings,
 } from "lucide-react";
 
 // Components
@@ -29,11 +30,13 @@ import { BackupRestoreSection } from "@/components/backup/BackupRestoreSection";
 import { BudgetManagementTab } from "@/components/budgets/BudgetManagementTab";
 import { AiAnalysisTab } from "@/components/analysis/AiAnalysisTab";
 import { HomeInventoryTab, type InventoryQuickFilter } from "@/components/inventory/HomeInventoryTab";
+import { SubscriptionUsageSection } from "@/components/subscription/SubscriptionUsageSection";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { NotificationCenter } from "@/components/notifications/NotificationCenter";
 import { ThemeProvider } from "@/utils/themeContext";
 import { CloudSyncProvider, useCloudSync } from "@/utils/cloudSyncContext";
+import { SubscriptionProvider } from "@/utils/subscriptionContext";
 import { DriveRestoreModal } from "@/components/backup/DriveRestoreModal";
 import {
   BrandHeaderLockup,
@@ -83,6 +86,7 @@ import {
   reconcileExpirationMovements,
 } from "@/utils/homeInventoryStorage";
 import { ensureNewUserDefaults } from "@/utils/newUserDefaults";
+import { ensureAndSyncSubscription } from "@/utils/subscriptionStorage";
 import { resetPageScrollToTop, smoothScrollToTop } from "@/utils/scrollUtils";
 import {
   clearAllNotifications,
@@ -124,7 +128,7 @@ import {
   RecurringIncomeTemplate,
 } from "@/types";
 
-type Tab = "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "budgets" | "inventory" | "ai-analysis" | "backup";
+type Tab = "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "budgets" | "inventory" | "ai-analysis" | "backup" | "settings";
 
 interface NavTabConfig {
   id: Tab;
@@ -233,6 +237,15 @@ const NAV_TAB_CONFIGS: NavTabConfig[] = [
     descriptionKey: "nav.descriptions.backup",
     icon: FolderArchive,
     accentColor: "text-slate-600 dark:text-slate-300",
+    drawerActiveClass: "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 font-bold border border-indigo-200 dark:border-indigo-900",
+    drawerIconClass: "bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300",
+  },
+  {
+    id: "settings",
+    labelKey: "nav.settings",
+    descriptionKey: "nav.descriptions.settings",
+    icon: Settings,
+    accentColor: "text-indigo-600 dark:text-indigo-400",
     drawerActiveClass: "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 font-bold border border-indigo-200 dark:border-indigo-900",
     drawerIconClass: "bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300",
   },
@@ -419,6 +432,7 @@ const AppContent: React.FC = () => {
   // Reload isolated data for the active user account
   const loadAccountWorkspaceData = useCallback((targetUid: string) => {
     ensureNewUserDefaults(targetUid);
+    ensureAndSyncSubscription(targetUid);
     setExpensesSelectedMonthState(
       readStoredTabMonth(STORAGE_BASE_EXPENSES_MONTH, targetUid)
     );
@@ -1779,6 +1793,7 @@ const AppContent: React.FC = () => {
             onOpenRecord={handleOpenDashboardRecord}
             onTriggerSync={triggerAutoSync}
             onToggleRecordCompletion={handleToggleRecordCompletion}
+            onOpenSubscriptionUsage={() => handleSelectTab("settings")}
             resetRevision={dashboardResetRevision}
           />
         )}
@@ -1793,6 +1808,7 @@ const AppContent: React.FC = () => {
             onOpenCalendar={handleOpenCalendar}
             pendingRecordTarget={pendingRecordTarget}
             onConsumeRecordTarget={() => setPendingRecordTarget(null)}
+            onOpenSubscriptionUsage={() => handleSelectTab("settings")}
           />
         )}
 
@@ -1874,12 +1890,15 @@ const AppContent: React.FC = () => {
             currentMonth={defaultCurrentMonth}
             onNavigateTab={handleSelectTab}
             onOpenRecord={handleOpenDashboardRecord}
+            onOpenSubscriptionUsage={() => handleSelectTab("settings")}
           />
         )}
 
         {activeTab === "backup" && (
           <BackupRestoreSection onDataRestored={handleDataRestored} />
         )}
+
+        {activeTab === "settings" && <SubscriptionUsageSection />}
       </main>
 
       <footer className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 mt-auto transition-colors mb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:mb-0">
@@ -2337,7 +2356,9 @@ const App: React.FC = () => {
     <I18nProvider>
       <ThemeProvider>
         <CloudSyncProvider>
-          <AppContent />
+          <SubscriptionProvider>
+            <AppContent />
+          </SubscriptionProvider>
         </CloudSyncProvider>
       </ThemeProvider>
     </I18nProvider>

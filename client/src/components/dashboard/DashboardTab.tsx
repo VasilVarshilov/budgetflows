@@ -16,8 +16,9 @@ import {
   calculateAllBudgetsStatus,
 } from "@/utils/budgetStorage";
 import { computeMonthToMonthComparison } from "@/utils/comparisonStorage";
-import { generateLocalFinancialAnalysis } from "@/utils/aiAnalysisEngine";
+import { generateLocalFinancialAnalysis, type FullAnalysisResult } from "@/utils/aiAnalysisEngine";
 import { useTheme } from "@/utils/themeContext";
+import { useSubscription } from "@/utils/subscriptionContext";
 import { loadAppSettings, saveAppSettings } from "@/utils/incomeStorage";
 import { isCompletedExpense, isPlannedExpense, isRecordCompleted } from "@/utils/expenseStatus";
 import { isRepeatingFrequency } from "@/utils/recurrenceEngine";
@@ -53,7 +54,7 @@ import {
 interface DashboardTabProps {
   monthlyData: Record<string, MonthlyRecord>;
   globalSavings: IncomeItem[];
-  onNavigateTab?: (tab: "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "backup" | "budgets" | "ai-analysis") => void;
+  onNavigateTab?: (tab: "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "backup" | "budgets" | "inventory" | "settings" | "ai-analysis") => void;
   onOpenInventory?: (filter: InventoryQuickFilter, categoryId?: string) => void;
   onOpenCalendar?: (dateKey?: string) => void;
   onOpenRecord?: (target: {
@@ -68,6 +69,7 @@ interface DashboardTabProps {
     recordId: string,
     nextCompleted?: boolean
   ) => void;
+  onOpenSubscriptionUsage?: () => void;
   resetRevision?: number;
 }
 
@@ -119,9 +121,11 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   onOpenRecord,
   onTriggerSync,
   onToggleRecordCompletion,
+  onOpenSubscriptionUsage,
   resetRevision = 0,
 }) => {
   const { t, language } = useI18n();
+  const { canUse } = useSubscription();
   const now = new Date();
   const currentMonthName = now.toLocaleDateString("bg-BG", { month: "long" });
   const capitalizedCurrentMonth =
@@ -933,10 +937,41 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     globalSavings,
   ]);
 
-  // AI Financial Analysis for top recommendations
-  const aiAnalysis = useMemo(() => {
+  // AI Financial Analysis for top recommendations (skipped when Basic plan disables AI Analysis)
+  const canUseAiAnalysis = canUse("aiAnalysis");
+  const aiAnalysis = useMemo((): FullAnalysisResult => {
+    if (!canUseAiAnalysis) {
+      return {
+        healthScore: {
+          score: null,
+          rating: "Няма данни",
+          savingsRate: 0,
+          monthlySavingsPotential: 0,
+          runwayMonths: 0,
+          hasData: false,
+        },
+        totalExpensesAnalyzed: 0,
+        totalIncomeAnalyzed: 0,
+        totalSavingsBalance: 0,
+        monthsAnalyzedCount: 0,
+        analysisPeriodMeta: {
+          scope: "none",
+          monthsCount: 0,
+          monthsWithCompletedDataCount: 0,
+          emptyMonthsCount: 0,
+          sortedMonthKeysAsc: [],
+          exceededCategoryBudgetsCount: 0,
+          totalCategoryBudgetsCount: 0,
+          electricityRecordsCount: 0,
+        },
+        insights: [],
+        topRecommendations: [],
+        metricBreakdowns: {} as FullAnalysisResult["metricBreakdowns"],
+      };
+    }
     return generateLocalFinancialAnalysis(monthlyData, globalSavings, language);
   }, [
+    canUseAiAnalysis,
     monthlyData,
     globalSavings,
     budgetsRevision,
@@ -1101,6 +1136,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
             onOpenRecord={onOpenRecord}
             onToggleRecordCompletion={onToggleRecordCompletion}
             onOpenExportCenter={() => setIsExportCenterOpen(true)}
+            onOpenSubscriptionUsage={onOpenSubscriptionUsage}
           />
         )}
       />

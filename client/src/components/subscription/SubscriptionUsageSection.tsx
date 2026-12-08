@@ -1,0 +1,566 @@
+import React, { useState } from "react";
+import {
+  CalendarClock,
+  Check,
+  Clock,
+  Crown,
+  Lock,
+  ScanLine,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  X,
+  Zap,
+} from "lucide-react";
+import { useI18n, getIntlLocale } from "@/i18n";
+import { useSubscription } from "@/utils/subscriptionContext";
+import {
+  BILLING_ADAPTERS,
+  PLAN_DEFINITIONS,
+} from "@/utils/subscriptionStorage";
+import { BillingProvider, UserPlan } from "@/types/subscription";
+
+function formatShortLocaleDate(iso: string, locale: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(dt);
+}
+
+function getProgressPercent(used: number, limit: number): number {
+  if (limit <= 0) return 0;
+  return Math.min(100, Math.max(0, Math.round((used / limit) * 100)));
+}
+
+function getProgressBarColor(used: number, limit: number, defaultColor: string): string {
+  if (limit <= 0) return "bg-slate-300 dark:bg-slate-700";
+  const ratio = used / limit;
+  if (ratio >= 1) return "bg-rose-600 dark:bg-rose-500";
+  if (ratio >= 0.8) return "bg-amber-500 dark:bg-amber-400";
+  return defaultColor;
+}
+
+export const SubscriptionUsageSection: React.FC = () => {
+  const { t, language } = useI18n();
+  const { snapshot, analytics } = useSubscription();
+  const { record, ocrLimit, aiLimit, trialDaysRemaining, isTrialActive, isTrialExpired } = snapshot;
+
+  const [comingSoonModal, setComingSoonModal] = useState<{
+    open: boolean;
+    targetPlan: "PRO" | "PREMIUM";
+    provider: Exclude<BillingProvider, "none">;
+  } | null>(null);
+
+  const locale = getIntlLocale(language);
+  const currentPlan = record.user_plan;
+  const formattedResetDate = formatShortLocaleDate(record.usage_reset_date, locale);
+  const formattedTrialEndDate = record.trial_end_date
+    ? formatShortLocaleDate(record.trial_end_date, locale)
+    : null;
+
+  const ocrPercent = getProgressPercent(record.ocr_used, ocrLimit);
+  const aiPercent = getProgressPercent(record.ai_requests_used, aiLimit);
+
+  const handleRequestUpgrade = (
+    targetPlan: "PRO" | "PREMIUM",
+    provider: Exclude<BillingProvider, "none"> = "stripe"
+  ) => {
+    const adapter = BILLING_ADAPTERS[provider];
+    const result = adapter.startCheckout(targetPlan);
+    if (result.status === "coming_soon") {
+      setComingSoonModal({
+        open: true,
+        targetPlan,
+        provider,
+      });
+    }
+  };
+
+  const planBadgeStyles: Record<UserPlan, string> = {
+    TRIAL:
+      "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800/70",
+    BASIC:
+      "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700",
+    PRO:
+      "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-800/70",
+    PREMIUM:
+      "bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-200 border-purple-200 dark:border-purple-800/70",
+  };
+
+  const basicEnabledFeatures = [
+    t("subscription.features.expensesIncome"),
+    t("subscription.features.savingsBudgets"),
+    t("subscription.features.calendarReports"),
+    t("subscription.features.shoppingChecklist"),
+    t("subscription.features.homeInventory"),
+    t("subscription.features.archiveBackupStats"),
+  ];
+
+  const basicDisabledFeatures = [
+    t("subscription.features.ocrScanning"),
+    t("subscription.features.aiChat"),
+    t("subscription.features.aiAnalysis"),
+    t("subscription.features.monthlyReview"),
+    t("subscription.features.inventoryAi"),
+  ];
+
+  const paidFeatureList = (ocrCap: number, aiCap: number, isPremium: boolean) => [
+    t("subscription.features.everythingInBasic"),
+    t("subscription.features.ocrMonthlyQuota", { count: ocrCap }),
+    t("subscription.features.aiMonthlyQuota", { count: aiCap }),
+    t("subscription.features.aiChatAnalysisReview"),
+    t("subscription.features.inventoryInsights"),
+    ...(isPremium ? [t("subscription.features.futureAiPriority")] : []),
+  ];
+
+  return (
+    <div className="space-y-6 animate-in fade-in duration-200">
+      {/* Settings Header */}
+      <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-100 dark:border-indigo-900/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+              <Settings className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {t("subscription.settingsBreadcrumb")}
+              </p>
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                {t("subscription.screenTitle")}
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+                {t("subscription.screenSubtitle")}
+              </p>
+            </div>
+          </div>
+
+          <div
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold self-start sm:self-center shrink-0 ${planBadgeStyles[currentPlan]}`}
+          >
+            {currentPlan === "PREMIUM" || currentPlan === "PRO" ? (
+              <Crown className="w-4 h-4 shrink-0" />
+            ) : currentPlan === "TRIAL" ? (
+              <Clock className="w-4 h-4 shrink-0" />
+            ) : (
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {t("subscription.currentPlanLabel")}: {t(`subscription.plans.${currentPlan}.name`)}
+            </span>
+          </div>
+        </div>
+
+        {/* Active Trial / Expired Trial Notice */}
+        {isTrialActive && (
+          <div className="mt-4 rounded-2xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/90 dark:border-amber-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-amber-950 dark:text-amber-100">
+                  {t("subscription.trialActiveTitle")}
+                </p>
+                <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
+                  {t("subscription.trialActiveDesc", {
+                    date: formattedTrialEndDate || formattedResetDate,
+                  })}
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-xs font-extrabold text-amber-700 dark:text-amber-300 tabular-nums shrink-0 self-start sm:self-center">
+              <Clock className="w-3.5 h-3.5" />
+              {trialDaysRemaining === 1
+                ? t("subscription.daysRemainingSingular", { count: trialDaysRemaining })
+                : t("subscription.daysRemainingPlural", { count: trialDaysRemaining })}
+            </span>
+          </div>
+        )}
+
+        {!isTrialActive &&
+          currentPlan === "BASIC" &&
+          isTrialExpired && (
+            <div className="mt-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 sm:p-4 flex items-start gap-2.5">
+              <Clock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {t("subscription.trialEndedNotice")}
+              </p>
+            </div>
+          )}
+      </div>
+
+      {/* Live Usage Meters */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        {/* OCR Usage Card */}
+        <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
+                <ScanLine className="w-4 h-4" />
+              </div>
+              <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 truncate">
+                {t("subscription.ocrUsedLabel")}
+              </span>
+            </div>
+            <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
+              {record.ocr_used} / {ocrLimit}
+            </span>
+          </div>
+
+          <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
+                record.ocr_used,
+                ocrLimit,
+                "bg-blue-600 dark:bg-blue-500"
+              )}`}
+              style={{ width: `${ocrLimit > 0 ? ocrPercent : 0}%` }}
+            />
+          </div>
+
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {ocrLimit > 0
+              ? currentPlan === "TRIAL"
+                ? t("subscription.trialQuotaWindow")
+                : t("subscription.monthlyQuotaWindow")
+              : t("subscription.errors.ocrRequiresPro")}
+          </p>
+        </div>
+
+        {/* AI Requests Card */}
+        <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 truncate">
+                {t("subscription.aiRequestsLabel")}
+              </span>
+            </div>
+            <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
+              {record.ai_requests_used} / {aiLimit}
+            </span>
+          </div>
+
+          <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
+                record.ai_requests_used,
+                aiLimit,
+                "bg-indigo-600 dark:bg-indigo-500"
+              )}`}
+              style={{ width: `${aiLimit > 0 ? aiPercent : 0}%` }}
+            />
+          </div>
+
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {aiLimit > 0
+              ? currentPlan === "TRIAL"
+                ? t("subscription.trialQuotaWindow")
+                : t("subscription.monthlyQuotaWindow")
+              : t("subscription.errors.aiRequiresPro")}
+          </p>
+        </div>
+
+        {/* Reset & Lifetime Usage Card */}
+        <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 shadow-xs flex flex-col justify-between space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <CalendarClock className="w-4 h-4" />
+              </div>
+              <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 truncate">
+                {t("subscription.usageResetLabel")}
+              </span>
+            </div>
+            <span className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0">
+              {formattedResetDate}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
+            <div className="min-w-0">
+              <span className="text-slate-400 dark:text-slate-500 block truncate">
+                {t("subscription.lifetimeOcrLabel")}
+              </span>
+              <span className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                {analytics.total_ocr_usage}
+              </span>
+            </div>
+            <div className="min-w-0 text-right">
+              <span className="text-slate-400 dark:text-slate-500 block truncate">
+                {t("subscription.lifetimeAiLabel")}
+              </span>
+              <span className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                {analytics.total_ai_requests}
+              </span>
+            </div>
+          </div>
+
+          {isTrialActive && (
+            <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 tabular-nums">
+              {t("subscription.trialRemainingLabel")}:{" "}
+              {trialDaysRemaining === 1
+                ? t("subscription.daysRemainingSingular", { count: trialDaysRemaining })
+                : t("subscription.daysRemainingPlural", { count: trialDaysRemaining })}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Plans & Upgrade Comparison */}
+      <div className="space-y-3">
+        <div>
+          <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+            {t("subscription.plansSectionTitle")}
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            {t("subscription.plansSectionSubtitle")}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          {/* BASIC */}
+          <div
+            className={`rounded-3xl bg-white dark:bg-[#16181d] border p-5 shadow-xs flex flex-col justify-between space-y-5 ${
+              currentPlan === "BASIC"
+                ? "border-slate-900 dark:border-slate-300 ring-1 ring-slate-900/10 dark:ring-slate-300/20"
+                : "border-slate-200/90 dark:border-slate-800/90"
+            }`}
+          >
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h4 className="text-base font-extrabold text-slate-900 dark:text-white">
+                    {t("subscription.plans.BASIC.name")}
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {t("subscription.plans.BASIC.tagline")}
+                  </p>
+                </div>
+                {currentPlan === "BASIC" && (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-900 dark:bg-white text-white dark:text-slate-900 shrink-0">
+                    {t("subscription.activeBadge")}
+                  </span>
+                )}
+              </div>
+
+              <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 tabular-nums">
+                {t("subscription.freePlanLimitsSummary")}
+              </div>
+
+              <ul className="space-y-2 text-xs">
+                {basicEnabledFeatures.map((feat) => (
+                  <li key={feat} className="flex items-start gap-2 text-slate-700 dark:text-slate-200">
+                    <Check className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+                {basicDisabledFeatures.map((feat) => (
+                  <li key={feat} className="flex items-start gap-2 text-slate-400 dark:text-slate-500">
+                    <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 text-xs font-semibold text-slate-500 dark:text-slate-400 text-center">
+              {currentPlan === "BASIC"
+                ? t("subscription.currentPlanBadge")
+                : t("subscription.includedFreeLabel")}
+            </div>
+          </div>
+
+          {/* PRO */}
+          <div
+            className={`rounded-3xl bg-white dark:bg-[#16181d] border p-5 shadow-xs flex flex-col justify-between space-y-5 ${
+              currentPlan === "PRO"
+                ? "border-indigo-600 dark:border-indigo-400 ring-1 ring-indigo-600/20"
+                : "border-indigo-200/90 dark:border-indigo-900/60"
+            }`}
+          >
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h4 className="text-base font-extrabold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                    <Zap className="w-4 h-4 shrink-0" />
+                    <span>{t("subscription.plans.PRO.name")}</span>
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {t("subscription.plans.PRO.tagline")}
+                  </p>
+                </div>
+                {currentPlan === "PRO" && (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-600 text-white shrink-0">
+                    {t("subscription.activeBadge")}
+                  </span>
+                )}
+              </div>
+
+              <div className="text-xs font-bold text-indigo-800 dark:text-indigo-200 px-3 py-2 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/40 tabular-nums">
+                {PLAN_DEFINITIONS.PRO.ocrLimit} OCR · {PLAN_DEFINITIONS.PRO.aiLimit} AI / {t("subscription.perMonthShort")}
+              </div>
+
+              <ul className="space-y-2 text-xs">
+                {paidFeatureList(
+                  PLAN_DEFINITIONS.PRO.ocrLimit,
+                  PLAN_DEFINITIONS.PRO.aiLimit,
+                  false
+                ).map((feat) => (
+                  <li key={feat} className="flex items-start gap-2 text-slate-700 dark:text-slate-200">
+                    <Check className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleRequestUpgrade("PRO")}
+              disabled={currentPlan === "PRO"}
+              className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 ${
+                currentPlan === "PRO"
+                  ? "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 cursor-default"
+                  : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer"
+              }`}
+            >
+              <Zap className="w-4 h-4 shrink-0" />
+              <span>
+                {currentPlan === "PRO"
+                  ? t("subscription.currentPlanBadge")
+                  : t("subscription.upgradeToProBtn")}
+              </span>
+            </button>
+          </div>
+
+          {/* PREMIUM */}
+          <div
+            className={`rounded-3xl bg-gradient-to-b from-purple-50/60 via-white to-white dark:from-purple-950/25 dark:via-[#16181d] dark:to-[#16181d] border p-5 shadow-xs flex flex-col justify-between space-y-5 ${
+              currentPlan === "PREMIUM"
+                ? "border-purple-600 dark:border-purple-400 ring-1 ring-purple-600/20"
+                : "border-purple-200/90 dark:border-purple-900/60"
+            }`}
+          >
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h4 className="text-base font-extrabold text-purple-700 dark:text-purple-300 flex items-center gap-1.5">
+                    <Crown className="w-4 h-4 shrink-0" />
+                    <span>{t("subscription.plans.PREMIUM.name")}</span>
+                  </h4>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {t("subscription.plans.PREMIUM.tagline")}
+                  </p>
+                </div>
+                {currentPlan === "PREMIUM" && (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-600 text-white shrink-0">
+                    {t("subscription.activeBadge")}
+                  </span>
+                )}
+              </div>
+
+              <div className="text-xs font-bold text-purple-800 dark:text-purple-200 px-3 py-2 rounded-xl bg-purple-50/90 dark:bg-purple-950/40 tabular-nums">
+                {PLAN_DEFINITIONS.PREMIUM.ocrLimit} OCR · {PLAN_DEFINITIONS.PREMIUM.aiLimit} AI / {t("subscription.perMonthShort")}
+              </div>
+
+              <ul className="space-y-2 text-xs">
+                {paidFeatureList(
+                  PLAN_DEFINITIONS.PREMIUM.ocrLimit,
+                  PLAN_DEFINITIONS.PREMIUM.aiLimit,
+                  true
+                ).map((feat) => (
+                  <li key={feat} className="flex items-start gap-2 text-slate-700 dark:text-slate-200">
+                    <Check className="w-4 h-4 text-purple-500 shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleRequestUpgrade("PREMIUM")}
+              disabled={currentPlan === "PREMIUM"}
+              className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 ${
+                currentPlan === "PREMIUM"
+                  ? "bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 cursor-default"
+                  : "bg-purple-600 hover:bg-purple-700 text-white shadow-xs cursor-pointer"
+              }`}
+            >
+              <Crown className="w-4 h-4 shrink-0" />
+              <span>
+                {currentPlan === "PREMIUM"
+                  ? t("subscription.currentPlanBadge")
+                  : t("subscription.upgradeToPremiumBtn")}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Coming Soon Modal */}
+      {comingSoonModal?.open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("subscription.comingSoonTitle")}
+        >
+          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full modal-panel-safe p-5 sm:p-6 space-y-4 animate-in zoom-in-95">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
+                  <Crown className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                    {t("subscription.comingSoonTitle")}
+                  </h3>
+                  <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                    {t(`subscription.plans.${comingSoonModal.targetPlan}.name`)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setComingSoonModal(null)}
+                aria-label={t("common.close")}
+                className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {t("subscription.comingSoonDesc")}
+            </p>
+
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-3 text-xs text-slate-600 dark:text-slate-300 space-y-1">
+              <p className="font-bold text-slate-800 dark:text-slate-200">
+                {t("subscription.supportedBillingPreviewTitle")}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Stripe · Google Play Billing · Apple In-App Purchase
+              </p>
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setComingSoonModal(null)}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+              >
+                {t("common.close")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

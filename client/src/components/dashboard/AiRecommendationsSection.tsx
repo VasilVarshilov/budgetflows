@@ -5,7 +5,7 @@ import { useI18n } from "@/i18n";
 
 interface AiRecommendationsSectionProps {
   aiAnalysis: FullAnalysisResult;
-  onNavigateTab?: (tab: "budgets" | "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "backup" | "ai-analysis") => void;
+  onNavigateTab?: (tab: "budgets" | "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "backup" | "inventory" | "settings" | "ai-analysis") => void;
 }
 
 export const AiRecommendationsSection: React.FC<AiRecommendationsSectionProps> = ({

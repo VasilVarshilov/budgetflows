@@ -123,6 +123,9 @@ import {
 import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { ScanReceiptModal } from "@/components/monthly/ScanReceiptModal";
 import { ShoppingChecklistModal } from "@/components/monthly/ShoppingChecklistModal";
+import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { useSubscription } from "@/utils/subscriptionContext";
+import type { FeatureAccessCheckResult } from "@/types/subscription";
 import { MonthPickerControl } from "@/components/ui/MonthPickerControl";
 import {
   AVAILABLE_ICONS_MAP,
@@ -491,6 +494,7 @@ interface MonthlyExpensesTabProps {
   onOpenCalendar?: (dateKey?: string) => void;
   pendingRecordTarget?: OpenRecordTarget | null;
   onConsumeRecordTarget?: () => void;
+  onOpenSubscriptionUsage?: () => void;
 }
 
 export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
@@ -502,8 +506,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   onOpenCalendar,
   pendingRecordTarget,
   onConsumeRecordTarget,
+  onOpenSubscriptionUsage,
 }) => {
   const { t, language } = useI18n();
+  const { checkOcr } = useSubscription();
   // Helper to create fixed item (always recurring Monthly by default)
   function createFixedItem(
     name: string,
@@ -865,7 +871,18 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
   // Receipt Scan & Shopping Checklist & Notification State & Delete Confirmation State
   const [isScanModalOpen, setIsScanModalOpen] = useState(false);
+  const [ocrGateNotice, setOcrGateNotice] = useState<FeatureAccessCheckResult | null>(null);
   const [isChecklistModalOpen, setIsChecklistModalOpen] = useState(false);
+
+  const handleRequestOpenScanModal = () => {
+    const access = checkOcr();
+    if (!access.allowed) {
+      setOcrGateNotice(access);
+      return;
+    }
+    setOcrGateNotice(null);
+    setIsScanModalOpen(true);
+  };
   const [importNotification, setImportNotification] = useState<{
     message: string;
     type: "success" | "info";
@@ -2365,7 +2382,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
           {/* Scan Receipt Button - Single entry point */}
           <button
-            onClick={() => setIsScanModalOpen(true)}
+            onClick={handleRequestOpenScanModal}
             className="flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-sm active:scale-95 cursor-pointer"
             title={t("expenses.scanReceiptTooltip")}
           >
@@ -2456,7 +2473,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
               type="button"
               onClick={() => {
                 setIsAddingExpense(false);
-                setIsScanModalOpen(true);
+                handleRequestOpenScanModal();
               }}
               className="mr-7 flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-violet-50 to-indigo-50 dark:from-violet-950/40 dark:to-indigo-950/40 hover:from-violet-100 hover:to-indigo-100 dark:hover:from-violet-900/60 dark:hover:to-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-semibold transition-all active:scale-95 shadow-2xs"
               title={t("expenses.scanWithCameraBtn")}
@@ -4222,7 +4239,38 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
         categories={categories}
         currentMonth={currentMonth}
         onExpenseCreated={handleExpenseFromReceipt}
+        onOpenSubscriptionUsage={() => {
+          setIsScanModalOpen(false);
+          onOpenSubscriptionUsage?.();
+        }}
       />
+
+      {ocrGateNotice && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setOcrGateNotice(null)}
+        >
+          <div
+            className="max-w-md w-full modal-panel-safe animate-in zoom-in-95"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <FeatureGateNotice
+              check={ocrGateNotice}
+              onOpenSubscriptionUsage={
+                onOpenSubscriptionUsage
+                  ? () => {
+                      setOcrGateNotice(null);
+                      onOpenSubscriptionUsage();
+                    }
+                  : undefined
+              }
+              onDismiss={() => setOcrGateNotice(null)}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Shopping Checklist Modal */}
       <ShoppingChecklistModal

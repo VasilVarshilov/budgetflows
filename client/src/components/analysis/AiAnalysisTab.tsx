@@ -39,6 +39,11 @@ import { useI18n } from "@/i18n";
 import { formatLocalizedMonthYear } from "@/i18n/helpers";
 import { SAVINGS_GOALS_UPDATED_EVENT } from "@/utils/savingsGoalsStorage";
 import { ELECTRICITY_UPDATED_EVENT } from "@/utils/electricityStorage";
+import { RefreshCw } from "lucide-react";
+import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { useSubscription } from "@/utils/subscriptionContext";
+import type { FullAnalysisResult } from "@/utils/aiAnalysisEngine";
+import type { FeatureAccessCheckResult } from "@/types/subscription";
 
 interface AiAnalysisTabProps {
   monthlyData: Record<string, MonthlyRecord>;
@@ -51,9 +56,38 @@ interface AiAnalysisTabProps {
     id: string;
     mode?: "edit" | "details";
   }) => void;
+  onOpenSubscriptionUsage?: () => void;
 }
 
 type FilterCategory = "all" | "income" | "spending" | "savings" | "electricity" | "trend" | "top";
+
+const EMPTY_LOCKED_ANALYSIS: FullAnalysisResult = {
+  healthScore: {
+    score: null,
+    rating: "Няма данни",
+    savingsRate: 0,
+    monthlySavingsPotential: 0,
+    runwayMonths: 0,
+    hasData: false,
+  },
+  totalExpensesAnalyzed: 0,
+  totalIncomeAnalyzed: 0,
+  totalSavingsBalance: 0,
+  monthsAnalyzedCount: 0,
+  analysisPeriodMeta: {
+    scope: "none",
+    monthsCount: 0,
+    monthsWithCompletedDataCount: 0,
+    emptyMonthsCount: 0,
+    sortedMonthKeysAsc: [],
+    exceededCategoryBudgetsCount: 0,
+    totalCategoryBudgetsCount: 0,
+    electricityRecordsCount: 0,
+  },
+  insights: [],
+  topRecommendations: [],
+  metricBreakdowns: {} as FullAnalysisResult["metricBreakdowns"],
+};
 
 export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
   monthlyData,
@@ -61,17 +95,24 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
   currentMonth,
   onNavigateTab,
   onOpenRecord,
+  onOpenSubscriptionUsage,
 }) => {
   const { t, language } = useI18n();
+  const { snapshot, canUse, checkAi, consumeAi } = useSubscription();
   const [selectedFilter, setSelectedFilter] = useState<FilterCategory>("all");
   const [summaryScope, setSummaryScope] = useState<"current" | "all">("current");
   const [analysisRevision, setAnalysisRevision] = useState(0);
   const [selectedMetricId, setSelectedMetricId] = useState<AiMetricId | null>(null);
   const [showFormula, setShowFormula] = useState(false);
+  const [aiGateNotice, setAiGateNotice] = useState<FeatureAccessCheckResult | null>(null);
   const [monthlyReviewRequest, setMonthlyReviewRequest] = useState<{
     text: string;
     nonce: number;
   } | null>(null);
+
+  const isBasicRestricted = !canUse("aiAnalysis");
+  const aiAnalysisAccess = checkAi("ai_analysis");
+  const monthlyReviewAccess = checkAi("monthly_review");
 
   useEffect(() => {
     setShowFormula(false);
@@ -108,10 +149,13 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
     };
   }, []);
 
-  // Generate analysis from real user data
+  // Generate analysis from real user data (never invoke AI analysis when restricted on Basic)
   const analysis = useMemo(() => {
+    if (isBasicRestricted) {
+      return EMPTY_LOCKED_ANALYSIS;
+    }
     return generateLocalFinancialAnalysis(monthlyData, globalSavings, language);
-  }, [monthlyData, globalSavings, language, analysisRevision]);
+  }, [isBasicRestricted, monthlyData, globalSavings, language, analysisRevision]);
 
   const activeMonthKey = useMemo(() => {
     if (currentMonth && monthlyData[currentMonth]) return currentMonth;
@@ -168,8 +212,55 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
     return analysis.insights.filter((item) => item.category === selectedFilter);
   }, [analysis, selectedFilter]);
 
+  const handleRefreshAnalysis = () => {
+    const access = checkAi("ai_analysis");
+    if (!access.allowed) {
+      setAiGateNotice(access);
+      return;
+    }
+    const consumed = consumeAi("ai_analysis");
+    if (!consumed.allowed || !consumed.consumed) {
+      setAiGateNotice(consumed);
+      return;
+    }
+    setAiGateNotice(null);
+    setAnalysisRevision((v) => v + 1);
+  };
+
+  const handleRequestMonthlyReview = () => {
+    const access = checkAi("monthly_review");
+    if (!access.allowed) {
+      setAiGateNotice(access);
+      return;
+    }
+    setAiGateNotice(null);
+    setMonthlyReviewRequest({
+      text: t("ai.monthlyReviewPrompt"),
+      nonce: Date.now(),
+    });
+  };
+
+  if (isBasicRestricted) {
+    return (
+      <div className="space-y-6 animate-in fade-in duration-300">
+        <FeatureGateNotice
+          check={aiAnalysisAccess}
+          onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 animate-in fade-in duration-500 min-w-0 overflow-x-hidden">
+      {(aiGateNotice || !aiAnalysisAccess.allowed) && (
+        <FeatureGateNotice
+          check={aiGateNotice || aiAnalysisAccess}
+          compact
+          onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+          onDismiss={aiGateNotice ? () => setAiGateNotice(null) : undefined}
+        />
+      )}
       {/* Top Banner / Hero Header */}
       <div className="bg-gradient-to-r from-indigo-900 via-indigo-950 to-slate-900 rounded-3xl p-4 sm:p-8 text-white shadow-lg relative overflow-hidden">
         {/* Glow Effects */}
@@ -242,13 +333,18 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() =>
-                setMonthlyReviewRequest({
-                  text: t("ai.monthlyReviewPrompt"),
-                  nonce: Date.now(),
-                })
-              }
-              className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white hover:bg-indigo-50 text-indigo-900 font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition-all cursor-pointer active:scale-[0.98]"
+              disabled={!aiAnalysisAccess.allowed}
+              onClick={handleRefreshAnalysis}
+              className="min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white/15 hover:bg-white/25 disabled:opacity-50 disabled:cursor-not-allowed text-white border border-white/20 font-semibold text-xs sm:text-sm inline-flex items-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
+            >
+              <RefreshCw className="w-4 h-4 shrink-0" />
+              <span>{t("subscription.refreshAnalysisBtn")}</span>
+            </button>
+            <button
+              type="button"
+              disabled={!monthlyReviewAccess.allowed}
+              onClick={handleRequestMonthlyReview}
+              className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white hover:bg-indigo-50 disabled:opacity-50 disabled:cursor-not-allowed text-indigo-900 font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition-all cursor-pointer active:scale-[0.98]"
             >
               <span>{t("ai.monthlyReviewBtn")}</span>
             </button>
@@ -407,6 +503,7 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
         onOpenRecord={onOpenRecord}
         externalPromptRequest={monthlyReviewRequest}
         onConsumeExternalPrompt={() => setMonthlyReviewRequest(null)}
+        onOpenSubscriptionUsage={onOpenSubscriptionUsage}
       />
 
       {/* Visual Category Summary */}

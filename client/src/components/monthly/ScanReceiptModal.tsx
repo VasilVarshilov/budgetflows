@@ -76,6 +76,10 @@ import {
   deduplicateReceiptContinuationItems,
   type GeminiProgressEvent,
 } from "@shared/receiptOcrGemini";
+import {
+  checkOcrAccess,
+  consumeOcrUsage,
+} from "@/utils/subscriptionStorage";
 
 export interface OCRReceiptResult {
   merchantName: string;
@@ -115,6 +119,7 @@ interface ScanReceiptModalProps {
   currentMonth: string;
   onExpenseCreated: (expense: ExpenseItem) => void;
   initialMode?: "camera" | "upload";
+  onOpenSubscriptionUsage?: () => void;
 }
 
 interface ImageQualityDiagnostics {
@@ -1153,6 +1158,15 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
 
   // OCR Workflow (Original-resolution Tesseract bul+eng -> Deterministic BG Parser -> Gemini AI Enrichment)
   const runScanWorkflow = async (prepared: PreparedReceiptImage) => {
+    const ocrAccess = checkOcrAccess();
+    if (!ocrAccess.allowed) {
+      setErrorMessage(
+        ocrAccess.messageKey ? t(ocrAccess.messageKey) : t("subscription.errors.monthlyLimitReached")
+      );
+      setStep("preview");
+      return;
+    }
+
     scanRunIdRef.current += 1;
     const runId = scanRunIdRef.current;
     abortActiveAiRequest();
@@ -2701,6 +2715,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
       abortControllerRef.current = null;
       setAiProgress(null);
       if (shouldMoveToReview && scanRunIdRef.current === runId) {
+        consumeOcrUsage();
         setStep("review");
       }
     }

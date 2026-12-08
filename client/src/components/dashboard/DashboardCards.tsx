@@ -68,6 +68,9 @@ import {
   formatShortMonthIndex,
 } from "@/i18n";
 
+import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { useSubscription } from "@/utils/subscriptionContext";
+
 export type DashboardTabTarget =
   | "dashboard"
   | "monthly"
@@ -78,6 +81,8 @@ export type DashboardTabTarget =
   | "savings"
   | "backup"
   | "budgets"
+  | "inventory"
+  | "settings"
   | "ai-analysis";
 
 export interface UpcomingDashboardItem {
@@ -171,6 +176,7 @@ export interface DashboardCardRendererProps {
     nextCompleted?: boolean
   ) => void;
   onOpenExportCenter: () => void;
+  onOpenSubscriptionUsage?: () => void;
 }
 
 function TrendIndicator({
@@ -410,9 +416,11 @@ export const DashboardCardContent: React.FC<DashboardCardRendererProps> = (props
     onOpenRecord,
     onToggleRecordCompletion,
     onOpenExportCenter,
+    onOpenSubscriptionUsage,
   } = props;
 
   const { t, language } = useI18n();
+  const { canUse, checkAi } = useSubscription();
   const meta = {
     ...DASHBOARD_CARDS_META[cardId],
     title: t(`dashboard.cards.${cardId}.title`) || DASHBOARD_CARDS_META[cardId].title,
@@ -1936,6 +1944,27 @@ export const DashboardCardContent: React.FC<DashboardCardRendererProps> = (props
   // ============================================================================
   // 8. AI INSIGHTS CARD ("AI Инсайти")
   // ============================================================================
+  const aiInsightsAccess = checkAi("ai_analysis");
+  if (!canUse("aiAnalysis")) {
+    return (
+      <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs space-y-4 overflow-hidden min-w-0">
+        <CardHeader
+          title={meta.title}
+          periodLabel={currentPeriodLabel}
+          viewMode={viewMode}
+          onToggleViewMode={onToggleViewMode}
+          {...headerToggleProps}
+        />
+        <FeatureGateNotice
+          check={aiInsightsAccess}
+          onOpenSubscriptionUsage={
+            onOpenSubscriptionUsage || (() => onNavigateTab?.("settings"))
+          }
+        />
+      </div>
+    );
+  }
+
   const anomalyCount = aiAnalysis.insights.filter(
     (i) => i.type === "unusual" || i.priority === "high"
   ).length;
@@ -1957,6 +1986,16 @@ export const DashboardCardContent: React.FC<DashboardCardRendererProps> = (props
           </span>
         }
       />
+
+      {!aiInsightsAccess.allowed && (
+        <FeatureGateNotice
+          check={aiInsightsAccess}
+          compact
+          onOpenSubscriptionUsage={
+            onOpenSubscriptionUsage || (() => onNavigateTab?.("settings"))
+          }
+        />
+      )}
 
       <div className="flex flex-wrap items-end justify-between gap-3 min-w-0">
         <div className="min-w-0">

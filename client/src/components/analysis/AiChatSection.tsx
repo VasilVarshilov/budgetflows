@@ -38,6 +38,9 @@ import {
 } from "@/i18n/helpers";
 import type { SupportedLanguage } from "@/i18n/types";
 import { AiChatTransactionDetailsModal } from "./AiChatTransactionDetailsModal";
+import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { useSubscription } from "@/utils/subscriptionContext";
+import type { AiFeatureCategory, FeatureAccessCheckResult } from "@/types/subscription";
 
 export interface AiChatOpenRecordTarget {
   kind: "fixed" | "additional" | "income" | "savings";
@@ -53,6 +56,7 @@ interface AiChatSectionProps {
   onOpenRecord?: (target: AiChatOpenRecordTarget) => void;
   externalPromptRequest?: { text: string; nonce: number } | null;
   onConsumeExternalPrompt?: () => void;
+  onOpenSubscriptionUsage?: () => void;
 }
 
 interface ChatMessage {
@@ -499,8 +503,10 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   onOpenRecord,
   externalPromptRequest,
   onConsumeExternalPrompt,
+  onOpenSubscriptionUsage,
 }) => {
   const { t, language } = useI18n();
+  const { snapshot, canUse, checkAi, consumeAi } = useSubscription();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -508,6 +514,11 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [inspectingTarget, setInspectingTarget] =
     useState<AiChatOpenRecordTarget | null>(null);
+  const [aiGateNotice, setAiGateNotice] = useState<FeatureAccessCheckResult | null>(null);
+
+  const isChatPlanBlocked = !canUse("aiChat");
+  const currentChatAccess = checkAi("ai_chat");
+  const currentReviewAccess = checkAi("monthly_review");
 
   const sectionRef = useRef<HTMLElement>(null);
   const lastExternalNonceRef = useRef<number | null>(null);
@@ -694,10 +705,27 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
   };
 
-  const handleSubmitChat = (overrideText?: string) => {
-    const q = (overrideText ?? input).trim();
+  const executeChatPrompt = (
+    rawText: string,
+    feature: AiFeatureCategory = "ai_chat",
+    clearInputOnRun = false
+  ) => {
+    const q = rawText.trim();
     if (!q) return;
 
+    const access = checkAi(feature);
+    if (!access.allowed) {
+      setAiGateNotice(access);
+      return;
+    }
+
+    const consumed = consumeAi(feature);
+    if (!consumed.allowed || !consumed.consumed) {
+      setAiGateNotice(consumed);
+      return;
+    }
+
+    setAiGateNotice(null);
     const { response, titleOverride } = runChatQuerySafely(
       q,
       monthlyData,
@@ -708,12 +736,21 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
 
     appendConversationTurn(q, response, titleOverride);
 
-    if (!overrideText) {
+    if (clearInputOnRun) {
       setInput("");
       if (textareaRef.current) {
         textareaRef.current.style.height = "auto";
       }
     }
+  };
+
+  const handleSubmitChat = (
+    overrideText?: string,
+    feature: AiFeatureCategory = "ai_chat"
+  ) => {
+    const q = (overrideText ?? input).trim();
+    if (!q) return;
+    executeChatPrompt(q, feature, !overrideText);
   };
 
   useEffect(() => {
@@ -723,14 +760,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
 
     const q = externalPromptRequest.text.trim();
     if (q) {
-      const { response, titleOverride } = runChatQuerySafely(
-        q,
-        monthlyData,
-        globalSavings,
-        language,
-        currentMonth
-      );
-      appendConversationTurn(q, response, titleOverride);
+      executeChatPrompt(q, "monthly_review", false);
       sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
     onConsumeExternalPrompt?.();
@@ -738,6 +768,12 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   }, [externalPromptRequest?.nonce]);
 
   const handleCompareWithLastMonth = (sourceMsg: ChatMessage) => {
+    const access = checkAi("ai_chat");
+    if (!access.allowed) {
+      setAiGateNotice(access);
+      return;
+    }
+
     const baseQuestion = sourceMsg.questionAsked || "";
     const activeKey = resolveActiveMonthKey(monthlyData, currentMonth);
     const parts = activeKey.trim().split(/\s+/);
@@ -755,6 +791,12 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
       );
 
     if (isSpecificSubject) {
+      const consumed = consumeAi("ai_chat");
+      if (!consumed.allowed || !consumed.consumed) {
+        setAiGateNotice(consumed);
+        return;
+      }
+      setAiGateNotice(null);
       // Query the exact same subject in current vs previous month cleanly
       const cleanedSubject = baseQuestion
         .replace(
@@ -956,8 +998,9 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => handleSubmitChat(t("ai.monthlyReviewPrompt"))}
-            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+            disabled={!currentReviewAccess.allowed}
+            onClick={() => handleSubmitChat(t("ai.monthlyReviewPrompt"), "monthly_review")}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <span>{t("ai.monthlyReviewBtn")}</span>
           </button>
@@ -1005,7 +1048,12 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
         ref={scrollContainerRef}
         className="flex-1 min-h-[340px] max-h-[580px] overflow-y-auto px-4 sm:px-6 py-5"
       >
-        {messages.length === 0 ? (
+        {isChatPlanBlocked ? (
+          <FeatureGateNotice
+            check={currentChatAccess}
+            onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+          />
+        ) : messages.length === 0 ? (
           /* Friendly Empty State */
           <div className="py-4 sm:py-8 flex flex-col items-center justify-center text-center">
             <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-100 dark:border-indigo-900/60 text-indigo-600 dark:text-indigo-400 flex items-center justify-center mb-4">
@@ -1019,13 +1067,24 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
               {t("ai.chat.emptySubtitle")}
             </p>
 
+            {!currentChatAccess.allowed && (
+              <div className="w-full max-w-2xl mt-5 text-left">
+                <FeatureGateNotice
+                  check={currentChatAccess}
+                  compact
+                  onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+                />
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-2xl mt-7 text-left">
               {RESOURCES[language].ai.chat.suggestedQuestions.map((suggestion: string) => (
                 <button
                   key={suggestion}
                   type="button"
+                  disabled={!currentChatAccess.allowed}
                   onClick={() => handleSubmitChat(suggestion)}
-                  className="min-h-[44px] px-4 py-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/40 border border-slate-200/80 dark:border-slate-700/80 hover:border-indigo-300 dark:hover:border-indigo-700 text-slate-700 dark:text-slate-200 hover:text-indigo-700 dark:hover:text-indigo-300 text-xs sm:text-sm font-medium flex items-center justify-between gap-2.5 transition-all cursor-pointer group"
+                  className="min-h-[44px] px-4 py-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/40 disabled:opacity-50 disabled:cursor-not-allowed border border-slate-200/80 dark:border-slate-700/80 hover:border-indigo-300 dark:hover:border-indigo-700 text-slate-700 dark:text-slate-200 hover:text-indigo-700 dark:hover:text-indigo-300 text-xs sm:text-sm font-medium flex items-center justify-between gap-2.5 transition-all cursor-pointer group"
                 >
                   <span className="leading-snug">{suggestion}</span>
                   <ArrowUpRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
@@ -1421,14 +1480,25 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
           e.preventDefault();
           handleSubmitChat();
         }}
-        className="p-3 sm:p-4 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800"
+        className="p-3 sm:p-4 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 space-y-2.5"
       >
+        {(aiGateNotice || (!isChatPlanBlocked && !currentChatAccess.allowed)) && (
+          <div className="max-w-3xl mx-auto">
+            <FeatureGateNotice
+              check={aiGateNotice || currentChatAccess}
+              compact
+              onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+              onDismiss={aiGateNotice ? () => setAiGateNotice(null) : undefined}
+            />
+          </div>
+        )}
         <div className="max-w-3xl mx-auto">
           <div className="flex items-end gap-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 dark:focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/15 rounded-2xl p-1.5 sm:p-2 transition-all">
             <textarea
               ref={textareaRef}
               rows={1}
               value={input}
+              disabled={!currentChatAccess.allowed}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1436,22 +1506,33 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
                   handleSubmitChat();
                 }
               }}
-              placeholder={t("ai.chat.inputPlaceholder")}
+              placeholder={
+                isChatPlanBlocked
+                  ? t("subscription.errors.aiRequiresPro")
+                  : !currentChatAccess.allowed
+                  ? t("subscription.errors.monthlyLimitReached")
+                  : t("ai.chat.inputPlaceholder")
+              }
               aria-label={t("ai.chat.inputPlaceholder")}
-              className="flex-1 resize-none bg-transparent px-2.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none max-h-32 leading-relaxed"
+              className="flex-1 resize-none bg-transparent px-2.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-400 focus:outline-none max-h-32 leading-relaxed disabled:opacity-60 disabled:cursor-not-allowed"
             />
             <button
               type="submit"
-              disabled={!input.trim()}
+              disabled={!input.trim() || !currentChatAccess.allowed}
               aria-label={t("ai.chat.sendAria")}
               className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 dark:disabled:bg-slate-700 disabled:text-slate-400 dark:disabled:text-slate-500 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
             >
               <ArrowUp className="w-5 h-5" />
             </button>
           </div>
-          <p className="hidden sm:block text-[11px] text-slate-400 dark:text-slate-500 mt-1.5 px-2">
-            {t("ai.chat.enterHint")}
-          </p>
+          <div className="hidden sm:flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500 mt-1.5 px-2">
+            <span>{t("ai.chat.enterHint")}</span>
+            {snapshot.aiLimit > 0 && (
+              <span className="tabular-nums">
+                {t("subscription.aiRequestsLabel")}: {snapshot.record.ai_requests_used} / {snapshot.aiLimit}
+              </span>
+            )}
+          </div>
         </div>
       </form>
 

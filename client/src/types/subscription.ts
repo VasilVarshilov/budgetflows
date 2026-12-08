@@ -1,0 +1,149 @@
+export type UserPlan = "TRIAL" | "BASIC" | "PRO" | "PREMIUM";
+
+export type SubscriptionFeatureKey =
+  | "expenses"
+  | "income"
+  | "savings"
+  | "budgets"
+  | "calendar"
+  | "reports"
+  | "shoppingChecklist"
+  | "homeInventory"
+  | "archiveBackup"
+  | "statistics"
+  | "ocrReceiptScanning"
+  | "aiChat"
+  | "aiAnalysis"
+  | "monthlyReview"
+  | "inventoryAi"
+  | "futureAiFeatures";
+
+export type AiFeatureCategory =
+  | "ai_chat"
+  | "ai_analysis"
+  | "monthly_review"
+  | "inventory_ai"
+  | "future_ai";
+
+export type BillingProvider = "none" | "stripe" | "google_play" | "apple_iap";
+
+export interface PlanEntitlements {
+  plan: UserPlan;
+  ocrLimit: number;
+  aiLimit: number;
+  periodKind: "trial_7_days" | "monthly" | "none";
+  features: Record<SubscriptionFeatureKey, boolean>;
+}
+
+export interface SubscriptionRecord {
+  user_plan: UserPlan;
+  ocr_used: number;
+  ai_requests_used: number;
+  usage_reset_date: string;
+  trial_start_date: string;
+  trial_end_date: string;
+  billing_provider: BillingProvider;
+  billing_customer_id?: string | null;
+  billing_subscription_id?: string | null;
+  billing_product_id?: string | null;
+  billing_auto_renew?: boolean;
+  upgraded_at?: string | null;
+  updated_at: string;
+}
+
+export type AccessDeniedReason = "plan_restricted" | "limit_reached";
+
+export interface FeatureAccessCheckResult {
+  allowed: boolean;
+  reason?: AccessDeniedReason;
+  messageKey?: string;
+  plan: UserPlan;
+  used: number;
+  limit: number;
+  remaining: number;
+}
+
+export interface UserMonthlyUsageAnalytics {
+  user_id: string;
+  month: string; // YYYY-MM
+  total_ocr_usage: number;
+  total_ai_requests: number;
+  by_feature: {
+    ocr_scan: number;
+    ai_chat: number;
+    ai_analysis: number;
+    monthly_review: number;
+    inventory_ai: number;
+    future_ai: number;
+  };
+  updated_at: string;
+}
+
+export interface UserAnalyticsSummary {
+  user_id: string;
+  total_ocr_usage: number;
+  total_ai_requests: number;
+  months: UserMonthlyUsageAnalytics[];
+}
+
+export interface AdminUsageAnalyticsReport {
+  generated_at: string;
+  per_user: UserAnalyticsSummary[];
+  per_month: Array<{
+    month: string;
+    total_ocr_usage: number;
+    total_ai_requests: number;
+    active_users: number;
+  }>;
+  totals: {
+    total_ocr_usage: number;
+    total_ai_requests: number;
+    total_users: number;
+  };
+}
+
+export interface BillingProductSkuMap {
+  plan: Extract<UserPlan, "PRO" | "PREMIUM">;
+  interval: "monthly";
+  stripePriceId: string;
+  googlePlayProductId: string;
+  appleProductId: string;
+}
+
+export interface BillingEntitlementPayload {
+  provider: Exclude<BillingProvider, "none">;
+  externalCustomerId: string;
+  externalSubscriptionId: string;
+  productId: string;
+  targetPlan: Extract<UserPlan, "PRO" | "PREMIUM">;
+  currentPeriodStart: string;
+  currentPeriodEnd: string;
+  autoRenew: boolean;
+  status: "active" | "trialing" | "past_due" | "canceled" | "expired";
+}
+
+export interface BillingCheckoutResult {
+  status: "coming_soon" | "ready" | "error";
+  provider: BillingProvider;
+  targetPlan: Extract<UserPlan, "PRO" | "PREMIUM">;
+  messageKey: string;
+}
+
+export interface BillingProviderAdapter {
+  provider: Exclude<BillingProvider, "none">;
+  isConfigured: () => boolean;
+  startCheckout: (targetPlan: Extract<UserPlan, "PRO" | "PREMIUM">) => BillingCheckoutResult;
+  restorePurchases: () => Promise<{ restored: boolean; status: "coming_soon" | "ok" }>;
+}
+
+export interface SubscriptionSnapshot {
+  record: SubscriptionRecord;
+  entitlements: PlanEntitlements;
+  trialDaysRemaining: number;
+  isTrialActive: boolean;
+  isTrialExpired: boolean;
+  ocrLimit: number;
+  aiLimit: number;
+  ocrRemaining: number;
+  aiRemaining: number;
+}
