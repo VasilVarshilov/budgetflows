@@ -750,7 +750,14 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   ) => {
     const q = (overrideText ?? input).trim();
     if (!q) return;
-    executeChatPrompt(q, feature, !overrideText);
+    const resolvedFeature: AiFeatureCategory =
+      feature === "ai_chat" &&
+      /(?:склад|инвентар|inventory|pantry|stock|expir|запаси|provisions|vorrat|scorte|estoque)/i.test(
+        q
+      )
+        ? "inventory_ai"
+        : feature;
+    executeChatPrompt(q, resolvedFeature, !overrideText);
   };
 
   useEffect(() => {

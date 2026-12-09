@@ -24,6 +24,12 @@ import {
 
 export const TRIAL_DURATION_DAYS = 7;
 export const SUBSCRIPTION_UPDATED_EVENT = "homebudget:subscription-updated";
+export const FEATURE_USAGE_EVENT = "budgetflows:feature-usage";
+
+/**
+ * Phase 1 Policy: Track usage analytics only; NEVER enforce or block OCR/AI limits yet.
+ */
+export const PHASE_1_ENFORCE_LIMITS = false;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -58,8 +64,8 @@ const ALL_BASIC_FEATURES: Record<
 export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
   TRIAL: {
     plan: "TRIAL",
-    ocrLimit: 5,
-    aiLimit: 20,
+    ocrLimit: 10,
+    aiLimit: 25,
     periodKind: "trial_7_days",
     features: {
       ...ALL_BASIC_FEATURES,
@@ -231,6 +237,43 @@ function dispatchSubscriptionUpdated(uid: string, record: SubscriptionRecord): v
   window.dispatchEvent(
     new CustomEvent(SUBSCRIPTION_UPDATED_EVENT, {
       detail: { uid, record },
+    })
+  );
+}
+
+function mapAiCategoryToUsageFeatureName(
+  feature: AiFeatureCategory
+): "AI_CHAT" | "AI_MONTHLY_REVIEW" | "AI_ANALYSIS" | "INVENTORY_AI" {
+  switch (feature) {
+    case "monthly_review":
+      return "AI_MONTHLY_REVIEW";
+    case "ai_analysis":
+      return "AI_ANALYSIS";
+    case "inventory_ai":
+    case "future_ai":
+      return "INVENTORY_AI";
+    case "ai_chat":
+    default:
+      return "AI_CHAT";
+  }
+}
+
+function dispatchFeatureUsageEvent(
+  featureName:
+    | "OCR_SCAN"
+    | "AI_CHAT"
+    | "AI_MONTHLY_REVIEW"
+    | "AI_ANALYSIS"
+    | "INVENTORY_AI",
+  metadata?: Record<string, unknown>
+): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent(FEATURE_USAGE_EVENT, {
+      detail: {
+        feature_name: featureName,
+        metadata: metadata ?? null,
+      },
     })
   );
 }
@@ -415,9 +458,11 @@ export function getSubscriptionSnapshot(
 export function canUseFeature(
   feature: SubscriptionFeatureKey,
   specificUid?: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
 ): boolean {
   const snapshot = getSubscriptionSnapshot(specificUid, now);
+  if (!enforceLimits) return true;
   return Boolean(snapshot.entitlements.features[feature]);
 }
 
@@ -441,10 +486,21 @@ function mapAiFeatureToEntitlement(
 
 export function checkOcrAccess(
   specificUid?: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
 ): FeatureAccessCheckResult {
   const snapshot = getSubscriptionSnapshot(specificUid, now);
   const { record, entitlements } = snapshot;
+
+  if (!enforceLimits) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      used: record.ocr_used,
+      limit: entitlements.ocrLimit,
+      remaining: Math.max(0, entitlements.ocrLimit - record.ocr_used),
+    };
+  }
 
   if (!entitlements.features.ocrReceiptScanning || entitlements.ocrLimit <= 0) {
     return {
@@ -482,11 +538,22 @@ export function checkOcrAccess(
 export function checkAiAccess(
   feature: AiFeatureCategory = "ai_chat",
   specificUid?: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
 ): FeatureAccessCheckResult {
   const snapshot = getSubscriptionSnapshot(specificUid, now);
   const { record, entitlements } = snapshot;
   const entitlementKey = mapAiFeatureToEntitlement(feature);
+
+  if (!enforceLimits) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      used: record.ai_requests_used,
+      limit: entitlements.aiLimit,
+      remaining: Math.max(0, entitlements.aiLimit - record.ai_requests_used),
+    };
+  }
 
   if (!entitlements.features[entitlementKey] || entitlements.aiLimit <= 0) {
     return {
@@ -580,7 +647,7 @@ export function consumeOcrUsage(
   const access = checkOcrAccess(targetUid, now);
   const current = ensureAndSyncSubscription(targetUid, now);
 
-  if (!access.allowed) {
+  if (PHASE_1_ENFORCE_LIMITS && !access.allowed) {
     return { ...access, consumed: false, record: current };
   }
 
@@ -593,6 +660,10 @@ export function consumeOcrUsage(
   userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
   recordMonthlyUsageAnalytics(targetUid, "ocr", "ocr_scan", now);
   dispatchSubscriptionUpdated(targetUid, nextRecord);
+  dispatchFeatureUsageEvent("OCR_SCAN", {
+    source: "ocr_scan",
+    plan: nextRecord.user_plan,
+  });
 
   const entitlements = PLAN_DEFINITIONS[nextRecord.user_plan];
   return {
@@ -615,7 +686,7 @@ export function consumeAiUsage(
   const access = checkAiAccess(feature, targetUid, now);
   const current = ensureAndSyncSubscription(targetUid, now);
 
-  if (!access.allowed) {
+  if (PHASE_1_ENFORCE_LIMITS && !access.allowed) {
     return { ...access, consumed: false, record: current };
   }
 
@@ -628,6 +699,10 @@ export function consumeAiUsage(
   userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
   recordMonthlyUsageAnalytics(targetUid, "ai", feature, now);
   dispatchSubscriptionUpdated(targetUid, nextRecord);
+  dispatchFeatureUsageEvent(mapAiCategoryToUsageFeatureName(feature), {
+    category: feature,
+    plan: nextRecord.user_plan,
+  });
 
   const entitlements = PLAN_DEFINITIONS[nextRecord.user_plan];
   return {

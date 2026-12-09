@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { integer, pgTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
+import { integer, jsonb, pgTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -40,6 +40,14 @@ export const monthlyUsageAnalytics = pgTable(
   ]
 );
 
+export const featureUsageLogs = pgTable("feature_usage_logs", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  user_id: varchar("user_id").notNull(),
+  feature_name: text("feature_name").notNull(),
+  created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  metadata: jsonb("metadata"),
+});
+
 export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
@@ -49,4 +57,5 @@ export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
 export type UserSubscriptionRow = typeof userSubscriptions.$inferSelect;
 export type MonthlyUsageAnalyticsRow = typeof monthlyUsageAnalytics.$inferSelect;
+export type FeatureUsageLogRow = typeof featureUsageLogs.$inferSelect;
 

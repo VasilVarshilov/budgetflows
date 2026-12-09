@@ -1,0 +1,717 @@
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import type { Session, SupabaseClient, User } from "@supabase/supabase-js";
+import type { UserPlan } from "@/types/subscription";
+import type {
+  EffectivePlanState,
+  FeatureUsageName,
+  SupabaseProfileRow,
+  SupabaseSubscriptionLimitRow,
+  SupabaseUpgradeRequestRow,
+  SupabaseUsageStatsRow,
+} from "@/types/supabase";
+import {
+  getSupabaseAuthRedirectUrl,
+  getSupabaseClientAsync,
+  isSupabaseConfigured,
+} from "./supabaseClient";
+import {
+  computeEffectivePlanState,
+  DEFAULT_SUPABASE_LIMITS,
+  ensureProfileAndTrialForUser,
+  ensureUsageStatsForUser,
+  loadSubscriptionLimits,
+  loadUserUpgradeRequests,
+  logFeatureUsageToSupabase,
+  normalizeSubscriptionLimitsRows,
+  submitUpgradeRequest,
+} from "./supabaseProfileService";
+
+export const FEATURE_USAGE_EVENT = "budgetflows:feature-usage";
+export const SUPABASE_USAGE_UPDATED_EVENT = "budgetflows:supabase-usage-updated";
+const PENDING_DISPLAY_NAME_KEY = "budgetflows_pending_signup_display_name";
+
+export interface AuthActionResult {
+  success: boolean;
+  needsEmailConfirmation?: boolean;
+  error?: string;
+}
+
+export interface UpgradeActionResult {
+  success: boolean;
+  request?: SupabaseUpgradeRequestRow;
+  error?: string;
+}
+
+interface SupabaseAuthContextValue {
+  isConfigured: boolean;
+  isLoading: boolean;
+  isProfileLoading: boolean;
+  isAuthModalOpen: boolean;
+  authModalInitialTab: "login" | "register" | "forgot";
+  isPasswordRecoveryOpen: boolean;
+  openAuthModal: (initialTab?: "login" | "register" | "forgot") => void;
+  closeAuthModal: () => void;
+  closePasswordRecoveryModal: () => void;
+  session: Session | null;
+  user: User | null;
+  profile: SupabaseProfileRow | null;
+  usageStats: SupabaseUsageStatsRow | null;
+  limitsMap: Record<UserPlan, SupabaseSubscriptionLimitRow>;
+  effectivePlanState: EffectivePlanState;
+  upgradeRequests: SupabaseUpgradeRequestRow[];
+  registerWithEmail: (params: {
+    displayName: string;
+    email: string;
+    password: string;
+  }) => Promise<AuthActionResult>;
+  loginWithEmail: (params: {
+    email: string;
+    password: string;
+  }) => Promise<AuthActionResult>;
+  loginWithGoogle: () => Promise<AuthActionResult>;
+  logoutSupabase: () => Promise<void>;
+  sendForgotPasswordEmail: (email: string) => Promise<AuthActionResult>;
+  updateRecoveredPassword: (newPassword: string) => Promise<AuthActionResult>;
+  requestPlanUpgrade: (
+    plan: Extract<UserPlan, "PRO" | "PREMIUM">
+  ) => Promise<UpgradeActionResult>;
+  trackFeatureUsage: (
+    featureName: FeatureUsageName,
+    metadata?: Record<string, unknown> | null
+  ) => Promise<void>;
+  refreshAccountState: () => Promise<void>;
+}
+
+const SupabaseAuthContext = createContext<SupabaseAuthContextValue | null>(null);
+
+export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
+  children,
+}) => {
+  const [client, setClient] = useState<SupabaseClient | null>(null);
+  const [isConfigured, setIsConfigured] = useState<boolean>(() => isSupabaseConfigured());
+  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isProfileLoading, setIsProfileLoading] = useState<boolean>(false);
+  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<SupabaseProfileRow | null>(null);
+  const [usageStats, setUsageStats] = useState<SupabaseUsageStatsRow | null>(null);
+  const [limitsMap, setLimitsMap] = useState<
+    Record<UserPlan, SupabaseSubscriptionLimitRow>
+  >(() => normalizeSubscriptionLimitsRows(null));
+  const [upgradeRequests, setUpgradeRequests] = useState<SupabaseUpgradeRequestRow[]>([]);
+
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authModalInitialTab, setAuthModalInitialTab] = useState<
+    "login" | "register" | "forgot"
+  >("login");
+  const [isPasswordRecoveryOpen, setIsPasswordRecoveryOpen] = useState(false);
+
+  const clientRef = useRef<SupabaseClient | null>(null);
+  const userRef = useRef<User | null>(null);
+
+  const hydrateUserAccount = useCallback(
+    async (
+      activeClient: SupabaseClient,
+      activeUser: User | null,
+      preferredDisplayName?: string
+    ) => {
+      if (!activeUser) {
+        setProfile(null);
+        setUsageStats(null);
+        setUpgradeRequests([]);
+        try {
+          const loadedLimits = await loadSubscriptionLimits(activeClient);
+          setLimitsMap(loadedLimits);
+        } catch {
+          setLimitsMap(normalizeSubscriptionLimitsRows(null));
+        }
+        return;
+      }
+
+      setIsProfileLoading(true);
+      try {
+        let pendingName = preferredDisplayName;
+        if (!pendingName && typeof window !== "undefined") {
+          try {
+            pendingName = window.sessionStorage?.getItem(PENDING_DISPLAY_NAME_KEY) || undefined;
+          } catch {
+            // ignore
+          }
+        }
+
+        const [ensuredProfile, ensuredStats, loadedLimits, loadedRequests] =
+          await Promise.all([
+            ensureProfileAndTrialForUser(activeClient, activeUser, pendingName),
+            ensureUsageStatsForUser(activeClient, activeUser.id),
+            loadSubscriptionLimits(activeClient),
+            loadUserUpgradeRequests(activeClient, activeUser.id),
+          ]);
+
+        if (pendingName && typeof window !== "undefined") {
+          try {
+            window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
+          } catch {
+            // ignore
+          }
+        }
+
+        if (userRef.current?.id !== activeUser.id) return;
+
+        setProfile(ensuredProfile);
+        setUsageStats(ensuredStats);
+        setLimitsMap(loadedLimits);
+        setUpgradeRequests(loadedRequests);
+      } finally {
+        setIsProfileLoading(false);
+      }
+    },
+    []
+  );
+
+  // Initialize Supabase client, handle OAuth popup callbacks, restore persisted session, and subscribe to auth changes
+  useEffect(() => {
+    let isDisposed = false;
+    let unsubscribeAuth: (() => void) | null = null;
+
+    const init = async () => {
+      const resolvedClient = await getSupabaseClientAsync();
+      if (isDisposed) return;
+
+      if (!resolvedClient) {
+        setIsConfigured(false);
+        setIsLoading(false);
+        return;
+      }
+
+      clientRef.current = resolvedClient;
+      setClient(resolvedClient);
+      setIsConfigured(true);
+
+      // Handle returning OAuth popup inside iframe workflows cleanly
+      if (typeof window !== "undefined" && window.opener && window.opener !== window) {
+        const hasAuthCallbackParams =
+          window.location.search.includes("code=") ||
+          window.location.hash.includes("access_token=") ||
+          window.location.search.includes("error=") ||
+          window.location.hash.includes("error=");
+
+        if (hasAuthCallbackParams) {
+          try {
+            await resolvedClient.auth.getSession();
+          } catch {
+            // ignore
+          }
+          try {
+            window.opener.postMessage(
+              { type: "SUPABASE_OAUTH_CALLBACK_COMPLETE" },
+              "*"
+            );
+            window.close();
+          } catch {
+            // ignore close restrictions
+          }
+        }
+      }
+
+      const {
+        data: { subscription },
+      } = resolvedClient.auth.onAuthStateChange((event, nextSession) => {
+        if (isDisposed) return;
+
+        if (event === "PASSWORD_RECOVERY") {
+          setIsPasswordRecoveryOpen(true);
+        }
+
+        const nextUser = nextSession?.user ?? null;
+        userRef.current = nextUser;
+        setSession(nextSession);
+        setUser(nextUser);
+
+        if (nextUser && event === "SIGNED_IN") {
+          setIsAuthModalOpen(false);
+        }
+
+        void hydrateUserAccount(resolvedClient, nextUser);
+      });
+
+      unsubscribeAuth = () => subscription.unsubscribe();
+
+      try {
+        const {
+          data: { session: initialSession },
+        } = await resolvedClient.auth.getSession();
+
+        if (isDisposed) return;
+
+        const initialUser = initialSession?.user ?? null;
+        userRef.current = initialUser;
+        setSession(initialSession);
+        setUser(initialUser);
+        await hydrateUserAccount(resolvedClient, initialUser);
+      } finally {
+        if (!isDisposed) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void init();
+
+    return () => {
+      isDisposed = true;
+      unsubscribeAuth?.();
+    };
+  }, [hydrateUserAccount]);
+
+  // Listen for OAuth completion from popup or sibling browser tab
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const syncFromPopupOrStorage = async () => {
+      const activeClient = clientRef.current;
+      if (!activeClient) return;
+      const {
+        data: { session: freshSession },
+      } = await activeClient.auth.getSession();
+      const freshUser = freshSession?.user ?? null;
+      if (freshUser && freshUser.id !== userRef.current?.id) {
+        userRef.current = freshUser;
+        setSession(freshSession);
+        setUser(freshUser);
+        setIsAuthModalOpen(false);
+        await hydrateUserAccount(activeClient, freshUser);
+      }
+    };
+
+    const handleMessage = (event: MessageEvent) => {
+      const origin = event.origin || "";
+      if (
+        origin !== window.location.origin &&
+        !origin.endsWith(".run.app") &&
+        !origin.includes("localhost")
+      ) {
+        return;
+      }
+      if (event.data?.type === "SUPABASE_OAUTH_CALLBACK_COMPLETE") {
+        void syncFromPopupOrStorage();
+      }
+    };
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === "budgetflows_supabase_auth") {
+        void syncFromPopupOrStorage();
+      }
+    };
+
+    window.addEventListener("message", handleMessage);
+    window.addEventListener("storage", handleStorage);
+    return () => {
+      window.removeEventListener("message", handleMessage);
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [hydrateUserAccount]);
+
+  // Listen for feature usage events dispatched anywhere in the app (OCR_SCAN, AI_CHAT, AI_MONTHLY_REVIEW, AI_ANALYSIS, INVENTORY_AI)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const handleFeatureUsage = async (event: Event) => {
+      const detail = (event as CustomEvent<{
+        feature_name?: FeatureUsageName;
+        metadata?: Record<string, unknown> | null;
+      }>)?.detail;
+      const featureName = detail?.feature_name;
+      if (!featureName) return;
+
+      const activeClient = clientRef.current;
+      const activeUser = userRef.current;
+      if (!activeClient || !activeUser) return;
+
+      const result = await logFeatureUsageToSupabase(
+        activeClient,
+        activeUser.id,
+        featureName,
+        detail?.metadata
+      );
+      if (result.updatedStats && userRef.current?.id === activeUser.id) {
+        setUsageStats(result.updatedStats);
+        window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+      }
+    };
+
+    window.addEventListener(FEATURE_USAGE_EVENT, handleFeatureUsage);
+    return () => {
+      window.removeEventListener(FEATURE_USAGE_EVENT, handleFeatureUsage);
+    };
+  }, []);
+
+  const refreshAccountState = useCallback(async () => {
+    const activeClient = clientRef.current;
+    if (!activeClient) return;
+    const {
+      data: { session: freshSession },
+    } = await activeClient.auth.getSession();
+    const freshUser = freshSession?.user ?? null;
+    userRef.current = freshUser;
+    setSession(freshSession);
+    setUser(freshUser);
+    await hydrateUserAccount(activeClient, freshUser);
+  }, [hydrateUserAccount]);
+
+  const registerWithEmail = useCallback(
+    async ({
+      displayName,
+      email,
+      password,
+    }: {
+      displayName: string;
+      email: string;
+      password: string;
+    }): Promise<AuthActionResult> => {
+      const activeClient = clientRef.current || (await getSupabaseClientAsync());
+      if (!activeClient) {
+        return { success: false, error: "Supabase is not configured." };
+      }
+
+      const cleanName = displayName.trim();
+      const cleanEmail = email.trim();
+      if (typeof window !== "undefined" && cleanName) {
+        try {
+          window.sessionStorage?.setItem(PENDING_DISPLAY_NAME_KEY, cleanName);
+        } catch {
+          // ignore
+        }
+      }
+
+      const redirectTo = getSupabaseAuthRedirectUrl();
+      const { data, error } = await activeClient.auth.signUp({
+        email: cleanEmail,
+        password,
+        options: {
+          emailRedirectTo: redirectTo || undefined,
+          data: {
+            display_name: cleanName,
+            full_name: cleanName,
+          },
+        },
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      if (data.user && data.session) {
+        userRef.current = data.user;
+        setSession(data.session);
+        setUser(data.user);
+        await hydrateUserAccount(activeClient, data.user, cleanName);
+        setIsAuthModalOpen(false);
+        return { success: true };
+      }
+
+      return {
+        success: true,
+        needsEmailConfirmation: true,
+      };
+    },
+    [hydrateUserAccount]
+  );
+
+  const loginWithEmail = useCallback(
+    async ({
+      email,
+      password,
+    }: {
+      email: string;
+      password: string;
+    }): Promise<AuthActionResult> => {
+      const activeClient = clientRef.current || (await getSupabaseClientAsync());
+      if (!activeClient) {
+        return { success: false, error: "Supabase is not configured." };
+      }
+
+      const { data, error } = await activeClient.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      if (data.user && data.session) {
+        userRef.current = data.user;
+        setSession(data.session);
+        setUser(data.user);
+        await hydrateUserAccount(activeClient, data.user);
+        setIsAuthModalOpen(false);
+      }
+
+      return { success: true };
+    },
+    [hydrateUserAccount]
+  );
+
+  const loginWithGoogle = useCallback(async (): Promise<AuthActionResult> => {
+    const activeClient = clientRef.current || (await getSupabaseClientAsync());
+    if (!activeClient) {
+      return { success: false, error: "Supabase is not configured." };
+    }
+
+    const redirectTo = getSupabaseAuthRedirectUrl();
+    const isInsideIframe =
+      typeof window !== "undefined" && window.self !== window.top;
+
+    const { data, error } = await activeClient.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: redirectTo || undefined,
+        skipBrowserRedirect: true,
+        queryParams: {
+          access_type: "offline",
+          prompt: "select_account",
+        },
+      },
+    });
+
+    if (error || !data?.url) {
+      return {
+        success: false,
+        error: error?.message || "Failed to initialize Google sign-in.",
+      };
+    }
+
+    if (typeof window !== "undefined") {
+      if (isInsideIframe) {
+        const popup = window.open(
+          data.url,
+          "supabase_google_oauth",
+          "width=520,height=680"
+        );
+        if (!popup) {
+          return {
+            success: false,
+            error: "Popup blocked. Please allow popups for Google sign-in.",
+          };
+        }
+        return { success: true };
+      }
+
+      window.location.assign(data.url);
+    }
+
+    return { success: true };
+  }, []);
+
+  const logoutSupabase = useCallback(async () => {
+    const activeClient = clientRef.current || client;
+    if (activeClient) {
+      await activeClient.auth.signOut();
+    }
+    userRef.current = null;
+    setSession(null);
+    setUser(null);
+    setProfile(null);
+    setUsageStats(null);
+    setUpgradeRequests([]);
+  }, [client]);
+
+  const sendForgotPasswordEmail = useCallback(
+    async (email: string): Promise<AuthActionResult> => {
+      const activeClient = clientRef.current || (await getSupabaseClientAsync());
+      if (!activeClient) {
+        return { success: false, error: "Supabase is not configured." };
+      }
+
+      const redirectTo = getSupabaseAuthRedirectUrl();
+      const { error } = await activeClient.auth.resetPasswordForEmail(email.trim(), {
+        redirectTo: redirectTo || undefined,
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      return { success: true };
+    },
+    []
+  );
+
+  const updateRecoveredPassword = useCallback(
+    async (newPassword: string): Promise<AuthActionResult> => {
+      const activeClient = clientRef.current || (await getSupabaseClientAsync());
+      if (!activeClient) {
+        return { success: false, error: "Supabase is not configured." };
+      }
+
+      const { error } = await activeClient.auth.updateUser({
+        password: newPassword,
+      });
+
+      if (error) {
+        return { success: false, error: error.message };
+      }
+
+      setIsPasswordRecoveryOpen(false);
+      return { success: true };
+    },
+    []
+  );
+
+  const requestPlanUpgrade = useCallback(
+    async (
+      requestedPlan: Extract<UserPlan, "PRO" | "PREMIUM">
+    ): Promise<UpgradeActionResult> => {
+      const activeClient = clientRef.current;
+      const activeUser = userRef.current;
+      if (!activeClient || !activeUser) {
+        setAuthModalInitialTab("login");
+        setIsAuthModalOpen(true);
+        return { success: false, error: "AUTH_REQUIRED" };
+      }
+
+      const res = await submitUpgradeRequest(activeClient, activeUser.id, requestedPlan);
+      if (res.success) {
+        const refreshed = await loadUserUpgradeRequests(activeClient, activeUser.id);
+        setUpgradeRequests(refreshed);
+      }
+      return res;
+    },
+    []
+  );
+
+  const trackFeatureUsage = useCallback(
+    async (
+      featureName: FeatureUsageName,
+      metadata?: Record<string, unknown> | null
+    ) => {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent(FEATURE_USAGE_EVENT, {
+            detail: { feature_name: featureName, metadata: metadata ?? null },
+          })
+        );
+      }
+    },
+    []
+  );
+
+  const openAuthModal = useCallback(
+    (initialTab: "login" | "register" | "forgot" = "login") => {
+      setAuthModalInitialTab(initialTab);
+      setIsAuthModalOpen(true);
+    },
+    []
+  );
+
+  const closeAuthModal = useCallback(() => {
+    setIsAuthModalOpen(false);
+  }, []);
+
+  const closePasswordRecoveryModal = useCallback(() => {
+    setIsPasswordRecoveryOpen(false);
+  }, []);
+
+  const effectivePlanState = useMemo(() => {
+    if (!user) {
+      return computeEffectivePlanState(null);
+    }
+    if (profile) {
+      return computeEffectivePlanState(profile);
+    }
+    return computeEffectivePlanState({
+      id: user.id,
+      display_name: user.user_metadata?.display_name || user.email || null,
+      email: user.email || null,
+      plan: "TRIAL",
+      subscription_status: "ACTIVE",
+      trial_start: new Date().toISOString(),
+      trial_end: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+    });
+  }, [user, profile]);
+
+  const mergedLimitsMap = useMemo(
+    () => limitsMap || normalizeSubscriptionLimitsRows(null),
+    [limitsMap]
+  );
+
+  return (
+    <SupabaseAuthContext.Provider
+      value={{
+        isConfigured,
+        isLoading,
+        isProfileLoading,
+        isAuthModalOpen,
+        authModalInitialTab,
+        isPasswordRecoveryOpen,
+        openAuthModal,
+        closeAuthModal,
+        closePasswordRecoveryModal,
+        session,
+        user,
+        profile,
+        usageStats,
+        limitsMap: mergedLimitsMap,
+        effectivePlanState,
+        upgradeRequests,
+        registerWithEmail,
+        loginWithEmail,
+        loginWithGoogle,
+        logoutSupabase,
+        sendForgotPasswordEmail,
+        updateRecoveredPassword,
+        requestPlanUpgrade,
+        trackFeatureUsage,
+        refreshAccountState,
+      }}
+    >
+      {children}
+    </SupabaseAuthContext.Provider>
+  );
+};
+
+export function useSupabaseAuth(): SupabaseAuthContextValue {
+  const ctx = useContext(SupabaseAuthContext);
+  if (ctx) return ctx;
+
+  return {
+    isConfigured: isSupabaseConfigured(),
+    isLoading: false,
+    isProfileLoading: false,
+    isAuthModalOpen: false,
+    authModalInitialTab: "login",
+    isPasswordRecoveryOpen: false,
+    openAuthModal: () => {},
+    closeAuthModal: () => {},
+    closePasswordRecoveryModal: () => {},
+    session: null,
+    user: null,
+    profile: null,
+    usageStats: null,
+    limitsMap: {
+      TRIAL: { plan: "TRIAL", ...DEFAULT_SUPABASE_LIMITS.TRIAL },
+      BASIC: { plan: "BASIC", ...DEFAULT_SUPABASE_LIMITS.BASIC },
+      PRO: { plan: "PRO", ...DEFAULT_SUPABASE_LIMITS.PRO },
+      PREMIUM: { plan: "PREMIUM", ...DEFAULT_SUPABASE_LIMITS.PREMIUM },
+    },
+    effectivePlanState: computeEffectivePlanState(null),
+    upgradeRequests: [],
+    registerWithEmail: async () => ({ success: false }),
+    loginWithEmail: async () => ({ success: false }),
+    loginWithGoogle: async () => ({ success: false }),
+    logoutSupabase: async () => {},
+    sendForgotPasswordEmail: async () => ({ success: false }),
+    updateRecoveredPassword: async () => ({ success: false }),
+    requestPlanUpgrade: async () => ({ success: false }),
+    trackFeatureUsage: async () => {},
+    refreshAccountState: async () => {},
+  };
+}

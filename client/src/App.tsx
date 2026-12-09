@@ -35,9 +35,11 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { NotificationCenter } from "@/components/notifications/NotificationCenter";
 import { ThemeProvider } from "@/utils/themeContext";
+import { SupabaseAuthProvider, useSupabaseAuth } from "@/utils/supabaseAuthContext";
 import { CloudSyncProvider, useCloudSync } from "@/utils/cloudSyncContext";
 import { SubscriptionProvider } from "@/utils/subscriptionContext";
 import { DriveRestoreModal } from "@/components/backup/DriveRestoreModal";
+import { AuthModal, PasswordRecoveryModal } from "@/components/auth/AuthModal";
 import {
   BrandHeaderLockup,
   BrandSplashLockup,
@@ -48,7 +50,7 @@ import {
 } from "@/components/brand/BrandLogo";
 import { AboutModal } from "@/components/brand/AboutModal";
 import { SupportModal } from "@/components/brand/SupportModal";
-import { Cloud, Coffee, DownloadCloud, Info, LogIn, Share2, UploadCloud, AlertTriangle } from "lucide-react";
+import { Cloud, Coffee, DownloadCloud, Info, LogIn, Share2, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
 import {
   I18nProvider,
   useI18n,
@@ -407,6 +409,13 @@ const AppContent: React.FC = () => {
     loginWithGoogle,
     reconnectGoogleDrive,
   } = useCloudSync();
+
+  const {
+    user: supabaseUser,
+    profile: supabaseProfile,
+    effectivePlanState: supabasePlanState,
+    openAuthModal,
+  } = useSupabaseAuth();
 
   const monthlyDataRef = useRef<Record<string, MonthlyRecord>>({});
   monthlyDataRef.current = monthlyData;
@@ -1629,9 +1638,40 @@ const AppContent: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+              {/* Supabase Account / Sign In Trigger */}
+              {supabaseUser ? (
+                <button
+                  type="button"
+                  onClick={() => handleSelectTab("settings")}
+                  title={supabaseProfile?.email || supabaseUser.email || t("nav.settings")}
+                  className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-xs font-semibold text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="hidden sm:inline text-[11px] max-w-[80px] truncate">
+                    {(
+                      supabaseProfile?.display_name ||
+                      supabaseUser.user_metadata?.display_name ||
+                      supabaseUser.email ||
+                      ""
+                    ).split(/[\s@]/)[0]}
+                  </span>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
+                    {supabasePlanState.effectivePlan}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => openAuthModal("login")}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
+                >
+                  <LogIn className="w-3.5 h-3.5 shrink-0" />
+                  <span>{t("auth.headerSignInBtn")}</span>
+                </button>
+              )}
 
-              {/* Cloud Sync Status / User Profile Chip */}
+              {/* Google Drive Sync Status Chip */}
               {displayUser ? (
                 <div className="flex items-center gap-1 sm:gap-1.5">
                   {driveSessionStatus === "needs_reauth" &&
@@ -1665,7 +1705,7 @@ const AppContent: React.FC = () => {
                     ) : (
                       <Cloud className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                     )}
-                    <span className="hidden sm:inline font-semibold text-[11px] max-w-[90px] truncate">
+                    <span className="hidden lg:inline font-semibold text-[11px] max-w-[80px] truncate">
                       {displayUser.displayName
                         ? displayUser.displayName.split(" ")[0]
                         : "Drive"}
@@ -1715,11 +1755,10 @@ const AppContent: React.FC = () => {
                     loginWithGoogle().catch(() => setActiveTab("backup"));
                   }}
                   title={t("header.loginTooltip")}
-                  className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/70 text-xs font-semibold text-indigo-700 dark:text-indigo-300 transition-colors cursor-pointer border border-indigo-200 dark:border-indigo-800"
+                  className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/70 text-xs font-semibold text-indigo-700 dark:text-indigo-300 transition-colors cursor-pointer border border-indigo-200 dark:border-indigo-800 whitespace-nowrap shrink-0"
                 >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span className="text-[11px] hidden sm:inline">{t("header.signInWithGoogle")}</span>
-                  <span className="text-[11px] sm:hidden">{t("header.signInShort")}</span>
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
+                  <span className="text-[11px] hidden lg:inline">{t("header.signInWithGoogle")}</span>
                 </button>
               )}
 
@@ -2347,6 +2386,10 @@ const AppContent: React.FC = () => {
           handleDataRestored();
         }}
       />
+
+      {/* Supabase Account Auth & Password Recovery Modals */}
+      <AuthModal />
+      <PasswordRecoveryModal />
     </div>
   );
 };
@@ -2355,11 +2398,13 @@ const App: React.FC = () => {
   return (
     <I18nProvider>
       <ThemeProvider>
-        <CloudSyncProvider>
-          <SubscriptionProvider>
-            <AppContent />
-          </SubscriptionProvider>
-        </CloudSyncProvider>
+        <SupabaseAuthProvider>
+          <CloudSyncProvider>
+            <SubscriptionProvider>
+              <AppContent />
+            </SubscriptionProvider>
+          </CloudSyncProvider>
+        </SupabaseAuthProvider>
       </ThemeProvider>
     </I18nProvider>
   );

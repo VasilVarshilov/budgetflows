@@ -1,0 +1,63 @@
+import type { UserPlan } from "./subscription";
+
+export type SubscriptionStatus = "ACTIVE" | "EXPIRED" | "CANCELED" | "PAST_DUE" | string;
+
+export type FeatureUsageName =
+  | "OCR_SCAN"
+  | "AI_CHAT"
+  | "AI_MONTHLY_REVIEW"
+  | "AI_ANALYSIS"
+  | "INVENTORY_AI";
+
+export interface SupabaseProfileRow {
+  id: string;
+  display_name: string | null;
+  email: string | null;
+  plan: UserPlan;
+  subscription_status: SubscriptionStatus;
+  trial_start: string | null;
+  trial_end: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SupabaseUsageStatsRow {
+  user_id: string;
+  ocr_used: number;
+  ai_requests_used: number;
+  usage_reset_date: string;
+  updated_at?: string;
+}
+
+export interface SupabaseSubscriptionLimitRow {
+  plan: UserPlan;
+  ocr_limit: number;
+  ai_limit: number;
+}
+
+export interface SupabaseUpgradeRequestRow {
+  id?: string;
+  user_id: string;
+  requested_plan: Extract<UserPlan, "PRO" | "PREMIUM">;
+  status: "PENDING" | "APPROVED" | "REJECTED" | string;
+  created_at?: string;
+}
+
+export interface FeatureUsageLogEntry {
+  id?: string;
+  user_id: string;
+  feature_name: FeatureUsageName;
+  created_at: string;
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface EffectivePlanState {
+  storedPlan: UserPlan;
+  effectivePlan: UserPlan;
+  subscriptionStatus: SubscriptionStatus;
+  isTrialActive: boolean;
+  isTrialExpired: boolean;
+  trialDaysRemaining: number;
+  trialStartDate: string | null;
+  trialEndDate: string | null;
+}

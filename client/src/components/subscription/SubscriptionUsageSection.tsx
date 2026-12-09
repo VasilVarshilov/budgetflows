@@ -1,26 +1,28 @@
 import React, { useState } from "react";
 import {
+  AlertCircle,
   CalendarClock,
   Check,
+  CheckCircle2,
   Clock,
   Crown,
-  Lock,
+  Loader2,
+  LogOut,
   ScanLine,
   Settings,
   ShieldCheck,
   Sparkles,
-  X,
+  UserCheck,
   Zap,
 } from "lucide-react";
 import { useI18n, getIntlLocale } from "@/i18n";
 import { useSubscription } from "@/utils/subscriptionContext";
-import {
-  BILLING_ADAPTERS,
-  PLAN_DEFINITIONS,
-} from "@/utils/subscriptionStorage";
-import { BillingProvider, UserPlan } from "@/types/subscription";
+import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
+import { AuthPanel } from "@/components/auth/AuthModal";
+import { UserPlan } from "@/types/subscription";
 
-function formatShortLocaleDate(iso: string, locale: string): string {
+function formatShortLocaleDate(iso: string | null | undefined, locale: string): string {
+  if (!iso) return "—";
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
   return new Intl.DateTimeFormat(locale, {
@@ -38,7 +40,7 @@ function getProgressPercent(used: number, limit: number): number {
 function getProgressBarColor(used: number, limit: number, defaultColor: string): string {
   if (limit <= 0) return "bg-slate-300 dark:bg-slate-700";
   const ratio = used / limit;
-  if (ratio >= 1) return "bg-rose-600 dark:bg-rose-500";
+  if (ratio >= 1) return "bg-amber-500 dark:bg-amber-400";
   if (ratio >= 0.8) return "bg-amber-500 dark:bg-amber-400";
   return defaultColor;
 }
@@ -46,36 +48,108 @@ function getProgressBarColor(used: number, limit: number, defaultColor: string):
 export const SubscriptionUsageSection: React.FC = () => {
   const { t, language } = useI18n();
   const { snapshot, analytics } = useSubscription();
-  const { record, ocrLimit, aiLimit, trialDaysRemaining, isTrialActive, isTrialExpired } = snapshot;
+  const {
+    user: supabaseUser,
+    profile: supabaseProfile,
+    usageStats,
+    limitsMap,
+    effectivePlanState,
+    upgradeRequests,
+    isProfileLoading,
+    logoutSupabase,
+    requestPlanUpgrade,
+  } = useSupabaseAuth();
 
-  const [comingSoonModal, setComingSoonModal] = useState<{
-    open: boolean;
-    targetPlan: "PRO" | "PREMIUM";
-    provider: Exclude<BillingProvider, "none">;
+  const [submittingUpgradePlan, setSubmittingUpgradePlan] = useState<
+    "PRO" | "PREMIUM" | null
+  >(null);
+  const [upgradeBanner, setUpgradeBanner] = useState<{
+    type: "success" | "error";
+    message: string;
+    plan?: "PRO" | "PREMIUM";
   } | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const locale = getIntlLocale(language);
-  const currentPlan = record.user_plan;
-  const formattedResetDate = formatShortLocaleDate(record.usage_reset_date, locale);
-  const formattedTrialEndDate = record.trial_end_date
-    ? formatShortLocaleDate(record.trial_end_date, locale)
-    : null;
 
-  const ocrPercent = getProgressPercent(record.ocr_used, ocrLimit);
-  const aiPercent = getProgressPercent(record.ai_requests_used, aiLimit);
+  // Use authenticated Supabase profile + usage_stats + subscription_limits when logged in,
+  // seamlessly falling back to local preview counters when guest.
+  const isAuthenticated = Boolean(supabaseUser);
+  const currentPlan: UserPlan = isAuthenticated
+    ? effectivePlanState.effectivePlan
+    : snapshot.record.user_plan;
 
-  const handleRequestUpgrade = (
-    targetPlan: "PRO" | "PREMIUM",
-    provider: Exclude<BillingProvider, "none"> = "stripe"
-  ) => {
-    const adapter = BILLING_ADAPTERS[provider];
-    const result = adapter.startCheckout(targetPlan);
-    if (result.status === "coming_soon") {
-      setComingSoonModal({
-        open: true,
-        targetPlan,
-        provider,
-      });
+  const activeLimitRow = limitsMap[currentPlan];
+  const ocrLimit = activeLimitRow?.ocr_limit ?? snapshot.ocrLimit;
+  const aiLimit = activeLimitRow?.ai_limit ?? snapshot.aiLimit;
+
+  const ocrUsed = isAuthenticated
+    ? usageStats?.ocr_used ?? 0
+    : snapshot.record.ocr_used;
+  const aiUsed = isAuthenticated
+    ? usageStats?.ai_requests_used ?? 0
+    : snapshot.record.ai_requests_used;
+
+  const trialDaysRemaining = isAuthenticated
+    ? effectivePlanState.trialDaysRemaining
+    : snapshot.trialDaysRemaining;
+  const isTrialActive = isAuthenticated
+    ? effectivePlanState.isTrialActive
+    : snapshot.isTrialActive;
+  const isTrialExpired = isAuthenticated
+    ? effectivePlanState.isTrialExpired
+    : snapshot.isTrialExpired;
+
+  const trialEndDateIso = isAuthenticated
+    ? effectivePlanState.trialEndDate
+    : snapshot.record.trial_end_date;
+  const usageResetDateIso = isAuthenticated
+    ? usageStats?.usage_reset_date || trialEndDateIso
+    : snapshot.record.usage_reset_date;
+
+  const formattedResetDate = formatShortLocaleDate(usageResetDateIso, locale);
+  const formattedTrialEndDate = formatShortLocaleDate(trialEndDateIso, locale);
+
+  const ocrPercent = getProgressPercent(ocrUsed, ocrLimit);
+  const aiPercent = getProgressPercent(aiUsed, aiLimit);
+
+  const pendingProRequest = upgradeRequests.some(
+    (req) => req.requested_plan === "PRO" && req.status === "PENDING"
+  );
+  const pendingPremiumRequest = upgradeRequests.some(
+    (req) => req.requested_plan === "PREMIUM" && req.status === "PENDING"
+  );
+
+  const handleRequestUpgrade = async (targetPlan: "PRO" | "PREMIUM") => {
+    setUpgradeBanner(null);
+    setSubmittingUpgradePlan(targetPlan);
+    try {
+      const result = await requestPlanUpgrade(targetPlan);
+      if (result.success) {
+        setUpgradeBanner({
+          type: "success",
+          plan: targetPlan,
+          message: t("subscription.requestSubmittedDesc", {
+            plan: t(`subscription.plans.${targetPlan}.name`),
+          }),
+        });
+      } else if (result.error !== "AUTH_REQUIRED") {
+        setUpgradeBanner({
+          type: "error",
+          message: result.error || t("auth.genericError"),
+        });
+      }
+    } finally {
+      setSubmittingUpgradePlan(null);
+    }
+  };
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    try {
+      await logoutSupabase();
+    } finally {
+      setIsLoggingOut(false);
     }
   };
 
@@ -99,14 +173,6 @@ export const SubscriptionUsageSection: React.FC = () => {
     t("subscription.features.archiveBackupStats"),
   ];
 
-  const basicDisabledFeatures = [
-    t("subscription.features.ocrScanning"),
-    t("subscription.features.aiChat"),
-    t("subscription.features.aiAnalysis"),
-    t("subscription.features.monthlyReview"),
-    t("subscription.features.inventoryAi"),
-  ];
-
   const paidFeatureList = (ocrCap: number, aiCap: number, isPremium: boolean) => [
     t("subscription.features.everythingInBasic"),
     t("subscription.features.ocrMonthlyQuota", { count: ocrCap }),
@@ -116,9 +182,76 @@ export const SubscriptionUsageSection: React.FC = () => {
     ...(isPremium ? [t("subscription.features.futureAiPriority")] : []),
   ];
 
+  const proLimits = limitsMap.PRO;
+  const premiumLimits = limitsMap.PREMIUM;
+
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
-      {/* Settings Header */}
+      {/* Supabase Account Card */}
+      <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs">
+        {isAuthenticated && supabaseUser ? (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-900/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  {t("auth.signedInAccountLabel")}
+                </p>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white truncate">
+                    {supabaseProfile?.display_name ||
+                      supabaseUser.user_metadata?.display_name ||
+                      supabaseUser.user_metadata?.full_name ||
+                      supabaseUser.email}
+                  </h3>
+                  {isProfileLoading && (
+                    <Loader2 className="w-4 h-4 animate-spin text-indigo-500 shrink-0" />
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {supabaseProfile?.email || supabaseUser.email}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={isLoggingOut}
+              onClick={handleLogout}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-bold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer shrink-0 self-start sm:self-center whitespace-nowrap"
+            >
+              {isLoggingOut ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : (
+                <LogOut className="w-4 h-4 shrink-0" />
+              )}
+              <span>{t("auth.logoutBtn")}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <div className="lg:col-span-6 space-y-2">
+              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+                <span>{t("auth.accountSectionKicker")}</span>
+              </div>
+              <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+                {t("auth.accountCardTitle")}
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+                {t("auth.accountCardDesc")}
+              </p>
+            </div>
+            <div className="lg:col-span-6 max-w-md w-full lg:ml-auto">
+              <AuthPanel embedded />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Settings & Plan Header */}
       <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5 min-w-0">
@@ -139,7 +272,7 @@ export const SubscriptionUsageSection: React.FC = () => {
           </div>
 
           <div
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold self-start sm:self-center shrink-0 ${planBadgeStyles[currentPlan]}`}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap ${planBadgeStyles[currentPlan]}`}
           >
             {currentPlan === "PREMIUM" || currentPlan === "PRO" ? (
               <Crown className="w-4 h-4 shrink-0" />
@@ -164,13 +297,11 @@ export const SubscriptionUsageSection: React.FC = () => {
                   {t("subscription.trialActiveTitle")}
                 </p>
                 <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
-                  {t("subscription.trialActiveDesc", {
-                    date: formattedTrialEndDate || formattedResetDate,
-                  })}
+                  {t("subscription.trialEndDateLabel")}: {formattedTrialEndDate}
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-xs font-extrabold text-amber-700 dark:text-amber-300 tabular-nums shrink-0 self-start sm:self-center">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-xs font-extrabold text-amber-700 dark:text-amber-300 tabular-nums shrink-0 self-start sm:self-center whitespace-nowrap">
               <Clock className="w-3.5 h-3.5" />
               {trialDaysRemaining === 1
                 ? t("subscription.daysRemainingSingular", { count: trialDaysRemaining })
@@ -179,17 +310,43 @@ export const SubscriptionUsageSection: React.FC = () => {
           </div>
         )}
 
-        {!isTrialActive &&
-          currentPlan === "BASIC" &&
-          isTrialExpired && (
-            <div className="mt-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 sm:p-4 flex items-start gap-2.5">
-              <Clock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                {t("subscription.trialEndedNotice")}
-              </p>
-            </div>
-          )}
+        {!isTrialActive && currentPlan === "BASIC" && isTrialExpired && (
+          <div className="mt-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 sm:p-4 flex items-start gap-2.5">
+            <Clock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              {t("subscription.trialEndedNotice")}
+            </p>
+          </div>
+        )}
+
+        <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+          {t("subscription.analyticsTrackedNotice")}
+        </p>
       </div>
+
+      {/* Upgrade Request Confirmation / Error */}
+      {upgradeBanner && (
+        <div
+          role={upgradeBanner.type === "error" ? "alert" : "status"}
+          className={`rounded-2xl border p-4 flex items-start gap-3 ${
+            upgradeBanner.type === "success"
+              ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-100"
+              : "bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800/70 text-rose-900 dark:text-rose-100"
+          }`}
+        >
+          {upgradeBanner.type === "success" ? (
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+          ) : (
+            <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+          )}
+          <div className="min-w-0">
+            {upgradeBanner.type === "success" && (
+              <p className="text-sm font-extrabold">{t("subscription.requestSubmittedTitle")}</p>
+            )}
+            <p className="text-xs mt-0.5 leading-relaxed">{upgradeBanner.message}</p>
+          </div>
+        </div>
+      )}
 
       {/* Live Usage Meters */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -205,14 +362,14 @@ export const SubscriptionUsageSection: React.FC = () => {
               </span>
             </div>
             <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
-              {record.ocr_used} / {ocrLimit}
+              {ocrUsed} / {ocrLimit}
             </span>
           </div>
 
           <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
-                record.ocr_used,
+                ocrUsed,
                 ocrLimit,
                 "bg-blue-600 dark:bg-blue-500"
               )}`}
@@ -221,11 +378,9 @@ export const SubscriptionUsageSection: React.FC = () => {
           </div>
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {ocrLimit > 0
-              ? currentPlan === "TRIAL"
-                ? t("subscription.trialQuotaWindow")
-                : t("subscription.monthlyQuotaWindow")
-              : t("subscription.errors.ocrRequiresPro")}
+            {currentPlan === "TRIAL"
+              ? t("subscription.trialQuotaWindow")
+              : t("subscription.monthlyQuotaWindow")}
           </p>
         </div>
 
@@ -241,14 +396,14 @@ export const SubscriptionUsageSection: React.FC = () => {
               </span>
             </div>
             <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
-              {record.ai_requests_used} / {aiLimit}
+              {aiUsed} / {aiLimit}
             </span>
           </div>
 
           <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div
               className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
-                record.ai_requests_used,
+                aiUsed,
                 aiLimit,
                 "bg-indigo-600 dark:bg-indigo-500"
               )}`}
@@ -257,15 +412,13 @@ export const SubscriptionUsageSection: React.FC = () => {
           </div>
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {aiLimit > 0
-              ? currentPlan === "TRIAL"
-                ? t("subscription.trialQuotaWindow")
-                : t("subscription.monthlyQuotaWindow")
-              : t("subscription.errors.aiRequiresPro")}
+            {currentPlan === "TRIAL"
+              ? t("subscription.trialQuotaWindow")
+              : t("subscription.monthlyQuotaWindow")}
           </p>
         </div>
 
-        {/* Reset & Lifetime Usage Card */}
+        {/* Usage Reset & Trial Dates Card */}
         <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 shadow-xs flex flex-col justify-between space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -287,7 +440,7 @@ export const SubscriptionUsageSection: React.FC = () => {
                 {t("subscription.lifetimeOcrLabel")}
               </span>
               <span className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                {analytics.total_ocr_usage}
+                {isAuthenticated ? usageStats?.ocr_used ?? 0 : analytics.total_ocr_usage}
               </span>
             </div>
             <div className="min-w-0 text-right">
@@ -295,7 +448,9 @@ export const SubscriptionUsageSection: React.FC = () => {
                 {t("subscription.lifetimeAiLabel")}
               </span>
               <span className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                {analytics.total_ai_requests}
+                {isAuthenticated
+                  ? usageStats?.ai_requests_used ?? 0
+                  : analytics.total_ai_requests}
               </span>
             </div>
           </div>
@@ -311,7 +466,7 @@ export const SubscriptionUsageSection: React.FC = () => {
         </div>
       </div>
 
-      {/* Plans & Upgrade Comparison */}
+      {/* Plans & Upgrade Requests */}
       <div className="space-y-3">
         <div>
           <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
@@ -349,19 +504,14 @@ export const SubscriptionUsageSection: React.FC = () => {
               </div>
 
               <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 tabular-nums">
-                {t("subscription.freePlanLimitsSummary")}
+                {limitsMap.BASIC.ocr_limit} OCR · {limitsMap.BASIC.ai_limit} AI /{" "}
+                {t("subscription.perMonthShort")}
               </div>
 
               <ul className="space-y-2 text-xs">
                 {basicEnabledFeatures.map((feat) => (
                   <li key={feat} className="flex items-start gap-2 text-slate-700 dark:text-slate-200">
                     <Check className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
-                    <span>{feat}</span>
-                  </li>
-                ))}
-                {basicDisabledFeatures.map((feat) => (
-                  <li key={feat} className="flex items-start gap-2 text-slate-400 dark:text-slate-500">
-                    <Lock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                     <span>{feat}</span>
                   </li>
                 ))}
@@ -394,45 +544,62 @@ export const SubscriptionUsageSection: React.FC = () => {
                     {t("subscription.plans.PRO.tagline")}
                   </p>
                 </div>
-                {currentPlan === "PRO" && (
+                {currentPlan === "PRO" ? (
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-600 text-white shrink-0">
                     {t("subscription.activeBadge")}
                   </span>
-                )}
+                ) : pendingProRequest ? (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 shrink-0">
+                    {t("subscription.pendingRequestBadge")}
+                  </span>
+                ) : null}
               </div>
 
               <div className="text-xs font-bold text-indigo-800 dark:text-indigo-200 px-3 py-2 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/40 tabular-nums">
-                {PLAN_DEFINITIONS.PRO.ocrLimit} OCR · {PLAN_DEFINITIONS.PRO.aiLimit} AI / {t("subscription.perMonthShort")}
+                {proLimits.ocr_limit} OCR · {proLimits.ai_limit} AI / {t("subscription.perMonthShort")}
               </div>
 
               <ul className="space-y-2 text-xs">
-                {paidFeatureList(
-                  PLAN_DEFINITIONS.PRO.ocrLimit,
-                  PLAN_DEFINITIONS.PRO.aiLimit,
-                  false
-                ).map((feat) => (
-                  <li key={feat} className="flex items-start gap-2 text-slate-700 dark:text-slate-200">
-                    <Check className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
-                    <span>{feat}</span>
-                  </li>
-                ))}
+                {paidFeatureList(proLimits.ocr_limit, proLimits.ai_limit, false).map(
+                  (feat) => (
+                    <li
+                      key={feat}
+                      className="flex items-start gap-2 text-slate-700 dark:text-slate-200"
+                    >
+                      <Check className="w-4 h-4 text-indigo-500 shrink-0 mt-0.5" />
+                      <span>{feat}</span>
+                    </li>
+                  )
+                )}
               </ul>
             </div>
 
             <button
               type="button"
               onClick={() => handleRequestUpgrade("PRO")}
-              disabled={currentPlan === "PRO"}
-              className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 ${
-                currentPlan === "PRO"
+              disabled={
+                currentPlan === "PRO" ||
+                pendingProRequest ||
+                submittingUpgradePlan === "PRO"
+              }
+              className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
+                currentPlan === "PRO" || pendingProRequest
                   ? "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 cursor-default"
                   : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer"
               }`}
             >
-              <Zap className="w-4 h-4 shrink-0" />
+              {submittingUpgradePlan === "PRO" ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : pendingProRequest ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <Zap className="w-4 h-4 shrink-0" />
+              )}
               <span>
                 {currentPlan === "PRO"
                   ? t("subscription.currentPlanBadge")
+                  : pendingProRequest
+                  ? t("subscription.requestSubmittedTitle")
                   : t("subscription.upgradeToProBtn")}
               </span>
             </button>
@@ -457,24 +624,32 @@ export const SubscriptionUsageSection: React.FC = () => {
                     {t("subscription.plans.PREMIUM.tagline")}
                   </p>
                 </div>
-                {currentPlan === "PREMIUM" && (
+                {currentPlan === "PREMIUM" ? (
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-purple-600 text-white shrink-0">
                     {t("subscription.activeBadge")}
                   </span>
-                )}
+                ) : pendingPremiumRequest ? (
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 shrink-0">
+                    {t("subscription.pendingRequestBadge")}
+                  </span>
+                ) : null}
               </div>
 
               <div className="text-xs font-bold text-purple-800 dark:text-purple-200 px-3 py-2 rounded-xl bg-purple-50/90 dark:bg-purple-950/40 tabular-nums">
-                {PLAN_DEFINITIONS.PREMIUM.ocrLimit} OCR · {PLAN_DEFINITIONS.PREMIUM.aiLimit} AI / {t("subscription.perMonthShort")}
+                {premiumLimits.ocr_limit} OCR · {premiumLimits.ai_limit} AI /{" "}
+                {t("subscription.perMonthShort")}
               </div>
 
               <ul className="space-y-2 text-xs">
                 {paidFeatureList(
-                  PLAN_DEFINITIONS.PREMIUM.ocrLimit,
-                  PLAN_DEFINITIONS.PREMIUM.aiLimit,
+                  premiumLimits.ocr_limit,
+                  premiumLimits.ai_limit,
                   true
                 ).map((feat) => (
-                  <li key={feat} className="flex items-start gap-2 text-slate-700 dark:text-slate-200">
+                  <li
+                    key={feat}
+                    className="flex items-start gap-2 text-slate-700 dark:text-slate-200"
+                  >
                     <Check className="w-4 h-4 text-purple-500 shrink-0 mt-0.5" />
                     <span>{feat}</span>
                   </li>
@@ -485,82 +660,35 @@ export const SubscriptionUsageSection: React.FC = () => {
             <button
               type="button"
               onClick={() => handleRequestUpgrade("PREMIUM")}
-              disabled={currentPlan === "PREMIUM"}
-              className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 ${
-                currentPlan === "PREMIUM"
+              disabled={
+                currentPlan === "PREMIUM" ||
+                pendingPremiumRequest ||
+                submittingUpgradePlan === "PREMIUM"
+              }
+              className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
+                currentPlan === "PREMIUM" || pendingPremiumRequest
                   ? "bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 cursor-default"
                   : "bg-purple-600 hover:bg-purple-700 text-white shadow-xs cursor-pointer"
               }`}
             >
-              <Crown className="w-4 h-4 shrink-0" />
+              {submittingUpgradePlan === "PREMIUM" ? (
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              ) : pendingPremiumRequest ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <Crown className="w-4 h-4 shrink-0" />
+              )}
               <span>
                 {currentPlan === "PREMIUM"
                   ? t("subscription.currentPlanBadge")
+                  : pendingPremiumRequest
+                  ? t("subscription.requestSubmittedTitle")
                   : t("subscription.upgradeToPremiumBtn")}
               </span>
             </button>
           </div>
         </div>
       </div>
-
-      {/* Coming Soon Modal */}
-      {comingSoonModal?.open && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t("subscription.comingSoonTitle")}
-        >
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full modal-panel-safe p-5 sm:p-6 space-y-4 animate-in zoom-in-95">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
-                  <Crown className="w-5 h-5" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                    {t("subscription.comingSoonTitle")}
-                  </h3>
-                  <p className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                    {t(`subscription.plans.${comingSoonModal.targetPlan}.name`)}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setComingSoonModal(null)}
-                aria-label={t("common.close")}
-                className="min-h-[40px] min-w-[40px] shrink-0 flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              {t("subscription.comingSoonDesc")}
-            </p>
-
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700 p-3 text-xs text-slate-600 dark:text-slate-300 space-y-1">
-              <p className="font-bold text-slate-800 dark:text-slate-200">
-                {t("subscription.supportedBillingPreviewTitle")}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Stripe · Google Play Billing · Apple In-App Purchase
-              </p>
-            </div>
-
-            <div className="flex justify-end pt-1">
-              <button
-                type="button"
-                onClick={() => setComingSoonModal(null)}
-                className="min-h-[42px] px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
-              >
-                {t("common.close")}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

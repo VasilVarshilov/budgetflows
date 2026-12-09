@@ -188,6 +188,22 @@ export async function registerRoutes(
     }
   });
 
+  // Safe public Supabase runtime config (never exposes SUPABASE_SECRET_KEY)
+  app.get("/api/supabase-config", (_req, res) => {
+    const url = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "").trim();
+    const publishableKey = (
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      ""
+    ).trim();
+
+    if (!url || !publishableKey) {
+      return res.status(404).json({ message: "Supabase public configuration not found" });
+    }
+
+    return res.json({ url, publishableKey });
+  });
+
   // OCR Receipt analysis endpoint using shared 2-pass Gemini multi-model fallback chain + configured GEMINI_BACKUP_MODELS
   app.post("/api/ocr/receipt", async (req, res) => {
     const { imageBase64, mimeType, ocrText, stream } = req.body || {};

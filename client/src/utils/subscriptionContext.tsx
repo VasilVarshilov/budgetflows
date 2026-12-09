@@ -13,6 +13,7 @@ import {
   consumeOcrUsage,
   getSubscriptionSnapshot,
   getUserLifetimeAnalytics,
+  PHASE_1_ENFORCE_LIMITS,
   SUBSCRIPTION_UPDATED_EVENT,
 } from "./subscriptionStorage";
 import { userStorage } from "./userStorage";
@@ -55,6 +56,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
 
     window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, refreshSubscription);
     window.addEventListener("budgetflows:account-changed", refreshSubscription);
+    window.addEventListener("budgetflows:supabase-usage-updated", refreshSubscription);
     window.addEventListener("homebudget:data-restored", refreshSubscription);
     window.addEventListener("storage", refreshSubscription);
     window.addEventListener("focus", refreshSubscription);
@@ -65,6 +67,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, refreshSubscription);
       window.removeEventListener("budgetflows:account-changed", refreshSubscription);
+      window.removeEventListener("budgetflows:supabase-usage-updated", refreshSubscription);
       window.removeEventListener("homebudget:data-restored", refreshSubscription);
       window.removeEventListener("storage", refreshSubscription);
       window.removeEventListener("focus", refreshSubscription);
@@ -74,7 +77,10 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [refreshSubscription]);
 
   const canUse = useCallback(
-    (feature: SubscriptionFeatureKey) => Boolean(snapshot.entitlements.features[feature]),
+    (feature: SubscriptionFeatureKey) => {
+      if (!PHASE_1_ENFORCE_LIMITS) return true;
+      return Boolean(snapshot.entitlements.features[feature]);
+    },
     [snapshot]
   );
 
@@ -128,7 +134,9 @@ export function useSubscription(): SubscriptionContextValue {
     snapshot,
     analytics: getUserLifetimeAnalytics(),
     refreshSubscription: () => {},
-    canUse: (feature) => Boolean(getSubscriptionSnapshot().entitlements.features[feature]),
+    canUse: (feature) =>
+      !PHASE_1_ENFORCE_LIMITS ||
+      Boolean(getSubscriptionSnapshot().entitlements.features[feature]),
     checkOcr: () => checkOcrAccess(),
     consumeOcr: () => consumeOcrUsage(),
     checkAi: (feature = "ai_chat") => checkAiAccess(feature),
