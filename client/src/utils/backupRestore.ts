@@ -121,24 +121,26 @@ export function validateBackupOwnership(
     return { allowed: true };
   }
 
+  const backupEmail = backup.ownerEmail?.trim().toLowerCase() || "";
+  const currentEmail = currentUser.email?.trim().toLowerCase() || "";
+
+  if (backupEmail && currentEmail) {
+    if (backupEmail !== currentEmail) {
+      return {
+        allowed: false,
+        reason: t("syncErrors.ownershipMismatchEmail", {
+          ownerEmail: backup.ownerEmail!,
+          currentEmail: currentUser.email!,
+        }),
+      };
+    }
+    return { allowed: true };
+  }
+
   if (backup.ownerUid && backup.ownerUid !== currentUser.uid) {
     return {
       allowed: false,
       reason: t("syncErrors.ownershipOtherAccount"),
-    };
-  }
-
-  if (
-    backup.ownerEmail &&
-    currentUser.email &&
-    backup.ownerEmail.trim().toLowerCase() !== currentUser.email.trim().toLowerCase()
-  ) {
-    return {
-      allowed: false,
-      reason: t("syncErrors.ownershipMismatchEmail", {
-        ownerEmail: backup.ownerEmail,
-        currentEmail: currentUser.email,
-      }),
     };
   }
 

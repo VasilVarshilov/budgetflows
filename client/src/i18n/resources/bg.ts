@@ -134,6 +134,7 @@ export const bg = {
     closeMenuAria: "Затвори менюто",
     mobileNavBarAria: "Мобилна навигация",
     copiedShort: "Копирано!",
+    syncOffShort: "Без синхронизация",
   },
   language: {
     label: "Език",
@@ -2429,6 +2430,15 @@ export const bg = {
       deleteModalAvailable: "Наличен в Google Drive",
       deleteModalMissing: "Няма",
       thisDeviceStrong: "това устройство",
+      syncActiveTitle: "✅ Облачната синхронизация е активна",
+      usingGoogleAccount: "Използван Google акаунт: {email}",
+      syncUnavailableTitle: "⚠ Облачната синхронизация е недостъпна",
+      syncUnavailableSubtitle: "Влезте с Google, за да използвате:",
+      benefitCloudBackup: "Облачен архив",
+      benefitDeviceSync: "Синхронизация между устройства",
+      benefitRestoreNewDevices: "Възстановяване на нови устройства",
+      emailOnlyNote:
+        "Влезли сте с имейл ({email}). Бюджетите, разходите, пробният период и абонаментът работят нормално; Google Drive синхронизацията изисква вход с Google.",
     },
   },
   ocr: {
@@ -2619,6 +2629,10 @@ export const bg = {
       "Избраният Google профил е различен от текущия. Използвайте бутона 'Смени акаунта', за да не смесвате данните.",
     differentAccountIntact:
       "Избраният Google профил е различен от текущия. Локалните ви данни са запазени непокътнати.",
+    unifiedIdentityMismatch:
+      "Избраният Google акаунт ({selectedEmail}) не съвпада с влезлия акаунт ({requiredEmail}). Двойните акаунти са забранени за защита на вашите архиви.",
+    unifiedNoSeparateSwitch:
+      "Смяната на акаунта се управлява през основния вход. Първо излезте, за да използвате друг Google акаунт.",
     noDriveToken: "Не бе получен OAuth токен за достъп до Google Drive.",
     defaultDomain: "домейна",
     refererBlocked:
@@ -2688,6 +2702,8 @@ export const bg = {
       "Достъпът е отказан: Този архив принадлежи на друг Google/Firebase акаунт и не може да бъде възстановен в текущия профил.",
     ownershipMismatchEmail:
       "Достъпът е отказан: Архивът принадлежи на ({ownerEmail}), а вие сте влезли като ({currentEmail}).",
+    cloudSyncRequiresGoogle:
+      "Облачната синхронизация е недостъпна за акаунти само с имейл. Продължете с Google, за да активирате архивирането и синхронизацията с Google Drive.",
     emptyFile: "Файлът е празен. Моля, изберете валиден JSON архив.",
     invalidJson:
       "Невалиден JSON формат. Файлът съдържа синтактични грешки и не може да бъде разчетен.",

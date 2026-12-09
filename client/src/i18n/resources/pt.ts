@@ -138,6 +138,7 @@ export const pt: TranslationShape<TranslationSchema> = {
     closeMenuAria: "Fechar menu",
     mobileNavBarAria: "Navegação móvel",
     copiedShort: "Copiado!",
+    syncOffShort: "Sync desativada",
   },
   language: {
     label: "Idioma",
@@ -2519,6 +2520,15 @@ export const pt: TranslationShape<TranslationSchema> = {
       deleteModalAvailable: "Disponível no Google Drive",
       deleteModalMissing: "Nenhuma",
       thisDeviceStrong: "este dispositivo",
+      syncActiveTitle: "✅ Sincronização na nuvem ativa",
+      usingGoogleAccount: "A usar a conta Google: {email}",
+      syncUnavailableTitle: "⚠ Sincronização na nuvem indisponível",
+      syncUnavailableSubtitle: "Inicie sessão com o Google para utilizar:",
+      benefitCloudBackup: "Cópia na nuvem",
+      benefitDeviceSync: "Sincronização entre dispositivos",
+      benefitRestoreNewDevices: "Restauro em novos dispositivos",
+      emailOnlyNote:
+        "Sessão iniciada com e-mail ({email}). Orçamentos, despesas, período experimental e subscrição funcionam normalmente; a sincronização com o Google Drive requer início de sessão com o Google.",
     },
   },
   ocr: {
@@ -2723,6 +2733,10 @@ export const pt: TranslationShape<TranslationSchema> = {
       "A conta Google selecionada difere da atual. Utilize 'Mudar de conta' para evitar misturar dados.",
     differentAccountIntact:
       "A conta Google selecionada difere da atual. Os seus dados locais permanecem intactos.",
+    unifiedIdentityMismatch:
+      "A conta Google selecionada ({selectedEmail}) não corresponde à conta com sessão iniciada ({requiredEmail}). As contas duplas estão desativadas para proteger as suas cópias.",
+    unifiedNoSeparateSwitch:
+      "A mudança de conta é gerida através do início de sessão principal. Termine sessão primeiro para utilizar outra conta Google.",
     noDriveToken:
       "Não foi possível obter o token de acesso OAuth para o Google Drive.",
     defaultDomain: "este domínio",
@@ -2805,6 +2819,8 @@ export const pt: TranslationShape<TranslationSchema> = {
       "Acesso negado: esta cópia pertence a outra conta Google/Firebase e não pode ser restaurada no perfil atual.",
     ownershipMismatchEmail:
       "Acesso negado: a cópia pertence a ({ownerEmail}), enquanto iniciou sessão como ({currentEmail}).",
+    cloudSyncRequiresGoogle:
+      "A sincronização na nuvem está indisponível para contas apenas com e-mail. Continue com o Google para ativar a cópia e sincronização com o Google Drive.",
     emptyFile:
       "O ficheiro está vazio. Selecione uma cópia JSON válida.",
     invalidJson:

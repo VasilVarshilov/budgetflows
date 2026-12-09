@@ -38,6 +38,29 @@ export const FEATURE_USAGE_EVENT = "budgetflows:feature-usage";
 export const SUPABASE_USAGE_UPDATED_EVENT = "budgetflows:supabase-usage-updated";
 const PENDING_DISPLAY_NAME_KEY = "budgetflows_pending_signup_display_name";
 
+export type SupabaseAuthMethod = "google" | "email" | "guest";
+
+export function resolveSupabaseAuthMethod(
+  user: Pick<User, "app_metadata" | "identities" | "email"> | null | undefined
+): SupabaseAuthMethod {
+  if (!user) return "guest";
+  const provider =
+    typeof user.app_metadata?.provider === "string"
+      ? user.app_metadata.provider.toLowerCase()
+      : "";
+  const providers = Array.isArray(user.app_metadata?.providers)
+    ? user.app_metadata.providers.map((p) => String(p).toLowerCase())
+    : [];
+  const hasGoogleIdentity = Array.isArray(user.identities)
+    ? user.identities.some((id) => String(id?.provider || "").toLowerCase() === "google")
+    : false;
+
+  if (provider === "google" || providers.includes("google") || hasGoogleIdentity) {
+    return "google";
+  }
+  return "email";
+}
+
 export interface AuthActionResult {
   success: boolean;
   needsEmailConfirmation?: boolean;
@@ -62,6 +85,9 @@ interface SupabaseAuthContextValue {
   closePasswordRecoveryModal: () => void;
   session: Session | null;
   user: User | null;
+  authMethod: SupabaseAuthMethod;
+  googleEmail: string | null;
+  providerToken: string | null;
   profile: SupabaseProfileRow | null;
   usageStats: SupabaseUsageStatsRow | null;
   limitsMap: Record<UserPlan, SupabaseSubscriptionLimitRow>;
@@ -101,6 +127,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isProfileLoading, setIsProfileLoading] = useState<boolean>(false);
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
+  const [providerToken, setProviderToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<SupabaseProfileRow | null>(null);
   const [usageStats, setUsageStats] = useState<SupabaseUsageStatsRow | null>(null);
   const [limitsMap, setLimitsMap] = useState<
@@ -234,6 +261,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         userRef.current = nextUser;
         setSession(nextSession);
         setUser(nextUser);
+        if (!nextUser || resolveSupabaseAuthMethod(nextUser) !== "google") {
+          setProviderToken(null);
+        } else if (nextSession?.provider_token) {
+          setProviderToken(nextSession.provider_token);
+        }
 
         if (nextUser && event === "SIGNED_IN") {
           setIsAuthModalOpen(false);
@@ -255,6 +287,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         userRef.current = initialUser;
         setSession(initialSession);
         setUser(initialUser);
+        if (!initialUser || resolveSupabaseAuthMethod(initialUser) !== "google") {
+          setProviderToken(null);
+        } else if (initialSession?.provider_token) {
+          setProviderToken(initialSession.provider_token);
+        }
         await hydrateUserAccount(resolvedClient, initialUser);
       } finally {
         if (!isDisposed) {
@@ -286,8 +323,15 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         userRef.current = freshUser;
         setSession(freshSession);
         setUser(freshUser);
+        if (resolveSupabaseAuthMethod(freshUser) === "google" && freshSession?.provider_token) {
+          setProviderToken(freshSession.provider_token);
+        } else if (resolveSupabaseAuthMethod(freshUser) !== "google") {
+          setProviderToken(null);
+        }
         setIsAuthModalOpen(false);
         await hydrateUserAccount(activeClient, freshUser);
+      } else if (freshSession?.provider_token && resolveSupabaseAuthMethod(freshUser) === "google") {
+        setProviderToken(freshSession.provider_token);
       }
     };
 
@@ -363,6 +407,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     userRef.current = freshUser;
     setSession(freshSession);
     setUser(freshUser);
+    if (!freshUser || resolveSupabaseAuthMethod(freshUser) !== "google") {
+      setProviderToken(null);
+    } else if (freshSession?.provider_token) {
+      setProviderToken(freshSession.provider_token);
+    }
     await hydrateUserAccount(activeClient, freshUser);
   }, [hydrateUserAccount]);
 
@@ -474,6 +523,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       provider: "google",
       options: {
         redirectTo: redirectTo || undefined,
+        scopes: "https://www.googleapis.com/auth/drive.appdata",
         skipBrowserRedirect: true,
         queryParams: {
           access_type: "offline",
@@ -519,6 +569,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     userRef.current = null;
     setSession(null);
     setUser(null);
+    setProviderToken(null);
     setProfile(null);
     setUsageStats(null);
     setUpgradeRequests([]);
@@ -643,6 +694,13 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     [limitsMap]
   );
 
+  const authMethod = useMemo(() => resolveSupabaseAuthMethod(user), [user]);
+  const googleEmail = useMemo(() => {
+    if (authMethod !== "google") return null;
+    const raw = user?.email || profile?.email || "";
+    return raw.trim() || null;
+  }, [authMethod, user, profile]);
+
   return (
     <SupabaseAuthContext.Provider
       value={{
@@ -657,6 +715,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         closePasswordRecoveryModal,
         session,
         user,
+        authMethod,
+        googleEmail,
+        providerToken,
         profile,
         usageStats,
         limitsMap: mergedLimitsMap,
@@ -694,6 +755,9 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     closePasswordRecoveryModal: () => {},
     session: null,
     user: null,
+    authMethod: "guest",
+    googleEmail: null,
+    providerToken: null,
     profile: null,
     usageStats: null,
     limitsMap: {

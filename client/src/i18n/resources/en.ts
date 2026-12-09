@@ -137,6 +137,7 @@ export const en: TranslationShape<TranslationSchema> = {
     closeMenuAria: "Close menu",
     mobileNavBarAria: "Mobile navigation",
     copiedShort: "Copied!",
+    syncOffShort: "Sync off",
   },
   language: {
     label: "Language",
@@ -2428,6 +2429,15 @@ export const en: TranslationShape<TranslationSchema> = {
       deleteModalAvailable: "Available in Google Drive",
       deleteModalMissing: "None",
       thisDeviceStrong: "this device",
+      syncActiveTitle: "✅ Cloud Sync Active",
+      usingGoogleAccount: "Using Google Account: {email}",
+      syncUnavailableTitle: "⚠ Cloud Sync Unavailable",
+      syncUnavailableSubtitle: "Sign in with Google to use:",
+      benefitCloudBackup: "Cloud Backup",
+      benefitDeviceSync: "Device Synchronization",
+      benefitRestoreNewDevices: "Restore on New Devices",
+      emailOnlyNote:
+        "Signed in with email ({email}). Budgets, expenses, trial, and subscription work normally; Google Drive sync requires signing in with Google.",
     },
   },
   ocr: {
@@ -2618,6 +2628,10 @@ export const en: TranslationShape<TranslationSchema> = {
       "The selected Google account differs from the current one. Use 'Switch account' to avoid mixing data.",
     differentAccountIntact:
       "The selected Google account differs from the current one. Your local data remains untouched.",
+    unifiedIdentityMismatch:
+      "Selected Google account ({selectedEmail}) does not match your signed-in account ({requiredEmail}). Dual accounts are disabled to protect your backups.",
+    unifiedNoSeparateSwitch:
+      "Account switching is managed through your primary sign-in. Sign out first to use another Google account.",
     noDriveToken: "Failed to obtain OAuth access token for Google Drive.",
     defaultDomain: "this domain",
     refererBlocked:
@@ -2687,6 +2701,8 @@ export const en: TranslationShape<TranslationSchema> = {
       "Access denied: This backup belongs to a different Google/Firebase account and cannot be restored into the current profile.",
     ownershipMismatchEmail:
       "Access denied: Backup belongs to ({ownerEmail}), while you are signed in as ({currentEmail}).",
+    cloudSyncRequiresGoogle:
+      "Cloud Sync is unavailable for email-only accounts. Continue with Google to enable Google Drive backup and sync.",
     emptyFile: "The file is empty. Please select a valid JSON backup.",
     invalidJson:
       "Invalid JSON format. The file contains syntax errors and cannot be parsed.",

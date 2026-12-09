@@ -139,6 +139,7 @@ export const de: TranslationShape<TranslationSchema> = {
     closeMenuAria: "Menü schließen",
     mobileNavBarAria: "Mobile Navigation",
     copiedShort: "Kopiert!",
+    syncOffShort: "Sync aus",
   },
   language: {
     label: "Sprache",
@@ -2508,6 +2509,15 @@ export const de: TranslationShape<TranslationSchema> = {
       deleteModalAvailable: "In Google Drive verfügbar",
       deleteModalMissing: "Keine",
       thisDeviceStrong: "diesem Gerät",
+      syncActiveTitle: "✅ Cloud-Synchronisierung aktiv",
+      usingGoogleAccount: "Verwendetes Google-Konto: {email}",
+      syncUnavailableTitle: "⚠ Cloud-Synchronisierung nicht verfügbar",
+      syncUnavailableSubtitle: "Mit Google anmelden, um Folgendes zu nutzen:",
+      benefitCloudBackup: "Cloud-Sicherung",
+      benefitDeviceSync: "Gerätesynchronisierung",
+      benefitRestoreNewDevices: "Wiederherstellung auf neuen Geräten",
+      emailOnlyNote:
+        "Mit E-Mail ({email}) angemeldet. Budgets, Ausgaben, Testphase und Abonnement funktionieren normal; die Google-Drive-Synchronisierung erfordert eine Google-Anmeldung.",
     },
   },
   ocr: {
@@ -2717,6 +2727,10 @@ export const de: TranslationShape<TranslationSchema> = {
       "Das ausgewählte Google-Konto unterscheidet sich vom aktuellen Konto. Nutzen Sie „Konto wechseln“, um Daten nicht zu vermischen.",
     differentAccountIntact:
       "Das ausgewählte Google-Konto unterscheidet sich vom aktuellen Konto. Ihre lokalen Daten bleiben unberührt.",
+    unifiedIdentityMismatch:
+      "Das ausgewählte Google-Konto ({selectedEmail}) stimmt nicht mit Ihrem angemeldeten Konto ({requiredEmail}) überein. Doppelte Konten sind zum Schutz Ihrer Sicherungen deaktiviert.",
+    unifiedNoSeparateSwitch:
+      "Der Kontowechsel erfolgt über Ihre primäre Anmeldung. Melden Sie sich zuerst ab, um ein anderes Google-Konto zu verwenden.",
     noDriveToken:
       "OAuth-Zugriffstoken für Google Drive konnte nicht abgerufen werden.",
     defaultDomain: "diese Domain",
@@ -2802,6 +2816,8 @@ export const de: TranslationShape<TranslationSchema> = {
       "Zugriff verweigert: Diese Sicherung gehört zu einem anderen Google-/Firebase-Konto und kann nicht in dieses Profil wiederhergestellt werden.",
     ownershipMismatchEmail:
       "Zugriff verweigert: Die Sicherung gehört zu ({ownerEmail}), Sie sind jedoch als ({currentEmail}) angemeldet.",
+    cloudSyncRequiresGoogle:
+      "Die Cloud-Synchronisierung ist für reine E-Mail-Konten nicht verfügbar. Fahren Sie mit Google fort, um Sicherung und Synchronisierung mit Google Drive zu aktivieren.",
     emptyFile:
       "Die Datei ist leer. Bitte wählen Sie eine gültige JSON-Sicherung.",
     invalidJson:

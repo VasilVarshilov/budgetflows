@@ -21,6 +21,74 @@ import { purgeLegacySharedKeys } from "./userStorage";
 import { t } from "@/i18n/helpers";
 
 const DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
+const UNIFIED_UID_MAP_KEY = "budgetflows_unified_email_uid_map";
+
+export function emailsMatch(
+  emailA?: string | null,
+  emailB?: string | null
+): boolean {
+  if (!emailA || !emailB) return false;
+  return emailA.trim().toLowerCase() === emailB.trim().toLowerCase();
+}
+
+export function getUnifiedUidMapping(email?: string | null): string | null {
+  if (!email || typeof window === "undefined" || !window.localStorage) return null;
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+  try {
+    const raw = window.localStorage.getItem(UNIFIED_UID_MAP_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, string>;
+    const mapped = map?.[normalized];
+    return typeof mapped === "string" && mapped.trim() ? mapped.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveUnifiedUidMapping(
+  email?: string | null,
+  uid?: string | null
+): void {
+  if (!email || !uid || uid === "guest" || typeof window === "undefined" || !window.localStorage) {
+    return;
+  }
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return;
+  try {
+    const raw = window.localStorage.getItem(UNIFIED_UID_MAP_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    if (map[normalized] !== uid) {
+      map[normalized] = uid;
+      window.localStorage.setItem(UNIFIED_UID_MAP_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // ignore storage limits
+  }
+}
+
+/**
+ * Resolves a stable, backward-compatible storage UID for a unified Google identity.
+ * Preserves any existing Firebase UID namespace (`budgetflows_user_<firebaseUid>_*`)
+ * when an email has prior Firebase Drive history on this device.
+ */
+export function resolveUnifiedStorageUid(params: {
+  email?: string | null;
+  firebaseUid?: string | null;
+  supabaseUid?: string | null;
+}): string {
+  const mapped = getUnifiedUidMapping(params.email);
+  if (mapped) return mapped;
+  if (params.firebaseUid && params.firebaseUid !== "guest") {
+    saveUnifiedUidMapping(params.email, params.firebaseUid);
+    return params.firebaseUid;
+  }
+  if (params.supabaseUid && params.supabaseUid !== "guest") {
+    saveUnifiedUidMapping(params.email, params.supabaseUid);
+    return params.supabaseUid;
+  }
+  return "guest";
+}
 
 // Safe singleton Firebase initialization
 let appInstance: FirebaseApp | null = null;
@@ -414,7 +482,7 @@ export async function logOAuthDiagnostics(
  * NEVER stores tokens in localStorage/sessionStorage and NEVER opens automatic OAuth popups.
  */
 export async function trySilentDriveTokenRestore(
-  targetUser?: User | null,
+  targetUser?: { uid: string } | null,
   forceRefresh = false
 ): Promise<{ accessToken: string; expiresIn: number } | null> {
   if (typeof window === "undefined") return null;
@@ -472,7 +540,9 @@ export async function trySilentDriveTokenRestore(
 export interface GoogleSignInOptions {
   mode?: "login" | "switch" | "reconnect";
   expectedUid?: string;
+  targetUid?: string;
   loginHint?: string | null;
+  requiredEmail?: string | null;
 }
 
 /**
@@ -480,6 +550,7 @@ export interface GoogleSignInOptions {
  * MUST ONLY be called in direct response to an explicit user action (button click).
  * - mode="switch": forces account chooser (prompt="select_account").
  * - mode="reconnect": reauthenticates the active user via login_hint using Firebase Auth popup handler.
+ * - requiredEmail: rejects any Google account whose email differs from the unified primary identity.
  */
 export async function signInWithGoogle(
   options: GoogleSignInOptions = {}
@@ -509,19 +580,28 @@ export async function signInWithGoogle(
     }
 
     const currentUser = client.currentUser;
-    const hintEmail = options.loginHint || currentUser?.email || null;
+    const hintEmail = options.loginHint || options.requiredEmail || currentUser?.email || null;
 
     const provider = createGoogleProvider(
-      mode === "switch"
+      mode === "switch" && !options.requiredEmail
         ? { prompt: "select_account" }
         : mode === "reconnect"
         ? { loginHint: hintEmail }
-        : { prompt: currentUser ? undefined : "select_account", loginHint: hintEmail }
+        : {
+            prompt: currentUser && emailsMatch(currentUser.email, options.requiredEmail || currentUser.email)
+              ? undefined
+              : "select_account",
+            loginHint: hintEmail,
+          }
     );
 
     let result;
     try {
-      if (mode === "reconnect" && currentUser) {
+      if (
+        mode === "reconnect" &&
+        currentUser &&
+        (!options.requiredEmail || emailsMatch(currentUser.email, options.requiredEmail))
+      ) {
         result = await reauthenticateWithPopup(
           currentUser,
           provider,
@@ -531,7 +611,7 @@ export async function signInWithGoogle(
         result = await signInWithPopup(client, provider, browserPopupRedirectResolver);
       }
     } catch (popupErr: any) {
-      // If reauthenticateWithPopup encountered user mismatch or credential error, fall back safely
+      // If reauthenticateWithPopup encountered user mismatch or credential error, reject cleanly
       if (mode === "reconnect" && popupErr?.code === "auth/user-mismatch") {
         throw new Error(t("authErrors.differentAccountReconnect"));
       }
@@ -546,6 +626,21 @@ export async function signInWithGoogle(
       throw popupErr;
     }
 
+    if (options.requiredEmail && !emailsMatch(result.user.email, options.requiredEmail)) {
+      try {
+        await signOut(client);
+      } catch {
+        // ignore signOut failure
+      }
+      clearStoredOAuthToken();
+      throw new Error(
+        t("authErrors.unifiedIdentityMismatch", {
+          requiredEmail: options.requiredEmail,
+          selectedEmail: result.user.email || "",
+        })
+      );
+    }
+
     if (options.expectedUid && result.user.uid !== options.expectedUid && mode === "reconnect") {
       throw new Error(t("authErrors.differentAccountIntact"));
     }
@@ -556,7 +651,8 @@ export async function signInWithGoogle(
       throw new Error(t("authErrors.noDriveToken"));
     }
 
-    saveStoredOAuthToken(credential.accessToken, 3600, result.user.uid);
+    const tokenBindingUid = options.targetUid || result.user.uid;
+    saveStoredOAuthToken(credential.accessToken, 3600, tokenBindingUid);
 
     return { user: result.user, accessToken: credential.accessToken };
   } catch (error: any) {
@@ -715,7 +811,8 @@ export async function getGoogleAccessToken(expectedUid?: string): Promise<string
  */
 export async function ensureGoogleAccessToken(
   interactive = false,
-  expectedUid?: string
+  expectedUid?: string,
+  requiredEmail?: string | null
 ): Promise<string | null> {
   const currentToken = await getGoogleAccessToken(expectedUid);
   if (currentToken) {
@@ -728,11 +825,17 @@ export async function ensureGoogleAccessToken(
 
   const client = getAuthClient() || auth;
   const activeUser = client?.currentUser;
+  const matchingActiveUser =
+    activeUser && (!requiredEmail || emailsMatch(activeUser.email, requiredEmail))
+      ? activeUser
+      : null;
 
   const result = await signInWithGoogle({
-    mode: activeUser ? "reconnect" : "login",
-    expectedUid: expectedUid || activeUser?.uid,
-    loginHint: activeUser?.email,
+    mode: matchingActiveUser ? "reconnect" : "login",
+    expectedUid: matchingActiveUser ? matchingActiveUser.uid : undefined,
+    targetUid: expectedUid || matchingActiveUser?.uid,
+    loginHint: requiredEmail || matchingActiveUser?.email,
+    requiredEmail,
   });
   return result.accessToken || null;
 }

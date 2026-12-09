@@ -138,6 +138,7 @@ export const it: TranslationShape<TranslationSchema> = {
     closeMenuAria: "Chiudi menu",
     mobileNavBarAria: "Navigazione mobile",
     copiedShort: "Copiato!",
+    syncOffShort: "Sync disattiva",
   },
   language: {
     label: "Lingua",
@@ -2502,6 +2503,15 @@ export const it: TranslationShape<TranslationSchema> = {
       deleteModalAvailable: "Disponibile su Google Drive",
       deleteModalMissing: "Nessuno",
       thisDeviceStrong: "questo dispositivo",
+      syncActiveTitle: "✅ Sincronizzazione cloud attiva",
+      usingGoogleAccount: "Account Google utilizzato: {email}",
+      syncUnavailableTitle: "⚠ Sincronizzazione cloud non disponibile",
+      syncUnavailableSubtitle: "Accedi con Google per utilizzare:",
+      benefitCloudBackup: "Backup su cloud",
+      benefitDeviceSync: "Sincronizzazione dei dispositivi",
+      benefitRestoreNewDevices: "Ripristino su nuovi dispositivi",
+      emailOnlyNote:
+        "Accesso effettuato con e-mail ({email}). Budget, spese, prova e abbonamento funzionano normalmente; la sincronizzazione Google Drive richiede l'accesso con Google.",
     },
   },
   ocr: {
@@ -2706,6 +2716,10 @@ export const it: TranslationShape<TranslationSchema> = {
       "L'account Google selezionato è diverso da quello attuale. Usa 'Cambia account' per evitare di mescolare i dati.",
     differentAccountIntact:
       "L'account Google selezionato è diverso da quello attuale. I tuoi dati locali restano intatti.",
+    unifiedIdentityMismatch:
+      "L'account Google selezionato ({selectedEmail}) non corrisponde all'account con cui hai effettuato l'accesso ({requiredEmail}). Gli account doppi sono disattivati per proteggere i tuoi backup.",
+    unifiedNoSeparateSwitch:
+      "Il cambio account è gestito tramite l'accesso principale. Esci prima per utilizzare un altro account Google.",
     noDriveToken:
       "Impossibile ottenere il token di accesso OAuth per Google Drive.",
     defaultDomain: "questo dominio",
@@ -2791,6 +2805,8 @@ export const it: TranslationShape<TranslationSchema> = {
       "Accesso negato: questo backup appartiene a un altro account Google/Firebase e non può essere ripristinato nel profilo attuale.",
     ownershipMismatchEmail:
       "Accesso negato: il backup appartiene a ({ownerEmail}), mentre hai effettuato l'accesso come ({currentEmail}).",
+    cloudSyncRequiresGoogle:
+      "La sincronizzazione cloud non è disponibile per gli account solo e-mail. Continua con Google per attivare il backup e la sincronizzazione su Google Drive.",
     emptyFile:
       "Il file è vuoto. Seleziona un backup JSON valido.",
     invalidJson:

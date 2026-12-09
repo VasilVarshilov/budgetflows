@@ -20,11 +20,11 @@ import {
   AlertTriangle,
   X,
   FileText,
-  Users,
   KeyRound,
   Eraser,
 } from "lucide-react";
 import { useCloudSync } from "@/utils/cloudSyncContext";
+import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
 import {
   formatFirebaseAuthError,
   isUnauthorizedDomainError,
@@ -46,11 +46,15 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
   onOpenRestoreModal,
 }) => {
   const { t, language } = useI18n();
+  const { user: supabaseUser } = useSupabaseAuth();
   const {
     user,
     storedProfile,
+    authMethod,
+    isCloudSyncAvailable,
+    syncUnavailableReason,
+    unifiedEmail,
     isAuthenticated,
-    isSwitchingAccount,
     hasDriveAccessToken,
     driveSessionStatus,
     isRestoringDriveSession,
@@ -69,7 +73,6 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
     resolveConflictUseLocal,
     resolveConflictRestoreCloud,
     loginWithGoogle,
-    switchGoogleAccount,
     reconnectGoogleDrive,
     logoutGoogle,
     clearAccountLocalData,
@@ -132,34 +135,6 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
       setFeedback({
         type: "success",
         text: t("backup.googleCard.loginSuccess"),
-      });
-      setTimeout(() => setFeedback(null), 4000);
-    } catch (e: any) {
-      setUnauthorizedDomainError(isUnauthorizedDomainError(e));
-      setAccessDeniedError(isAccessDeniedError(e));
-      setRefererBlockedError(isRefererBlockedError(e));
-      setOriginMismatchError(isOriginMismatchError(e));
-      setFeedback({
-        type: "error",
-        text: formatFirebaseAuthError(e),
-      });
-    } finally {
-      setIsLoggingIn(false);
-    }
-  };
-
-  const handleSwitchAccount = async () => {
-    setIsLoggingIn(true);
-    setFeedback(null);
-    setUnauthorizedDomainError(false);
-    setAccessDeniedError(false);
-    setRefererBlockedError(false);
-    setOriginMismatchError(false);
-    try {
-      await switchGoogleAccount();
-      setFeedback({
-        type: "success",
-        text: t("backup.googleCard.switchSuccess"),
       });
       setTimeout(() => setFeedback(null), 4000);
     } catch (e: any) {
@@ -612,13 +587,13 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
         </div>
       )}
 
-      {/* Body: Connected User Profile OR Official Google Sign-In */}
-      {!isAuthenticated ? (
-        <div className="bg-slate-50 dark:bg-slate-800/60 rounded-xl p-5 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row items-center justify-between gap-5">
-          <div className="space-y-2 text-center sm:text-left">
-            <div className="inline-flex items-center gap-2.5 justify-center sm:justify-start">
-              <BrandMark size={32} />
-              <div className="text-left">
+      {/* Body: Cloud Sync Unavailable (Email-only / Guest) OR Unified Google Cloud Sync Active */}
+      {!isAuthenticated || !isCloudSyncAvailable ? (
+        <div className="bg-amber-50/70 dark:bg-amber-950/25 rounded-xl p-5 border border-amber-200 dark:border-amber-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div className="space-y-2.5 text-left min-w-0 flex-1">
+            <div className="inline-flex items-center gap-2.5">
+              <BrandMark size={30} />
+              <div>
                 <div className="text-sm font-extrabold text-slate-900 dark:text-white leading-tight">
                   {APP_NAME}
                 </div>
@@ -627,27 +602,52 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
                 </div>
               </div>
             </div>
-            <h3 className="font-bold text-slate-800 dark:text-white text-sm sm:text-base">
-              {t("backup.googleCard.unauthCardTitle")}
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-lg leading-relaxed">
-              {t("backup.googleCard.unauthCardDesc1")}{" "}
-              <code className="text-indigo-600 dark:text-indigo-400 font-mono">appDataFolder</code>{" "}
-              {t("backup.googleCard.unauthCardDesc2")}
-            </p>
+
+            <div className="flex items-center gap-2 pt-1">
+              <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0" />
+              <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
+                {t("backup.googleCard.syncUnavailableTitle")}
+              </h3>
+            </div>
+
+            <div className="text-xs text-slate-700 dark:text-slate-300 space-y-1.5">
+              <p className="font-medium">
+                {t("backup.googleCard.syncUnavailableSubtitle")}
+              </p>
+              <ul className="space-y-1 pl-1 text-slate-600 dark:text-slate-300">
+                <li className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                  <span>{t("backup.googleCard.benefitCloudBackup")}</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                  <span>{t("backup.googleCard.benefitDeviceSync")}</span>
+                </li>
+                <li className="flex items-center gap-2">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0" />
+                  <span>{t("backup.googleCard.benefitRestoreNewDevices")}</span>
+                </li>
+              </ul>
+            </div>
+
+            {syncUnavailableReason === "email_only" && supabaseUser?.email && (
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed pt-0.5">
+                {t("backup.googleCard.emailOnlyNote", { email: supabaseUser.email })}
+              </p>
+            )}
           </div>
 
-          {/* Official Google Sign-In Button */}
+          {/* Official Google Continue Button */}
           <button
             type="button"
             onClick={handleLogin}
             disabled={isLoggingIn}
-            className="shrink-0 flex items-center justify-center gap-3 px-5 py-3 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-100 font-semibold text-sm rounded-xl border border-slate-300 dark:border-slate-600 shadow-xs hover:shadow-sm transition-all cursor-pointer active:scale-98"
+            className="shrink-0 min-h-[44px] flex items-center justify-center gap-3 px-5 py-3 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 font-semibold text-sm rounded-xl border border-slate-300 dark:border-slate-600 shadow-xs hover:shadow-sm transition-all cursor-pointer active:scale-98 disabled:opacity-60"
           >
             {isLoggingIn ? (
               <Loader2 className="w-5 h-5 text-indigo-600 animate-spin" />
             ) : (
-              <svg className="w-5 h-5" viewBox="0 0 48 48">
+              <svg className="w-5 h-5" viewBox="0 0 48 48" aria-hidden="true">
                 <path
                   fill="#EA4335"
                   d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
@@ -667,59 +667,64 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
                 <path fill="none" d="M0 0h48v48H0z" />
               </svg>
             )}
-            <span>{t("backup.signInBtn")}</span>
+            <span>{t("auth.continueWithGoogle")}</span>
           </button>
         </div>
       ) : (
-        /* Connected Profile Card */
+        /* Connected Unified Profile Card */
         <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-5 border border-slate-200 dark:border-slate-700/80 space-y-4">
+          {/* Unified Active Identity Banner */}
+          <div className="p-3.5 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/80 flex items-start gap-2.5">
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <div className="font-bold text-emerald-950 dark:text-emerald-200 text-sm">
+                {t("backup.googleCard.syncActiveTitle")}
+              </div>
+              <p className="text-xs text-emerald-800/90 dark:text-emerald-300 mt-0.5 break-all">
+                {t("backup.googleCard.usingGoogleAccount", {
+                  email: unifiedEmail || displayUser?.email || t("backup.googleCard.noEmail"),
+                })}
+              </p>
+            </div>
+          </div>
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             {/* User Details */}
-            <div className="flex items-center gap-3.5">
+            <div className="flex items-center gap-3.5 min-w-0">
               {displayUser?.photoURL ? (
                 <img
                   src={displayUser.photoURL}
                   alt={displayUser.displayName || t("backup.googleCard.googleUserFallback")}
-                  className="w-12 h-12 rounded-full border-2 border-indigo-500/30 object-cover shadow-xs"
+                  referrerPolicy="no-referrer"
+                  className="w-12 h-12 rounded-full border-2 border-indigo-500/30 object-cover shadow-xs shrink-0"
                 />
               ) : (
-                <div className="w-12 h-12 rounded-full bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-bold text-lg border border-indigo-200 dark:border-indigo-800">
+                <div className="w-12 h-12 rounded-full bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-300 flex items-center justify-center font-bold text-lg border border-indigo-200 dark:border-indigo-800 shrink-0">
                   <UserIcon className="w-6 h-6" />
                 </div>
               )}
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-base truncate">
                     {displayUser?.displayName || t("backup.googleCard.googleUserFallback")}
                   </h3>
-                  <span className="text-[10px] bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 font-semibold px-2 py-0.5 rounded-full border border-indigo-200/50">
-                    Google Drive
+                  <span className="text-[11px] text-indigo-700 dark:text-indigo-300 font-semibold">
+                    {authMethod === "google" ? "Google Identity" : "Google Drive"}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {displayUser?.email || t("backup.googleCard.noEmail")}
+                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {unifiedEmail || displayUser?.email || t("backup.googleCard.noEmail")}
                 </p>
               </div>
             </div>
 
-            {/* Actions: Switch Account, Disconnect & Sign Out */}
+            {/* Actions: Disconnect & Sign Out (no dual-account switching) */}
             <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
-              <button
-                type="button"
-                onClick={handleSwitchAccount}
-                disabled={isLoggingIn || isSwitchingAccount}
-                title={t("backup.googleCard.switchTitle")}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:text-indigo-800 dark:hover:text-indigo-200 bg-indigo-50 hover:bg-indigo-100/80 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 border border-indigo-200 dark:border-indigo-800/80 rounded-xl transition-all cursor-pointer disabled:opacity-50"
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span>{t("backup.googleCard.switchBtn")}</span>
-              </button>
-
               <button
                 type="button"
                 onClick={() => setShowDisconnectModal(true)}
                 title={t("backup.googleCard.disconnectTitle")}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:text-amber-800 dark:hover:text-amber-200 bg-amber-50 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-800/80 rounded-xl transition-all cursor-pointer"
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:text-amber-800 dark:hover:text-amber-200 bg-amber-50 hover:bg-amber-100/80 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border border-amber-200 dark:border-amber-800/80 rounded-xl transition-all cursor-pointer"
               >
                 <Unlink className="w-3.5 h-3.5" />
                 <span>{t("backup.googleCard.disconnectBtn")}</span>
@@ -728,7 +733,7 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
               <button
                 type="button"
                 onClick={handleLogout}
-                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-white dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl transition-all cursor-pointer"
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-white dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl transition-all cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span>{t("backup.googleCard.signOutBtn")}</span>

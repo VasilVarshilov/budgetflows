@@ -6,21 +6,29 @@ import React, {
   useCallback,
   useRef,
 } from "react";
-import { User } from "firebase/auth";
+import type { User } from "firebase/auth";
 import {
   initGoogleAuth,
   signInWithGoogle,
   signOutGoogle,
   getGoogleAccessToken,
   getStoredOAuthToken,
+  saveStoredOAuthToken,
   getGoogleTokenExpiresAt,
   trySilentDriveTokenRestore,
   ensureGoogleAccessToken,
   clearStoredOAuthToken,
   formatFirebaseAuthError,
   toUserProfile,
+  emailsMatch,
+  saveUnifiedUidMapping,
+  resolveUnifiedStorageUid,
   StoredUserProfile,
 } from "./googleAuth";
+import {
+  useSupabaseAuth,
+  type SupabaseAuthMethod,
+} from "./supabaseAuthContext";
 import {
   findDriveBackup,
   uploadDriveBackup,
@@ -183,10 +191,162 @@ export function decideDriveSyncAction(params: {
   return { action: "prompt_conflict", reason: "both_modified" };
 }
 
+export type CloudSyncUser = StoredUserProfile;
+
+export interface UnifiedIdentityInput {
+  supabaseConfigured: boolean;
+  supabaseAuthMethod: SupabaseAuthMethod;
+  supabaseUser: {
+    id: string;
+    email?: string | null;
+    user_metadata?: Record<string, any>;
+  } | null;
+  supabaseProfileDisplayName?: string | null;
+  firebaseUser: {
+    uid: string;
+    email?: string | null;
+    displayName?: string | null;
+    photoURL?: string | null;
+  } | null;
+  resolvedGoogleUid?: string;
+}
+
+export interface UnifiedIdentityState {
+  mode: "unified_google" | "email_blocked" | "legacy_firebase" | "guest";
+  isCloudSyncAvailable: boolean;
+  syncUnavailableReason: "email_only" | "not_signed_in" | null;
+  shouldSignOutMismatchedFirebase: boolean;
+  effectiveUser: CloudSyncUser | null;
+  effectiveUid: string;
+  primaryEmail: string | null;
+}
+
+/**
+ * Resolves the single authoritative identity across Supabase Auth and Firebase/Google Drive.
+ * Guarantees it is never possible to pair Supabase Account A with Google Drive Account B.
+ */
+export function resolveUnifiedIdentityState(
+  input: UnifiedIdentityInput
+): UnifiedIdentityState {
+  const {
+    supabaseConfigured,
+    supabaseAuthMethod,
+    supabaseUser,
+    supabaseProfileDisplayName,
+    firebaseUser,
+    resolvedGoogleUid,
+  } = input;
+
+  // Scenario 2: User signed in with Email + Password (not Google) -> Cloud Sync strictly disabled.
+  if (supabaseAuthMethod === "email" && supabaseUser) {
+    return {
+      mode: "email_blocked",
+      isCloudSyncAvailable: false,
+      syncUnavailableReason: "email_only",
+      shouldSignOutMismatchedFirebase: Boolean(firebaseUser),
+      effectiveUser: null,
+      effectiveUid: "guest",
+      primaryEmail: supabaseUser.email?.trim() || null,
+    };
+  }
+
+  // Scenario 1: User signed in with Google -> unified identity across Supabase & Google Drive.
+  if (supabaseAuthMethod === "google" && supabaseUser) {
+    const primaryEmail =
+      supabaseUser.email?.trim() || firebaseUser?.email?.trim() || null;
+
+    const firebaseMatchesEmail = Boolean(
+      firebaseUser && primaryEmail && emailsMatch(firebaseUser.email, primaryEmail)
+    );
+    const shouldSignOutMismatchedFirebase = Boolean(
+      firebaseUser && !firebaseMatchesEmail
+    );
+    const matchedFirebaseUser = firebaseMatchesEmail ? firebaseUser : null;
+
+    const effectiveUid =
+      resolvedGoogleUid ||
+      resolveUnifiedStorageUid({
+        email: primaryEmail,
+        firebaseUid: matchedFirebaseUser?.uid || null,
+        supabaseUid: supabaseUser.id,
+      });
+
+    const effectiveUser: CloudSyncUser = {
+      uid: effectiveUid,
+      email: primaryEmail,
+      displayName:
+        supabaseProfileDisplayName?.trim() ||
+        matchedFirebaseUser?.displayName ||
+        supabaseUser.user_metadata?.full_name ||
+        supabaseUser.user_metadata?.name ||
+        supabaseUser.user_metadata?.display_name ||
+        (primaryEmail ? primaryEmail.split("@")[0] : null) ||
+        null,
+      photoURL:
+        matchedFirebaseUser?.photoURL ||
+        supabaseUser.user_metadata?.avatar_url ||
+        supabaseUser.user_metadata?.picture ||
+        null,
+      lastLogin: new Date().toISOString(),
+    };
+
+    return {
+      mode: "unified_google",
+      isCloudSyncAvailable: true,
+      syncUnavailableReason: null,
+      shouldSignOutMismatchedFirebase,
+      effectiveUser,
+      effectiveUid,
+      primaryEmail,
+    };
+  }
+
+  // Fallback ONLY if Supabase is not configured in the environment.
+  if (!supabaseConfigured && firebaseUser) {
+    return {
+      mode: "legacy_firebase",
+      isCloudSyncAvailable: true,
+      syncUnavailableReason: null,
+      shouldSignOutMismatchedFirebase: false,
+      effectiveUser: toUserProfile(firebaseUser as any),
+      effectiveUid: firebaseUser.uid,
+      primaryEmail: firebaseUser.email?.trim() || null,
+    };
+  }
+
+  // Guest / unauthenticated in unified Supabase Auth
+  return {
+    mode: "guest",
+    isCloudSyncAvailable: false,
+    syncUnavailableReason: "not_signed_in",
+    shouldSignOutMismatchedFirebase: false,
+    effectiveUser: null,
+    effectiveUid: "guest",
+    primaryEmail: null,
+  };
+}
+
+function isDriveScopeOrAuthError(errMsg: string): boolean {
+  const lower = errMsg.toLowerCase();
+  return (
+    errMsg.includes("Сесията с Google изтече") ||
+    lower.includes("401") ||
+    lower.includes("invalid_grant") ||
+    lower.includes("insufficient") ||
+    lower.includes("access_token_scope_insufficient") ||
+    lower.includes("request had insufficient authentication scopes") ||
+    lower.includes("unauthorized")
+  );
+}
+
 interface CloudSyncContextType {
-  user: User | null;
+  user: CloudSyncUser | null;
   storedProfile: StoredUserProfile | null;
   activeUid: string;
+  authMethod: SupabaseAuthMethod;
+  isCloudSyncAvailable: boolean;
+  syncUnavailableReason: "email_only" | "not_signed_in" | null;
+  unifiedEmail: string | null;
   isAuthenticated: boolean;
   isAuthLoading: boolean;
   isSwitchingAccount: boolean;
@@ -253,7 +413,21 @@ export const CloudSyncProvider: React.FC<{
   children: React.ReactNode;
   onDataRestored?: () => void;
 }> = ({ children, onDataRestored }) => {
-  const [user, setUser] = useState<User | null>(null);
+  const {
+    isConfigured: isSupabaseConfigured,
+    isLoading: isSupabaseLoading,
+    user: supabaseUser,
+    authMethod: supabaseAuthMethod,
+    googleEmail: supabaseGoogleEmail,
+    providerToken: supabaseProviderToken,
+    profile: supabaseProfile,
+    loginWithGoogle: supabaseLoginWithGoogle,
+    logoutSupabase,
+  } = useSupabaseAuth();
+
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isFirebaseInitDone, setIsFirebaseInitDone] = useState<boolean>(false);
+  const [user, setUser] = useState<CloudSyncUser | null>(null);
   const [activeUid, setActiveUid] = useState<string>("guest");
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [isSwitchingAccount, setIsSwitchingAccount] = useState<boolean>(false);
@@ -286,7 +460,12 @@ export const CloudSyncProvider: React.FC<{
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingSyncRef = useRef<boolean>(false);
   const authUidRef = useRef<string>("guest");
-  const userRef = useRef<User | null>(null);
+  const userRef = useRef<CloudSyncUser | null>(null);
+  const primaryEmailRef = useRef<string | null>(null);
+  const isCloudSyncAvailableRef = useRef<boolean>(false);
+  const supabaseProviderTokenRef = useRef<string | null>(supabaseProviderToken);
+  supabaseProviderTokenRef.current = supabaseProviderToken;
+  const rejectedProviderTokenRef = useRef<string | null>(null);
   const autoBackupRef = useRef<boolean>(true);
   const checkedRestoreOfferForUidRef = useRef<string | null>(null);
   const isApplyingRestoreRef = useRef<boolean>(false);
@@ -375,7 +554,7 @@ export const CloudSyncProvider: React.FC<{
         setLocalUpdatedAt(userStorage.getLocalUpdatedAt(uid));
       }
 
-      if (!isApplyingRestoreRef.current && uid && uid !== "guest") {
+      if (!isApplyingRestoreRef.current && uid && uid !== "guest" && isCloudSyncAvailableRef.current) {
         persistPendingSyncFlag(uid, true);
         if (autoBackupRef.current && userRef.current) {
           triggerAutoSyncRef.current();
@@ -393,7 +572,7 @@ export const CloudSyncProvider: React.FC<{
 
   // Mark session status cleanly when in-memory token expires (no auto-popups)
   const scheduleProactiveTokenRefresh = useCallback(
-    (targetUser: User) => {
+    (targetUser: CloudSyncUser) => {
       clearRefreshTimer();
       const expiresAt = getGoogleTokenExpiresAt(targetUser.uid);
       if (!expiresAt) return;
@@ -424,7 +603,7 @@ export const CloudSyncProvider: React.FC<{
   // Refreshes only the Drive file metadata without evaluating sync conflicts
   const refreshDriveMetadataOnly = useCallback(
     async (
-      targetUser: User,
+      targetUser: CloudSyncUser,
       tokenOverride?: string | null
     ): Promise<DriveFileInfo | null> => {
       const expectedUid = targetUser.uid;
@@ -451,7 +630,7 @@ export const CloudSyncProvider: React.FC<{
         return info;
       } catch (e: any) {
         const errMsg = e?.message || "";
-        if (errMsg.includes("Сесията с Google изтече") || errMsg.includes("401")) {
+        if (isDriveScopeOrAuthError(errMsg)) {
           clearStoredOAuthToken();
           if (authUidRef.current === expectedUid) {
             setHasDriveAccessToken(false);
@@ -472,13 +651,13 @@ export const CloudSyncProvider: React.FC<{
   // Evaluates Local vs Cloud timestamps, auto-uploads newer local data, or prompts safely on conflict
   const evaluateDriveSyncState = useCallback(
     async (
-      targetUser: User,
+      targetUser: CloudSyncUser,
       tokenOverride?: string | null
     ): Promise<DriveFileInfo | null> => {
       const expectedUid = targetUser.uid;
       const token =
         tokenOverride || (await getGoogleAccessToken(expectedUid));
-      if (authUidRef.current !== expectedUid) return null;
+      if (authUidRef.current !== expectedUid || !isCloudSyncAvailableRef.current) return null;
 
       setHasDriveAccessToken(Boolean(token));
       if (!token) {
@@ -666,7 +845,10 @@ export const CloudSyncProvider: React.FC<{
         return info;
       } catch (e: any) {
         const errMsg = e?.message || "";
-        if (errMsg.includes("Сесията с Google изтече") || errMsg.includes("401")) {
+        if (isDriveScopeOrAuthError(errMsg)) {
+          if (token && token === supabaseProviderTokenRef.current) {
+            rejectedProviderTokenRef.current = token;
+          }
           clearStoredOAuthToken();
           if (authUidRef.current === expectedUid) {
             setHasDriveAccessToken(false);
@@ -687,107 +869,19 @@ export const CloudSyncProvider: React.FC<{
     [scheduleProactiveTokenRefresh, persistPendingSyncFlag]
   );
 
-  // Auth observer: synchronizes userStorage namespace strictly with Firebase UID
-  // and silently restores existing Firebase Auth session without launching Google OAuth.
+  // Passive Firebase Google Auth observer (remembering existing email -> Firebase UID mappings for compatibility)
   useEffect(() => {
     const unsubscribe = initGoogleAuth(
-      (currentUser, token) => {
-        const nextUid = currentUser?.uid || "guest";
-        const accountChanged = authUidRef.current !== nextUid;
-
-        if (accountChanged) {
-          clearPendingAutoSync();
-          clearRefreshTimer();
-          setCloudBackupInfo(null);
-          setLastSyncError(null);
-          setPendingRestoreOffer(null);
-          setSyncConflict(null);
-          setSyncStatus("idle");
-          checkedRestoreOfferForUidRef.current = null;
+      (currentFirebaseUser) => {
+        if (currentFirebaseUser?.email && currentFirebaseUser?.uid) {
+          saveUnifiedUidMapping(currentFirebaseUser.email, currentFirebaseUser.uid);
         }
-
-        authUidRef.current = nextUid;
-        userRef.current = currentUser;
-
-        // Switch isolated storage namespace before exposing ready state to UI
-        userStorage.setActiveUid(currentUser?.uid || null);
-        setActiveUid(nextUid);
-        setUser(currentUser);
-        setHasDriveAccessToken(Boolean(token));
-        readUserSyncPreferences(nextUid);
-        setIsAuthLoading(false);
-
-        if (!currentUser) {
-          setDriveSessionStatus("disconnected");
-          setIsRestoringDriveSession(false);
-          return;
-        }
-
-        if (token) {
-          setDriveSessionStatus("connected");
-          setIsRestoringDriveSession(false);
-          userStorage.setItem(STORAGE_BASE_DRIVE_CONNECTED, "true", nextUid);
-          if (typeof navigator === "undefined" || navigator.onLine) {
-            evaluateDriveSyncState(currentUser, token);
-          }
-        } else {
-          // Existing Firebase session restored silently; try passive in-memory cross-tab restore
-          setIsRestoringDriveSession(true);
-          setDriveSessionStatus("restoring");
-          void trySilentDriveTokenRestore(currentUser)
-            .then((restored) => {
-              if (authUidRef.current !== nextUid) return;
-              // Guard against race where user clicked interactive sign-in while BroadcastChannel check waited
-              if (getStoredOAuthToken(nextUid)) {
-                setIsRestoringDriveSession(false);
-                setHasDriveAccessToken(true);
-                setDriveSessionStatus("connected");
-                return;
-              }
-              setIsRestoringDriveSession(false);
-              if (restored?.accessToken) {
-                setHasDriveAccessToken(true);
-                setDriveSessionStatus("connected");
-                userStorage.setItem(STORAGE_BASE_DRIVE_CONNECTED, "true", nextUid);
-                if (typeof navigator === "undefined" || navigator.onLine) {
-                  evaluateDriveSyncState(currentUser, restored.accessToken);
-                }
-              } else {
-                setHasDriveAccessToken(false);
-                const unsynced = computeHasUnsyncedLocalChanges(nextUid);
-                const hasSyncedBefore = Boolean(
-                  userStorage.getItem(STORAGE_BASE_LAST_SYNC, nextUid)
-                );
-                if (unsynced) {
-                  persistPendingSyncFlag(nextUid, true);
-                  setDriveSessionStatus("needs_reauth");
-                } else if (hasSyncedBefore) {
-                  setDriveSessionStatus("standby");
-                  setSyncStatus((prev) => (prev === "idle" ? "synced" : prev));
-                } else {
-                  setDriveSessionStatus(
-                    autoBackupRef.current ? "needs_reauth" : "standby"
-                  );
-                }
-              }
-            })
-            .catch(() => {
-              if (authUidRef.current !== nextUid || getStoredOAuthToken(nextUid)) return;
-              setIsRestoringDriveSession(false);
-              setHasDriveAccessToken(false);
-              const unsynced = computeHasUnsyncedLocalChanges(nextUid);
-              const hasSyncedBefore = Boolean(
-                userStorage.getItem(STORAGE_BASE_LAST_SYNC, nextUid)
-              );
-              setDriveSessionStatus(
-                unsynced || !hasSyncedBefore ? "needs_reauth" : "standby"
-              );
-            });
-        }
+        setFirebaseUser(currentFirebaseUser);
+        setIsFirebaseInitDone(true);
       },
       (err) => {
         setAuthError(err);
-        setIsAuthLoading(false);
+        setIsFirebaseInitDone(true);
       }
     );
 
@@ -796,7 +890,180 @@ export const CloudSyncProvider: React.FC<{
       clearRefreshTimer();
       unsubscribe();
     };
+  }, [clearPendingAutoSync, clearRefreshTimer]);
+
+  const unifiedIdentity = React.useMemo(
+    () =>
+      resolveUnifiedIdentityState({
+        supabaseConfigured: isSupabaseConfigured,
+        supabaseAuthMethod,
+        supabaseUser,
+        supabaseProfileDisplayName: supabaseProfile?.display_name,
+        firebaseUser,
+      }),
+    [
+      isSupabaseConfigured,
+      supabaseAuthMethod,
+      supabaseUser,
+      supabaseProfile?.display_name,
+      firebaseUser,
+    ]
+  );
+
+  const prevSupabaseAuthMethodRef = useRef<SupabaseAuthMethod>("guest");
+
+  // Enforce Single Source of Identity whenever Supabase auth, Firebase auth, or providerToken updates
+  useEffect(() => {
+    if (isSupabaseConfigured && isSupabaseLoading) {
+      return;
+    }
+    if (!isFirebaseInitDone) {
+      return;
+    }
+
+    const signedOutFromUnifiedGoogle =
+      prevSupabaseAuthMethodRef.current === "google" &&
+      supabaseAuthMethod === "guest";
+    prevSupabaseAuthMethodRef.current = supabaseAuthMethod;
+
+    // Strict Anti-Dual-Identity guard: never allow Firebase Google Drive Account B
+    // when Supabase Account A is Email-only, signed in as a different Google email, or logged out.
+    if (
+      (unifiedIdentity.shouldSignOutMismatchedFirebase || signedOutFromUnifiedGoogle) &&
+      firebaseUser
+    ) {
+      clearPendingAutoSync();
+      clearRefreshTimer();
+      void signOutGoogle();
+    }
+
+    const nextUser = unifiedIdentity.effectiveUser;
+    const nextUid = unifiedIdentity.effectiveUid;
+    const accountChanged = authUidRef.current !== nextUid;
+
+    if (accountChanged) {
+      clearPendingAutoSync();
+      clearRefreshTimer();
+      setCloudBackupInfo(null);
+      setLastSyncError(null);
+      setPendingRestoreOffer(null);
+      setSyncConflict(null);
+      setSyncStatus("idle");
+      checkedRestoreOfferForUidRef.current = null;
+    }
+
+    isCloudSyncAvailableRef.current = unifiedIdentity.isCloudSyncAvailable;
+    primaryEmailRef.current = unifiedIdentity.primaryEmail;
+    authUidRef.current = nextUid;
+    userRef.current = nextUser;
+
+    userStorage.setActiveUid(nextUser?.uid || null);
+    setActiveUid(nextUid);
+    setUser(nextUser);
+    readUserSyncPreferences(nextUid);
+    setIsAuthLoading(false);
+
+    if (!nextUser || !unifiedIdentity.isCloudSyncAvailable) {
+      setHasDriveAccessToken(false);
+      setDriveSessionStatus("disconnected");
+      setIsRestoringDriveSession(false);
+      return;
+    }
+
+    // Determine best available in-memory Google Drive access token for this unified UID
+    let activeToken = getStoredOAuthToken(nextUid);
+    if (
+      !activeToken &&
+      supabaseProviderToken &&
+      supabaseProviderToken !== rejectedProviderTokenRef.current &&
+      unifiedIdentity.mode === "unified_google"
+    ) {
+      saveStoredOAuthToken(supabaseProviderToken, 3600, nextUid);
+      activeToken = getStoredOAuthToken(nextUid);
+    }
+    if (
+      !activeToken &&
+      firebaseUser &&
+      emailsMatch(firebaseUser.email, unifiedIdentity.primaryEmail) &&
+      firebaseUser.uid !== nextUid
+    ) {
+      const fbToken = getStoredOAuthToken(firebaseUser.uid);
+      if (fbToken) {
+        saveStoredOAuthToken(fbToken, 3600, nextUid);
+        activeToken = getStoredOAuthToken(nextUid);
+      }
+    }
+
+    setHasDriveAccessToken(Boolean(activeToken));
+
+    if (activeToken) {
+      setDriveSessionStatus("connected");
+      setIsRestoringDriveSession(false);
+      userStorage.setItem(STORAGE_BASE_DRIVE_CONNECTED, "true", nextUid);
+      if (typeof navigator === "undefined" || navigator.onLine) {
+        void evaluateDriveSyncState(nextUser, activeToken);
+      }
+      return;
+    }
+
+    // Passive in-memory cross-tab restore (never launches background popups)
+    setIsRestoringDriveSession(true);
+    setDriveSessionStatus("restoring");
+    void trySilentDriveTokenRestore(nextUser)
+      .then((restored) => {
+        if (authUidRef.current !== nextUid || !isCloudSyncAvailableRef.current) return;
+        if (getStoredOAuthToken(nextUid)) {
+          setIsRestoringDriveSession(false);
+          setHasDriveAccessToken(true);
+          setDriveSessionStatus("connected");
+          return;
+        }
+        setIsRestoringDriveSession(false);
+        if (restored?.accessToken) {
+          setHasDriveAccessToken(true);
+          setDriveSessionStatus("connected");
+          userStorage.setItem(STORAGE_BASE_DRIVE_CONNECTED, "true", nextUid);
+          if (typeof navigator === "undefined" || navigator.onLine) {
+            void evaluateDriveSyncState(nextUser, restored.accessToken);
+          }
+        } else {
+          setHasDriveAccessToken(false);
+          const unsynced = computeHasUnsyncedLocalChanges(nextUid);
+          const hasSyncedBefore = Boolean(
+            userStorage.getItem(STORAGE_BASE_LAST_SYNC, nextUid)
+          );
+          if (unsynced) {
+            persistPendingSyncFlag(nextUid, true);
+            setDriveSessionStatus("needs_reauth");
+          } else if (hasSyncedBefore) {
+            setDriveSessionStatus("standby");
+            setSyncStatus((prev) => (prev === "idle" ? "synced" : prev));
+          } else {
+            setDriveSessionStatus(
+              autoBackupRef.current ? "needs_reauth" : "standby"
+            );
+          }
+        }
+      })
+      .catch(() => {
+        if (authUidRef.current !== nextUid || getStoredOAuthToken(nextUid)) return;
+        setIsRestoringDriveSession(false);
+        setHasDriveAccessToken(false);
+        const unsynced = computeHasUnsyncedLocalChanges(nextUid);
+        const hasSyncedBefore = Boolean(
+          userStorage.getItem(STORAGE_BASE_LAST_SYNC, nextUid)
+        );
+        setDriveSessionStatus(
+          unsynced || !hasSyncedBefore ? "needs_reauth" : "standby"
+        );
+      });
   }, [
+    isSupabaseConfigured,
+    isSupabaseLoading,
+    isFirebaseInitDone,
+    unifiedIdentity,
+    firebaseUser,
+    supabaseProviderToken,
     clearPendingAutoSync,
     clearRefreshTimer,
     readUserSyncPreferences,
@@ -808,7 +1075,7 @@ export const CloudSyncProvider: React.FC<{
   useEffect(() => {
     const flushPendingOnLeave = () => {
       const activeUser = userRef.current;
-      if (!activeUser || !autoBackupRef.current) return;
+      if (!activeUser || !autoBackupRef.current || !isCloudSyncAvailableRef.current) return;
       if (!debounceTimerRef.current && !hasPendingSyncRef.current) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) return;
       if (!getStoredOAuthToken(activeUser.uid)) return;
@@ -826,13 +1093,13 @@ export const CloudSyncProvider: React.FC<{
         return;
       }
       const activeUser = userRef.current;
-      if (!activeUser) return;
+      if (!activeUser || !isCloudSyncAvailableRef.current) return;
 
       const uid = activeUser.uid;
       if (getStoredOAuthToken(uid)) return;
 
       void trySilentDriveTokenRestore(activeUser).then((restored) => {
-        if (authUidRef.current !== uid || getStoredOAuthToken(uid)) return;
+        if (authUidRef.current !== uid || getStoredOAuthToken(uid) || !isCloudSyncAvailableRef.current) return;
         if (restored?.accessToken) {
           setHasDriveAccessToken(true);
           setDriveSessionStatus("connected");
@@ -868,14 +1135,14 @@ export const CloudSyncProvider: React.FC<{
     autoBackupRef.current = enabled;
     setAutoBackupEnabledState(enabled);
     userStorage.setItem(STORAGE_BASE_AUTO_BACKUP, String(enabled), uid);
-    if (enabled && uid !== "guest" && computeHasUnsyncedLocalChanges(uid)) {
+    if (enabled && uid !== "guest" && isCloudSyncAvailableRef.current && computeHasUnsyncedLocalChanges(uid)) {
       triggerAutoSyncRef.current();
     }
   }, []);
 
   const fetchCloudBackupDetails = useCallback(async (): Promise<DriveFileInfo | null> => {
     const currentUser = userRef.current;
-    if (!currentUser) {
+    if (!currentUser || !isCloudSyncAvailableRef.current) {
       setCloudBackupInfo(null);
       return null;
     }
@@ -888,6 +1155,13 @@ export const CloudSyncProvider: React.FC<{
       isAutomatic = false,
       allowOverwriteConflict = false
     ): Promise<{ success: boolean; message: string }> => {
+      if (!isCloudSyncAvailableRef.current || !userRef.current) {
+        return {
+          success: false,
+          message: t("syncErrors.cloudSyncRequiresGoogle"),
+        };
+      }
+
       let activeUser = userRef.current;
       let expectedUid = activeUser?.uid;
       let token = expectedUid ? await getGoogleAccessToken(expectedUid) : null;
@@ -903,10 +1177,14 @@ export const CloudSyncProvider: React.FC<{
         }
       }
 
-      // If token is still missing and this is a manual backup, acquire interactively
+      // If token is still missing and this is a manual backup, acquire interactively with strict requiredEmail
       if (!token && !isAutomatic) {
         try {
-          token = await ensureGoogleAccessToken(true, expectedUid);
+          token = await ensureGoogleAccessToken(
+            true,
+            expectedUid,
+            primaryEmailRef.current || activeUser?.email || null
+          );
           const latestClientUser = userRef.current;
           if (latestClientUser) {
             activeUser = latestClientUser;
@@ -1062,10 +1340,7 @@ export const CloudSyncProvider: React.FC<{
       } catch (err: any) {
         console.error("Backup to Google Drive failed:", err);
         const errMsg = err?.message || t("syncErrors.driveSaveFailed");
-        const isAuthError =
-          errMsg.includes("Сесията с Google изтече") ||
-          errMsg.includes("401") ||
-          errMsg.includes("invalid_grant");
+        const isAuthError = isDriveScopeOrAuthError(errMsg);
 
         if (isAuthError) {
           clearStoredOAuthToken();
@@ -1076,7 +1351,11 @@ export const CloudSyncProvider: React.FC<{
 
           if (!isAutomatic) {
             try {
-              const freshToken = await ensureGoogleAccessToken(true, expectedUid);
+              const freshToken = await ensureGoogleAccessToken(
+                true,
+                expectedUid,
+                primaryEmailRef.current || activeUser?.email || null
+              );
               const refreshedUser = userRef.current;
               if (freshToken && refreshedUser && refreshedUser.uid === expectedUid) {
                 setHasDriveAccessToken(true);
@@ -1157,6 +1436,8 @@ export const CloudSyncProvider: React.FC<{
     const currentUser = userRef.current;
     const uid = authUidRef.current;
 
+    if (!isCloudSyncAvailableRef.current || !currentUser) return;
+
     if (uid && uid !== "guest") {
       persistPendingSyncFlag(uid, true);
       if (!userStorage.getLocalUpdatedAt(uid)) {
@@ -1165,7 +1446,7 @@ export const CloudSyncProvider: React.FC<{
       }
     }
 
-    if (!autoBackupRef.current || !currentUser) return;
+    if (!autoBackupRef.current) return;
 
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       setSyncStatus("offline");
@@ -1263,6 +1544,15 @@ export const CloudSyncProvider: React.FC<{
 
   // Download and parse cloud backup for preview modal (with strict ownership validation)
   const downloadAndParseCloudBackup = useCallback(async () => {
+    if (!isCloudSyncAvailableRef.current || !userRef.current) {
+      return {
+        backup: null,
+        rawText: null,
+        fileInfo: null,
+        error: t("syncErrors.cloudSyncRequiresGoogle"),
+      };
+    }
+
     let activeUser = userRef.current;
     let token = activeUser ? await getGoogleAccessToken(activeUser.uid) : null;
 
@@ -1277,7 +1567,11 @@ export const CloudSyncProvider: React.FC<{
 
     if (!token) {
       try {
-        token = await ensureGoogleAccessToken(true, activeUser?.uid);
+        token = await ensureGoogleAccessToken(
+          true,
+          activeUser?.uid,
+          primaryEmailRef.current || activeUser?.email || null
+        );
         activeUser = userRef.current;
         setHasDriveAccessToken(Boolean(token));
         if (token) setDriveSessionStatus("connected");
@@ -1367,7 +1661,7 @@ export const CloudSyncProvider: React.FC<{
       };
     } catch (e: any) {
       const errMsg = e?.message || "";
-      if (errMsg.includes("Сесията с Google изтече") || errMsg.includes("401")) {
+      if (isDriveScopeOrAuthError(errMsg)) {
         clearStoredOAuthToken();
         setHasDriveAccessToken(false);
         setDriveSessionStatus("needs_reauth");
@@ -1539,45 +1833,59 @@ export const CloudSyncProvider: React.FC<{
 
   const performGoogleSignInFlow = useCallback(
     async (mode: "login" | "switch" | "reconnect") => {
-      const activeUser = userRef.current;
-      // Preserve pending local edits when reconnecting the SAME account!
-      if (mode === "switch") {
-        clearPendingAutoSync();
-        clearRefreshTimer();
+      // Under Single Source of Identity, Google login & switching happen exclusively via Supabase Google Auth
+      if (isSupabaseConfigured && (mode === "login" || mode === "switch")) {
+        if (mode === "switch") {
+          throw new Error(t("authErrors.unifiedNoSeparateSwitch"));
+        }
+        const res = await supabaseLoginWithGoogle();
+        if (!res.success && res.error) {
+          throw new Error(res.error);
+        }
+        return;
       }
-      setIsSwitchingAccount(mode === "switch");
+
+      if (!isCloudSyncAvailableRef.current && isSupabaseConfigured) {
+        throw new Error(t("syncErrors.cloudSyncRequiresGoogle"));
+      }
+
+      const activeUser = userRef.current;
+      const requiredEmail = primaryEmailRef.current || activeUser?.email || null;
+      setIsSwitchingAccount(false);
       setAuthError(null);
       setLastSyncError(null);
 
       try {
         const res = await signInWithGoogle({
-          mode,
-          expectedUid: mode === "reconnect" ? activeUser?.uid : undefined,
-          loginHint: mode === "reconnect" ? activeUser?.email : undefined,
+          mode: "reconnect",
+          targetUid: activeUser?.uid,
+          loginHint: requiredEmail,
+          requiredEmail,
         });
-        const nextUid = res.user.uid;
-        const accountChanged = authUidRef.current !== nextUid;
-
-        if (accountChanged) {
-          clearPendingAutoSync();
-          clearRefreshTimer();
-          setCloudBackupInfo(null);
-          setPendingRestoreOffer(null);
-          setSyncConflict(null);
-          checkedRestoreOfferForUidRef.current = null;
+        const nextUid = activeUser?.uid || res.user.uid;
+        if (nextUid !== res.user.uid) {
+          saveStoredOAuthToken(res.accessToken, 3600, nextUid);
         }
 
+        const refreshedUser: CloudSyncUser = {
+          uid: nextUid,
+          email: requiredEmail || res.user.email,
+          displayName: activeUser?.displayName || res.user.displayName,
+          photoURL: activeUser?.photoURL || res.user.photoURL,
+          lastLogin: new Date().toISOString(),
+        };
+
         authUidRef.current = nextUid;
-        userRef.current = res.user;
+        userRef.current = refreshedUser;
         userStorage.setActiveUid(nextUid);
         userStorage.setItem(STORAGE_BASE_DRIVE_CONNECTED, "true", nextUid);
         setActiveUid(nextUid);
-        setUser(res.user);
+        setUser(refreshedUser);
         setHasDriveAccessToken(true);
         setDriveSessionStatus("connected");
         readUserSyncPreferences(nextUid);
 
-        await evaluateDriveSyncState(res.user, res.accessToken);
+        await evaluateDriveSyncState(refreshedUser, res.accessToken);
       } catch (err: any) {
         console.error(`Google ${mode} failed:`, err);
         setAuthError(err);
@@ -1587,24 +1895,43 @@ export const CloudSyncProvider: React.FC<{
       }
     },
     [
-      clearPendingAutoSync,
-      clearRefreshTimer,
+      isSupabaseConfigured,
+      supabaseLoginWithGoogle,
       readUserSyncPreferences,
       evaluateDriveSyncState,
     ]
   );
 
   const loginWithGoogle = useCallback(async () => {
+    if (isSupabaseConfigured) {
+      const res = await supabaseLoginWithGoogle();
+      if (!res.success && res.error) {
+        throw new Error(res.error);
+      }
+      return;
+    }
     return performGoogleSignInFlow("login");
-  }, [performGoogleSignInFlow]);
+  }, [isSupabaseConfigured, supabaseLoginWithGoogle, performGoogleSignInFlow]);
 
   const switchGoogleAccount = useCallback(async () => {
+    if (isSupabaseConfigured) {
+      throw new Error(t("authErrors.unifiedNoSeparateSwitch"));
+    }
     return performGoogleSignInFlow("switch");
-  }, [performGoogleSignInFlow]);
+  }, [isSupabaseConfigured, performGoogleSignInFlow]);
 
   const reconnectGoogleDrive = useCallback(async () => {
+    if (!isCloudSyncAvailableRef.current) {
+      if (isSupabaseConfigured) {
+        const res = await supabaseLoginWithGoogle();
+        if (!res.success && res.error) {
+          throw new Error(res.error);
+        }
+        return;
+      }
+    }
     return performGoogleSignInFlow("reconnect");
-  }, [performGoogleSignInFlow]);
+  }, [isSupabaseConfigured, supabaseLoginWithGoogle, performGoogleSignInFlow]);
 
   const logoutGoogle = useCallback(async () => {
     clearPendingAutoSync();
@@ -1612,8 +1939,13 @@ export const CloudSyncProvider: React.FC<{
     setIsSwitchingAccount(true);
     try {
       await signOutGoogle();
+      if (isSupabaseConfigured && supabaseAuthMethod === "google") {
+        await logoutSupabase();
+      }
       authUidRef.current = "guest";
       userRef.current = null;
+      primaryEmailRef.current = null;
+      isCloudSyncAvailableRef.current = false;
       checkedRestoreOfferForUidRef.current = null;
 
       userStorage.setActiveUid(null);
@@ -1632,7 +1964,14 @@ export const CloudSyncProvider: React.FC<{
     } finally {
       setIsSwitchingAccount(false);
     }
-  }, [clearPendingAutoSync, clearRefreshTimer, readUserSyncPreferences]);
+  }, [
+    clearPendingAutoSync,
+    clearRefreshTimer,
+    readUserSyncPreferences,
+    isSupabaseConfigured,
+    supabaseAuthMethod,
+    logoutSupabase,
+  ]);
 
   const dismissRestoreOffer = useCallback(() => {
     const uid = authUidRef.current;
@@ -1664,11 +2003,22 @@ export const CloudSyncProvider: React.FC<{
     success: boolean;
     message: string;
   }> => {
+    if (!isCloudSyncAvailableRef.current || !userRef.current) {
+      return {
+        success: false,
+        message: t("syncErrors.cloudSyncRequiresGoogle"),
+      };
+    }
+
     let activeUser = userRef.current;
     let token = activeUser ? await getGoogleAccessToken(activeUser.uid) : null;
     if (!token) {
       try {
-        token = await ensureGoogleAccessToken(true, activeUser?.uid);
+        token = await ensureGoogleAccessToken(
+          true,
+          activeUser?.uid,
+          primaryEmailRef.current || activeUser?.email || null
+        );
         activeUser = userRef.current;
         setHasDriveAccessToken(Boolean(token));
         if (token) setDriveSessionStatus("connected");
@@ -1730,7 +2080,7 @@ export const CloudSyncProvider: React.FC<{
       console.error("Delete cloud backup failed:", err);
       const errMsg =
         err?.message || t("syncErrors.deleteCloudError");
-      if (errMsg.includes("Сесията с Google изтече") || errMsg.includes("401")) {
+      if (isDriveScopeOrAuthError(errMsg)) {
         clearStoredOAuthToken();
         setHasDriveAccessToken(false);
         setDriveSessionStatus("needs_reauth");
@@ -1755,8 +2105,22 @@ export const CloudSyncProvider: React.FC<{
         userStorage.setItem(STORAGE_BASE_DRIVE_CONNECTED, "false", uid);
       }
       await signOutGoogle();
+
+      // If user is authenticated via Supabase Google identity, pause Drive session sync
+      // cleanly while keeping unified Supabase identity intact (use Sign Out to log out fully).
+      if (isSupabaseConfigured && supabaseAuthMethod === "google") {
+        setHasDriveAccessToken(false);
+        setDriveSessionStatus("standby");
+        setIsRestoringDriveSession(false);
+        setLastSyncError(null);
+        setAuthError(null);
+        return;
+      }
+
       authUidRef.current = "guest";
       userRef.current = null;
+      primaryEmailRef.current = null;
+      isCloudSyncAvailableRef.current = false;
       checkedRestoreOfferForUidRef.current = null;
 
       userStorage.setActiveUid(null);
@@ -1782,10 +2146,12 @@ export const CloudSyncProvider: React.FC<{
     clearRefreshTimer,
     readUserSyncPreferences,
     setAutoBackupEnabled,
+    isSupabaseConfigured,
+    supabaseAuthMethod,
   ]);
 
-  const isAuthenticated = Boolean(user);
-  const storedProfile = user ? toUserProfile(user) : null;
+  const isAuthenticated = Boolean(user) && unifiedIdentity.isCloudSyncAvailable;
+  const storedProfile = user ? user : null;
   const cloudUpdatedAt =
     cloudBackupInfo?.modifiedTime ||
     (activeUid && activeUid !== "guest"
@@ -1794,6 +2160,7 @@ export const CloudSyncProvider: React.FC<{
     null;
   const hasUnsyncedChanges =
     Boolean(user) &&
+    unifiedIdentity.isCloudSyncAvailable &&
     (driveSessionStatus === "needs_reauth" ||
       computeHasUnsyncedLocalChanges(activeUid));
 
@@ -1803,6 +2170,10 @@ export const CloudSyncProvider: React.FC<{
         user,
         storedProfile,
         activeUid,
+        authMethod: supabaseAuthMethod,
+        isCloudSyncAvailable: unifiedIdentity.isCloudSyncAvailable,
+        syncUnavailableReason: unifiedIdentity.syncUnavailableReason,
+        unifiedEmail: supabaseGoogleEmail || unifiedIdentity.primaryEmail,
         isAuthenticated,
         isAuthLoading,
         isSwitchingAccount,

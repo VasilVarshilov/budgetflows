@@ -138,6 +138,7 @@ export const fr: TranslationShape<TranslationSchema> = {
     closeMenuAria: "Fermer le menu",
     mobileNavBarAria: "Navigation mobile",
     copiedShort: "Copié !",
+    syncOffShort: "Sync désactivée",
   },
   language: {
     label: "Langue",
@@ -2512,6 +2513,15 @@ export const fr: TranslationShape<TranslationSchema> = {
       deleteModalAvailable: "Disponible sur Google Drive",
       deleteModalMissing: "Aucune",
       thisDeviceStrong: "cet appareil",
+      syncActiveTitle: "✅ Synchronisation cloud active",
+      usingGoogleAccount: "Compte Google utilisé : {email}",
+      syncUnavailableTitle: "⚠ Synchronisation cloud indisponible",
+      syncUnavailableSubtitle: "Connectez-vous avec Google pour utiliser :",
+      benefitCloudBackup: "Sauvegarde cloud",
+      benefitDeviceSync: "Synchronisation des appareils",
+      benefitRestoreNewDevices: "Restauration sur de nouveaux appareils",
+      emailOnlyNote:
+        "Connecté par e-mail ({email}). Budgets, dépenses, essai et abonnement fonctionnent normalement ; la synchronisation Google Drive nécessite une connexion avec Google.",
     },
   },
   ocr: {
@@ -2720,6 +2730,10 @@ export const fr: TranslationShape<TranslationSchema> = {
       "Le compte Google sélectionné est différent du compte actuel. Utilisez « Changer de compte » pour éviter de mélanger les données.",
     differentAccountIntact:
       "Le compte Google sélectionné est différent du compte actuel. Vos données locales restent intactes.",
+    unifiedIdentityMismatch:
+      "Le compte Google sélectionné ({selectedEmail}) ne correspond pas à votre compte connecté ({requiredEmail}). Les doubles comptes sont désactivés pour protéger vos sauvegardes.",
+    unifiedNoSeparateSwitch:
+      "Le changement de compte est géré via votre connexion principale. Déconnectez-vous d'abord pour utiliser un autre compte Google.",
     noDriveToken:
       "Impossible d'obtenir le jeton d'accès OAuth pour Google Drive.",
     defaultDomain: "ce domaine",
@@ -2805,6 +2819,8 @@ export const fr: TranslationShape<TranslationSchema> = {
       "Accès refusé : cette sauvegarde appartient à un autre compte Google/Firebase et ne peut pas être restaurée dans le profil actuel.",
     ownershipMismatchEmail:
       "Accès refusé : la sauvegarde appartient à ({ownerEmail}), alors que vous êtes connecté en tant que ({currentEmail}).",
+    cloudSyncRequiresGoogle:
+      "La synchronisation cloud est indisponible pour les comptes par e-mail uniquement. Continuez avec Google pour activer la sauvegarde et la synchronisation Google Drive.",
     emptyFile:
       "Le fichier est vide. Veuillez sélectionner une sauvegarde JSON valide.",
     invalidJson:

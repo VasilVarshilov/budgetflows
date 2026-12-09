@@ -393,6 +393,8 @@ const AppContent: React.FC = () => {
     user,
     storedProfile,
     activeUid,
+    authMethod: cloudAuthMethod,
+    isCloudSyncAvailable,
     isAuthLoading,
     isSwitchingAccount,
     hasDriveAccessToken,
@@ -406,7 +408,6 @@ const AppContent: React.FC = () => {
     dismissSyncConflict,
     resolveConflictUseLocal,
     resolveConflictRestoreCloud,
-    loginWithGoogle,
     reconnectGoogleDrive,
   } = useCloudSync();
 
@@ -1671,8 +1672,8 @@ const AppContent: React.FC = () => {
                 </button>
               )}
 
-              {/* Google Drive Sync Status Chip */}
-              {displayUser ? (
+              {/* Google Drive Sync Status Chip (Unified under primary Google identity; unavailable indicator for email-only) */}
+              {isCloudSyncAvailable && displayUser ? (
                 <div className="flex items-center gap-1 sm:gap-1.5">
                   {driveSessionStatus === "needs_reauth" &&
                     autoBackupEnabled &&
@@ -1700,6 +1701,7 @@ const AppContent: React.FC = () => {
                       <img
                         src={displayUser.photoURL}
                         alt="Google Profile"
+                        referrerPolicy="no-referrer"
                         className="w-4 h-4 rounded-full object-cover"
                       />
                     ) : (
@@ -1748,19 +1750,19 @@ const AppContent: React.FC = () => {
                     />
                   </button>
                 </div>
-              ) : (
+              ) : cloudAuthMethod === "email" && supabaseUser ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    loginWithGoogle().catch(() => setActiveTab("backup"));
-                  }}
-                  title={t("header.loginTooltip")}
-                  className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/70 dark:hover:bg-indigo-900/70 text-xs font-semibold text-indigo-700 dark:text-indigo-300 transition-colors cursor-pointer border border-indigo-200 dark:border-indigo-800 whitespace-nowrap shrink-0"
+                  onClick={() => setActiveTab("backup")}
+                  title={t("backup.googleCard.syncUnavailableTitle")}
+                  className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-xs font-medium text-amber-800 dark:text-amber-200 transition-colors cursor-pointer border border-amber-200 dark:border-amber-800 whitespace-nowrap shrink-0"
                 >
-                  <Cloud className="w-3.5 h-3.5 shrink-0" />
-                  <span className="text-[11px] hidden lg:inline">{t("header.signInWithGoogle")}</span>
+                  <Cloud className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="hidden lg:inline text-[11px] font-semibold">
+                    {t("header.syncOffShort")}
+                  </span>
                 </button>
-              )}
+              ) : null}
 
               <ThemeToggle />
               <LanguageSwitcher />
