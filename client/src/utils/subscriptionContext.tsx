@@ -56,6 +56,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
 
     window.addEventListener(SUBSCRIPTION_UPDATED_EVENT, refreshSubscription);
     window.addEventListener("budgetflows:account-changed", refreshSubscription);
+    window.addEventListener("budgetflows:supabase-logged-out", refreshSubscription);
     window.addEventListener("budgetflows:supabase-usage-updated", refreshSubscription);
     window.addEventListener("homebudget:data-restored", refreshSubscription);
     window.addEventListener("storage", refreshSubscription);
@@ -67,6 +68,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => {
       window.removeEventListener(SUBSCRIPTION_UPDATED_EVENT, refreshSubscription);
       window.removeEventListener("budgetflows:account-changed", refreshSubscription);
+      window.removeEventListener("budgetflows:supabase-logged-out", refreshSubscription);
       window.removeEventListener("budgetflows:supabase-usage-updated", refreshSubscription);
       window.removeEventListener("homebudget:data-restored", refreshSubscription);
       window.removeEventListener("storage", refreshSubscription);

@@ -544,7 +544,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
       : null;
 
   return (
-    <div ref={containerRef} className="relative shrink-0 pr-0.5">
+    <div ref={containerRef} className="relative shrink-0">
       {/* Header Bell Trigger Button */}
       <button
         type="button"
@@ -560,7 +560,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             ? t("notifications.unreadCountAria", { count: unreadCount })
             : t("notifications.centerAria")
         }
-        className={`relative min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer ${
+        className={`relative h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
           isOpen
             ? "bg-indigo-50 dark:bg-indigo-950/70 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300"
             : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
@@ -568,7 +568,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
       >
         <Bell className="w-4 h-4" />
         {unreadCount > 0 && (
-          <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-xs ring-2 ring-white dark:ring-slate-900 pointer-events-none">
+          <span className="absolute -top-1 right-0 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums shadow-xs ring-2 ring-white dark:ring-slate-900 pointer-events-none">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         )}

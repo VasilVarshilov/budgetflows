@@ -356,6 +356,53 @@ export function clearUserStorage(specificUid?: string): void {
 }
 
 /**
+ * Safely copies legacy local guest-namespace records once to an authenticated user's
+ * isolated storage UID when that user's local storage is currently empty.
+ * Preserves all existing expenses, income, savings, inventory, budgets, checklists, and settings.
+ */
+const GUEST_MIGRATED_MARKER_KEY = "budgetflows_guest_to_uid_migrated";
+
+export function migrateGuestStorageToUserIfTargetEmpty(targetUid: string): boolean {
+  if (typeof window === "undefined" || !window.localStorage) return false;
+  const sanitizedTarget = sanitizeUid(targetUid);
+  if (!sanitizedTarget || sanitizedTarget === "guest") return false;
+
+  try {
+    const alreadyMigrated = localStorage.getItem(GUEST_MIGRATED_MARKER_KEY);
+    if (alreadyMigrated) return false;
+
+    if (isUserStorageEmpty("guest") || !isUserStorageEmpty(sanitizedTarget)) {
+      return false;
+    }
+
+    const guestPrefix = "budgetflows_user_guest_";
+    const targetPrefix = `budgetflows_user_${sanitizedTarget}_`;
+    const copiedKeys: string[] = [];
+
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(guestPrefix)) {
+        const suffix = key.slice(guestPrefix.length);
+        const val = localStorage.getItem(key);
+        if (val !== null) {
+          localStorage.setItem(`${targetPrefix}${suffix}`, val);
+          copiedKeys.push(key);
+        }
+      }
+    }
+
+    if (copiedKeys.length > 0) {
+      localStorage.setItem(GUEST_MIGRATED_MARKER_KEY, sanitizedTarget);
+      return true;
+    }
+  } catch (e) {
+    console.warn("[UserStorage] Non-destructive guest migration skipped:", e);
+  }
+
+  return false;
+}
+
+/**
  * User storage helper interface
  */
 export const userStorage = {
@@ -366,6 +413,7 @@ export const userStorage = {
   setJSON: setUserJSON,
   isEmpty: isUserStorageEmpty,
   clear: clearUserStorage,
+  migrateGuestToUserIfEmpty: migrateGuestStorageToUserIfTargetEmpty,
   savePreRestoreSnapshot,
   purgeLegacySharedKeys,
   getLocalUpdatedAt: getLocalDataUpdatedAt,

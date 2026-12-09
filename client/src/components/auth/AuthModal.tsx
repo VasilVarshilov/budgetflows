@@ -159,6 +159,17 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
     }
   };
 
+  const scrollInputIntoView = (el: HTMLElement | null) => {
+    if (!el || typeof window === "undefined") return;
+    window.setTimeout(() => {
+      try {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      } catch {
+        // ignore unsupported scroll options
+      }
+    }, 180);
+  };
+
   return (
     <div className="space-y-4">
       {!isConfigured && (
@@ -281,8 +292,9 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
                 autoComplete="name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
+                onFocus={(e) => scrollInputIntoView(e.currentTarget)}
                 placeholder={t("auth.displayNamePlaceholder")}
-                className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/70"
+                className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/70 scroll-my-20"
               />
             </div>
           </div>
@@ -304,8 +316,9 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
+              onFocus={(e) => scrollInputIntoView(e.currentTarget)}
               placeholder="name@example.com"
-              className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/70"
+              className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/70 scroll-my-20"
             />
           </div>
         </div>
@@ -337,8 +350,9 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
                 autoComplete={mode === "register" ? "new-password" : "current-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                onFocus={(e) => scrollInputIntoView(e.currentTarget)}
                 placeholder="••••••••"
-                className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/70"
+                className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/70 scroll-my-20"
               />
               <button
                 type="button"
@@ -398,26 +412,27 @@ export const AuthModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center modal-backdrop-safe bg-slate-900/65 dark:bg-black/75 backdrop-blur-xs animate-in fade-in"
+      className="fixed inset-0 z-50 h-dvh sm:h-auto flex items-stretch sm:items-center justify-center sm:p-4 bg-white dark:bg-slate-950 sm:bg-slate-900/65 sm:dark:bg-black/75 sm:backdrop-blur-xs animate-in fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={t("auth.modalTitle")}
       onClick={closeAuthModal}
     >
       <div
-        className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full modal-panel-safe p-5 sm:p-6 space-y-5 animate-in zoom-in-95"
+        className="w-full h-full sm:h-auto sm:max-h-[90dvh] sm:max-w-md bg-white dark:bg-slate-950 sm:dark:bg-slate-900 rounded-none sm:rounded-3xl sm:shadow-2xl sm:border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden animate-in fade-in sm:zoom-in-95"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between gap-3">
+        {/* Sticky Top Header */}
+        <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:pt-5 sm:pb-4 border-b border-slate-100 dark:border-slate-800 shrink-0 pt-safe bg-white dark:bg-slate-950 sm:dark:bg-slate-900">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/70 border border-indigo-100 dark:border-indigo-900/70 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight">
+              <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white tracking-tight truncate">
                 {t("auth.modalTitle")}
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {t("auth.modalSubtitle")}
               </p>
             </div>
@@ -432,7 +447,12 @@ export const AuthModal: React.FC = () => {
           </button>
         </div>
 
-        <AuthPanel initialMode={authModalInitialTab} onSuccess={closeAuthModal} />
+        {/* Full-Height Keyboard-Safe Scroll Area */}
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-5 pb-32 sm:p-6">
+          <div className="max-w-md mx-auto">
+            <AuthPanel initialMode={authModalInitialTab} onSuccess={closeAuthModal} />
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -481,22 +501,22 @@ export const PasswordRecoveryModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/65 dark:bg-black/75 backdrop-blur-xs animate-in fade-in"
+      className="fixed inset-0 z-50 h-dvh sm:h-auto flex items-stretch sm:items-center justify-center sm:p-4 bg-white dark:bg-slate-950 sm:bg-slate-900/65 sm:dark:bg-black/75 sm:backdrop-blur-xs animate-in fade-in"
       role="dialog"
       aria-modal="true"
       aria-label={t("auth.recoveryModalTitle")}
     >
-      <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full modal-panel-safe p-5 sm:p-6 space-y-4">
-        <div className="flex items-start justify-between gap-3">
+      <div className="w-full h-full sm:h-auto sm:max-h-[90dvh] sm:max-w-md bg-white dark:bg-slate-950 sm:dark:bg-slate-900 rounded-none sm:rounded-3xl sm:shadow-2xl sm:border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
+        <div className="flex items-start justify-between gap-3 px-4 py-3.5 sm:px-6 sm:pt-5 sm:pb-4 border-b border-slate-100 dark:border-slate-800 shrink-0 pt-safe">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0">
               <KeyRound className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white truncate">
                 {t("auth.recoveryModalTitle")}
               </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {t("auth.recoveryModalDesc")}
               </p>
             </div>
@@ -511,61 +531,63 @@ export const PasswordRecoveryModal: React.FC = () => {
           </button>
         </div>
 
-        {errorMessage && (
-          <div
-            role="alert"
-            className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 p-3 text-xs font-medium text-rose-700 dark:text-rose-200"
-          >
-            {errorMessage}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-3">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="recovery-new-password"
-              className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-5 pb-32 sm:p-6 space-y-4">
+          {errorMessage && (
+            <div
+              role="alert"
+              className="rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 p-3 text-xs font-medium text-rose-700 dark:text-rose-200"
             >
-              {t("auth.newPasswordLabel")}
-            </label>
-            <input
-              id="recovery-new-password"
-              type="password"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/70"
-            />
-          </div>
+              {errorMessage}
+            </div>
+          )}
 
-          <div className="space-y-1.5">
-            <label
-              htmlFor="recovery-confirm-password"
-              className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+          <form onSubmit={handleSubmit} className="space-y-3.5">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="recovery-new-password"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                {t("auth.newPasswordLabel")}
+              </label>
+              <input
+                id="recovery-new-password"
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/70 scroll-my-20"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="recovery-confirm-password"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                {t("auth.confirmPasswordLabel")}
+              </label>
+              <input
+                id="recovery-confirm-password"
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/70 scroll-my-20"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
-              {t("auth.confirmPasswordLabel")}
-            </label>
-            <input
-              id="recovery-confirm-password"
-              type="password"
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="••••••••"
-              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/70"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>{t("auth.updatePasswordBtn")}</span>
-          </button>
-        </form>
+              {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+              <span>{t("auth.updatePasswordBtn")}</span>
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   );

@@ -269,6 +269,13 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
         if (nextUser && event === "SIGNED_IN") {
           setIsAuthModalOpen(false);
+        } else if (!nextUser && event === "SIGNED_OUT" && typeof window !== "undefined") {
+          try {
+            window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
+          } catch {
+            // ignore
+          }
+          window.dispatchEvent(new CustomEvent("budgetflows:supabase-logged-out"));
         }
 
         void hydrateUserAccount(resolvedClient, nextUser);
@@ -564,7 +571,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const logoutSupabase = useCallback(async () => {
     const activeClient = clientRef.current || client;
     if (activeClient) {
-      await activeClient.auth.signOut();
+      try {
+        await activeClient.auth.signOut();
+      } catch {
+        // ignore signOut network errors and still purge local session state
+      }
     }
     userRef.current = null;
     setSession(null);
@@ -573,6 +584,17 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     setProfile(null);
     setUsageStats(null);
     setUpgradeRequests([]);
+    setIsProfileLoading(false);
+    setIsAuthModalOpen(false);
+    setIsPasswordRecoveryOpen(false);
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
+      } catch {
+        // ignore
+      }
+      window.dispatchEvent(new CustomEvent("budgetflows:supabase-logged-out"));
+    }
   }, [client]);
 
   const sendForgotPasswordEmail = useCallback(

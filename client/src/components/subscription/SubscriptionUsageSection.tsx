@@ -7,18 +7,15 @@ import {
   Clock,
   Crown,
   Loader2,
-  LogOut,
   ScanLine,
   Settings,
   ShieldCheck,
   Sparkles,
-  UserCheck,
   Zap,
 } from "lucide-react";
 import { useI18n, getIntlLocale } from "@/i18n";
 import { useSubscription } from "@/utils/subscriptionContext";
 import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
-import { AuthPanel } from "@/components/auth/AuthModal";
 import { UserPlan } from "@/types/subscription";
 
 function formatShortLocaleDate(iso: string | null | undefined, locale: string): string {
@@ -50,13 +47,10 @@ export const SubscriptionUsageSection: React.FC = () => {
   const { snapshot, analytics } = useSubscription();
   const {
     user: supabaseUser,
-    profile: supabaseProfile,
     usageStats,
     limitsMap,
     effectivePlanState,
     upgradeRequests,
-    isProfileLoading,
-    logoutSupabase,
     requestPlanUpgrade,
   } = useSupabaseAuth();
 
@@ -68,7 +62,6 @@ export const SubscriptionUsageSection: React.FC = () => {
     message: string;
     plan?: "PRO" | "PREMIUM";
   } | null>(null);
-  const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const locale = getIntlLocale(language);
 
@@ -144,15 +137,6 @@ export const SubscriptionUsageSection: React.FC = () => {
     }
   };
 
-  const handleLogout = async () => {
-    setIsLoggingOut(true);
-    try {
-      await logoutSupabase();
-    } finally {
-      setIsLoggingOut(false);
-    }
-  };
-
   const planBadgeStyles: Record<UserPlan, string> = {
     TRIAL:
       "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800/70",
@@ -187,70 +171,6 @@ export const SubscriptionUsageSection: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
-      {/* Supabase Account Card */}
-      <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs">
-        {isAuthenticated && supabaseUser ? (
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="w-11 h-11 rounded-2xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/80 dark:border-emerald-900/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <UserCheck className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                  {t("auth.signedInAccountLabel")}
-                </p>
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white truncate">
-                    {supabaseProfile?.display_name ||
-                      supabaseUser.user_metadata?.display_name ||
-                      supabaseUser.user_metadata?.full_name ||
-                      supabaseUser.email}
-                  </h3>
-                  {isProfileLoading && (
-                    <Loader2 className="w-4 h-4 animate-spin text-indigo-500 shrink-0" />
-                  )}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                  {supabaseProfile?.email || supabaseUser.email}
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              disabled={isLoggingOut}
-              onClick={handleLogout}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-bold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer shrink-0 self-start sm:self-center whitespace-nowrap"
-            >
-              {isLoggingOut ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              ) : (
-                <LogOut className="w-4 h-4 shrink-0" />
-              )}
-              <span>{t("auth.logoutBtn")}</span>
-            </button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-6 space-y-2">
-              <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>{t("auth.accountSectionKicker")}</span>
-              </div>
-              <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-                {t("auth.accountCardTitle")}
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {t("auth.accountCardDesc")}
-              </p>
-            </div>
-            <div className="lg:col-span-6 max-w-md w-full lg:ml-auto">
-              <AuthPanel embedded />
-            </div>
-          </div>
-        )}
-      </div>
-
       {/* Settings & Plan Header */}
       <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

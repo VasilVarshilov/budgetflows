@@ -50,7 +50,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
   onDataRestored,
 }) => {
   const { t, language } = useI18n();
-  const { user, activeUid } = useCloudSync();
+  const { user, accountOwner, activeUid } = useCloudSync();
 
   // Current system snapshot (used inside Import preview comparison table)
   const [currentSnapshot, setCurrentSnapshot] = useState<BackupData | null>(null);
@@ -71,7 +71,11 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const ownerInfo = user ? { uid: user.uid, email: user.email } : undefined;
+  const ownerInfo = accountOwner
+    ? { uid: accountOwner.uid, email: accountOwner.email }
+    : user
+    ? { uid: user.uid, email: user.email }
+    : undefined;
 
   const refreshSnapshot = () => {
     try {

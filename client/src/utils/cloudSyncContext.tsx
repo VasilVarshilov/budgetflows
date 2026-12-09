@@ -56,6 +56,12 @@ import {
 } from "./userStorage";
 import { BackupData } from "@/types";
 import { t } from "@/i18n/helpers";
+import {
+  resolveStorageCapabilities,
+  SOURCE_OF_TRUTH,
+  type StorageArchitectureCapabilities,
+  type StorageSourceOfTruth,
+} from "@/storage";
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "failed" | "offline";
 
@@ -212,7 +218,10 @@ export interface UnifiedIdentityInput {
 }
 
 export interface UnifiedIdentityState {
-  mode: "unified_google" | "email_blocked" | "legacy_firebase" | "guest";
+  mode: "unified_google" | "supabase_email" | "legacy_firebase" | "guest";
+  isSupabaseCloudActive: boolean;
+  isGoogleDriveBackupAvailable: boolean;
+  /** Reflects availability of optional Google Drive Backup & Restore layer. */
   isCloudSyncAvailable: boolean;
   syncUnavailableReason: "email_only" | "not_signed_in" | null;
   shouldSignOutMismatchedFirebase: boolean;
@@ -222,8 +231,9 @@ export interface UnifiedIdentityState {
 }
 
 /**
- * Resolves the single authoritative identity across Supabase Auth and Firebase/Google Drive.
- * Guarantees it is never possible to pair Supabase Account A with Google Drive Account B.
+ * Resolves the single authoritative identity across Supabase (Source Of Truth) and optional Google Drive Backup.
+ * Guarantees Email + Password users receive Supabase Cloud Storage isolation without requiring Google Drive,
+ * and guarantees it is never possible to pair Supabase Account A with Google Drive Account B.
  */
 export function resolveUnifiedIdentityState(
   input: UnifiedIdentityInput
@@ -237,20 +247,28 @@ export function resolveUnifiedIdentityState(
     resolvedGoogleUid,
   } = input;
 
-  // Scenario 2: User signed in with Email + Password (not Google) -> Cloud Sync strictly disabled.
+  // Scenario 1: User signed in with Email + Password -> Supabase Primary Cloud Active, Google Drive Optional Backup Not Connected.
   if (supabaseAuthMethod === "email" && supabaseUser) {
+    const primaryEmail = supabaseUser.email?.trim() || null;
+    const effectiveUid = resolveUnifiedStorageUid({
+      email: primaryEmail,
+      supabaseUid: supabaseUser.id,
+    });
+
     return {
-      mode: "email_blocked",
+      mode: "supabase_email",
+      isSupabaseCloudActive: supabaseConfigured,
+      isGoogleDriveBackupAvailable: false,
       isCloudSyncAvailable: false,
       syncUnavailableReason: "email_only",
       shouldSignOutMismatchedFirebase: Boolean(firebaseUser),
       effectiveUser: null,
-      effectiveUid: "guest",
-      primaryEmail: supabaseUser.email?.trim() || null,
+      effectiveUid,
+      primaryEmail,
     };
   }
 
-  // Scenario 1: User signed in with Google -> unified identity across Supabase & Google Drive.
+  // Scenario 2: User signed in with Google -> Supabase Primary Cloud Active + unified Google Drive Backup identity.
   if (supabaseAuthMethod === "google" && supabaseUser) {
     const primaryEmail =
       supabaseUser.email?.trim() || firebaseUser?.email?.trim() || null;
@@ -292,6 +310,8 @@ export function resolveUnifiedIdentityState(
 
     return {
       mode: "unified_google",
+      isSupabaseCloudActive: supabaseConfigured,
+      isGoogleDriveBackupAvailable: true,
       isCloudSyncAvailable: true,
       syncUnavailableReason: null,
       shouldSignOutMismatchedFirebase,
@@ -305,6 +325,8 @@ export function resolveUnifiedIdentityState(
   if (!supabaseConfigured && firebaseUser) {
     return {
       mode: "legacy_firebase",
+      isSupabaseCloudActive: false,
+      isGoogleDriveBackupAvailable: true,
       isCloudSyncAvailable: true,
       syncUnavailableReason: null,
       shouldSignOutMismatchedFirebase: false,
@@ -317,6 +339,8 @@ export function resolveUnifiedIdentityState(
   // Guest / unauthenticated in unified Supabase Auth
   return {
     mode: "guest",
+    isSupabaseCloudActive: false,
+    isGoogleDriveBackupAvailable: false,
     isCloudSyncAvailable: false,
     syncUnavailableReason: "not_signed_in",
     shouldSignOutMismatchedFirebase: false,
@@ -342,9 +366,14 @@ function isDriveScopeOrAuthError(errMsg: string): boolean {
 interface CloudSyncContextType {
   user: CloudSyncUser | null;
   storedProfile: StoredUserProfile | null;
+  accountOwner: { uid: string; email: string | null } | null;
   activeUid: string;
   authMethod: SupabaseAuthMethod;
+  sourceOfTruth: StorageSourceOfTruth;
+  isSupabaseCloudActive: boolean;
+  isGoogleDriveBackupAvailable: boolean;
   isCloudSyncAvailable: boolean;
+  storageCapabilities: StorageArchitectureCapabilities;
   syncUnavailableReason: "email_only" | "not_signed_in" | null;
   unifiedEmail: string | null;
   isAuthenticated: boolean;
@@ -957,10 +986,26 @@ export const CloudSyncProvider: React.FC<{
     authUidRef.current = nextUid;
     userRef.current = nextUser;
 
-    userStorage.setActiveUid(nextUser?.uid || null);
+    const resolvedActiveUid = nextUid !== "guest" ? nextUid : null;
+    if (resolvedActiveUid && supabaseUser) {
+      userStorage.migrateGuestToUserIfEmpty(resolvedActiveUid);
+    }
+    userStorage.setActiveUid(resolvedActiveUid);
     setActiveUid(nextUid);
     setUser(nextUser);
-    readUserSyncPreferences(nextUid);
+    if (!supabaseUser && isSupabaseConfigured) {
+      clearStoredOAuthToken();
+      setLastSyncTime(null);
+      setLocalUpdatedAt(null);
+      setCloudBackupInfo(null);
+      setLastSyncError(null);
+      setPendingRestoreOffer(null);
+      setSyncConflict(null);
+      setAuthError(null);
+      setSyncStatus("idle");
+    } else {
+      readUserSyncPreferences(nextUid);
+    }
     setIsAuthLoading(false);
 
     if (!nextUser || !unifiedIdentity.isCloudSyncAvailable) {
@@ -2152,6 +2197,30 @@ export const CloudSyncProvider: React.FC<{
 
   const isAuthenticated = Boolean(user) && unifiedIdentity.isCloudSyncAvailable;
   const storedProfile = user ? user : null;
+  const accountOwner = user
+    ? { uid: user.uid, email: user.email }
+    : supabaseUser
+    ? { uid: activeUid, email: supabaseUser.email?.trim() || null }
+    : null;
+  const storageCapabilities = React.useMemo(
+    () =>
+      resolveStorageCapabilities({
+        isSupabaseConfigured,
+        supabaseUserId: supabaseUser?.id || null,
+        authMethod: supabaseAuthMethod,
+        hasDriveAccessToken,
+        driveSessionStatus,
+        legacyFirebaseUserPresent: !isSupabaseConfigured && Boolean(firebaseUser),
+      }),
+    [
+      isSupabaseConfigured,
+      supabaseUser?.id,
+      supabaseAuthMethod,
+      hasDriveAccessToken,
+      driveSessionStatus,
+      firebaseUser,
+    ]
+  );
   const cloudUpdatedAt =
     cloudBackupInfo?.modifiedTime ||
     (activeUid && activeUid !== "guest"
@@ -2169,9 +2238,14 @@ export const CloudSyncProvider: React.FC<{
       value={{
         user,
         storedProfile,
+        accountOwner,
         activeUid,
         authMethod: supabaseAuthMethod,
+        sourceOfTruth: SOURCE_OF_TRUTH,
+        isSupabaseCloudActive: unifiedIdentity.isSupabaseCloudActive,
+        isGoogleDriveBackupAvailable: unifiedIdentity.isGoogleDriveBackupAvailable,
         isCloudSyncAvailable: unifiedIdentity.isCloudSyncAvailable,
+        storageCapabilities,
         syncUnavailableReason: unifiedIdentity.syncUnavailableReason,
         unifiedEmail: supabaseGoogleEmail || unifiedIdentity.primaryEmail,
         isAuthenticated,

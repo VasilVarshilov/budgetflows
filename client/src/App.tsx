@@ -40,6 +40,8 @@ import { CloudSyncProvider, useCloudSync } from "@/utils/cloudSyncContext";
 import { SubscriptionProvider } from "@/utils/subscriptionContext";
 import { DriveRestoreModal } from "@/components/backup/DriveRestoreModal";
 import { AuthModal, PasswordRecoveryModal } from "@/components/auth/AuthModal";
+import { WelcomeAuthScreen } from "@/components/auth/WelcomeAuthScreen";
+import { ProfileModal } from "@/components/auth/ProfileModal";
 import {
   BrandHeaderLockup,
   BrandSplashLockup,
@@ -50,7 +52,7 @@ import {
 } from "@/components/brand/BrandLogo";
 import { AboutModal } from "@/components/brand/AboutModal";
 import { SupportModal } from "@/components/brand/SupportModal";
-import { Cloud, Coffee, DownloadCloud, Info, LogIn, Share2, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
+import { Cloud, Coffee, Crown, DownloadCloud, Info, LogOut, Share2, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
 import {
   I18nProvider,
   useI18n,
@@ -394,6 +396,7 @@ const AppContent: React.FC = () => {
     storedProfile,
     activeUid,
     authMethod: cloudAuthMethod,
+    isSupabaseCloudActive,
     isCloudSyncAvailable,
     isAuthLoading,
     isSwitchingAccount,
@@ -412,11 +415,36 @@ const AppContent: React.FC = () => {
   } = useCloudSync();
 
   const {
+    isLoading: isSupabaseLoading,
     user: supabaseUser,
     profile: supabaseProfile,
-    effectivePlanState: supabasePlanState,
-    openAuthModal,
+    logoutSupabase,
   } = useSupabaseAuth();
+
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isLoggingOutMenu, setIsLoggingOutMenu] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [userMenuOpen]);
 
   const monthlyDataRef = useRef<Record<string, MonthlyRecord>>({});
   monthlyDataRef.current = monthlyData;
@@ -501,10 +529,10 @@ const AppContent: React.FC = () => {
     setWorkspaceRevision((prev) => prev + 1);
   }, []);
 
-  // Load isolated storage whenever auth resolves or activeUid changes
+  // Load isolated storage whenever auth resolves and a user is signed in; purge all data on logout
   useEffect(() => {
-    if (isAuthLoading || isSwitchingAccount) {
-      // Clear active in-memory view during account transitions to avoid any data flash
+    if (isSupabaseLoading || isAuthLoading || isSwitchingAccount || !supabaseUser) {
+      // Clear active in-memory view during account transitions or logged-out state
       monthlyDataRef.current = {};
       setMonthlyData({});
       globalSavingsRef.current = [];
@@ -512,15 +540,25 @@ const AppContent: React.FC = () => {
       const emptyNotifs = createEmptyNotificationsState();
       notificationsStoreRef.current = emptyNotifs;
       setNotificationsStore(emptyNotifs);
+      if (!supabaseUser && !isSupabaseLoading && !isAuthLoading) {
+        setPendingRecordTarget(null);
+        setPendingInventoryFilter(null);
+        setCalendarInitialDate(null);
+        setIsMobileMoreOpen(false);
+        setIsGlobalRestoreModalOpen(false);
+        setUserMenuOpen(false);
+        setIsProfileModalOpen(false);
+        setActiveTab("dashboard");
+      }
       return;
     }
     loadAccountWorkspaceData(activeUid);
-  }, [activeUid, isAuthLoading, isSwitchingAccount, loadAccountWorkspaceData]);
+  }, [activeUid, isSupabaseLoading, isAuthLoading, isSwitchingAccount, supabaseUser, loadAccountWorkspaceData]);
 
   // Automatically roll over Expenses & Income month selection if a new calendar month begins
   // while the app was left open/backgrounded, without disturbing manual selections within the active month.
   useEffect(() => {
-    if (isAuthLoading || isSwitchingAccount) return;
+    if (isSupabaseLoading || isAuthLoading || isSwitchingAccount || !supabaseUser) return;
     const applyRolloverIfNeeded = () => {
       const targetUid = userStorage.getActiveUid();
       const expensesResolution = resolveStoredTabMonth(STORAGE_BASE_EXPENSES_MONTH, targetUid);
@@ -548,12 +586,12 @@ const AppContent: React.FC = () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.clearInterval(intervalId);
     };
-  }, [activeUid, isAuthLoading, isSwitchingAccount]);
+  }, [activeUid, isSupabaseLoading, isAuthLoading, isSwitchingAccount, supabaseUser]);
 
   // Automatically normalize, materialize due recurring Expenses & Incomes, and sync notifications
   // Strictly independent of UI-selected month navigation (`currentMonth`): uses actual current date/time only.
   useEffect(() => {
-    if (isAuthLoading || isSwitchingAccount) return;
+    if (isSupabaseLoading || isAuthLoading || isSwitchingAccount || !supabaseUser) return;
     const { updatedMonthlyData: migratedMonthly, migratedCount } =
       normalizeMonthlyDataConsistency(monthlyDataRef.current);
     const { updatedMonthlyData, generatedCount } =
@@ -580,15 +618,17 @@ const AppContent: React.FC = () => {
     }
   }, [
     monthlyData,
+    isSupabaseLoading,
     isAuthLoading,
     isSwitchingAccount,
+    supabaseUser,
     saveMonthlyToStorage,
     triggerAutoSync,
   ]);
 
   // Reconcile recurring generation + notifications when Savings Goals change, window regains focus, or date rolls over
   useEffect(() => {
-    if (isAuthLoading || isSwitchingAccount) return;
+    if (isSupabaseLoading || isAuthLoading || isSwitchingAccount || !supabaseUser) return;
     const syncGoalAndTimeNotifications = () => {
       const uid = userStorage.getActiveUid();
       const { updatedMonthlyData: migratedMonthly, migratedCount } =
@@ -630,11 +670,11 @@ const AppContent: React.FC = () => {
       window.removeEventListener("focus", syncGoalAndTimeNotifications);
       window.clearInterval(timer);
     };
-  }, [activeUid, isAuthLoading, isSwitchingAccount, saveMonthlyToStorage, triggerAutoSync]);
+  }, [activeUid, isSupabaseLoading, isAuthLoading, isSwitchingAccount, supabaseUser, saveMonthlyToStorage, triggerAutoSync]);
 
   // Emit backup/restore notification ONLY when triggered manually by the user (never for auto background sync)
   useEffect(() => {
-    if (isAuthLoading || isSwitchingAccount) return;
+    if (isSupabaseLoading || isAuthLoading || isSwitchingAccount || !supabaseUser) return;
     const handleManualBackupEvent = (ev: Event) => {
       const detail = (ev as CustomEvent<{ action?: ManualBackupAction; timestamp?: string }>)?.detail;
       const action: ManualBackupAction =
@@ -656,7 +696,7 @@ const AppContent: React.FC = () => {
     return () => {
       window.removeEventListener(MANUAL_BACKUP_NOTIFICATION_EVENT, handleManualBackupEvent);
     };
-  }, [activeUid, isAuthLoading, isSwitchingAccount]);
+  }, [activeUid, isSupabaseLoading, isAuthLoading, isSwitchingAccount, supabaseUser]);
 
   const saveSavingsToStorage = useCallback(
     (updated: IncomeItem[], explicitUid?: string) => {
@@ -1569,28 +1609,25 @@ const AppContent: React.FC = () => {
       ? incomeSelectedMonth
       : defaultCurrentMonth;
 
-  if (!minSplashElapsed || isAuthLoading || isSwitchingAccount) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 px-6 transition-colors relative overflow-hidden">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(99,102,241,0.12),transparent_60%)] dark:bg-[radial-gradient(circle_at_50%_40%,rgba(99,102,241,0.18),transparent_60%)]"
-        />
-        <BrandSplashLockup
-          statusMessage={
-            <div className="flex items-center gap-2 pt-1 text-slate-500 dark:text-slate-400 font-medium text-xs">
-              <Loader2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 animate-spin shrink-0" />
-              <span>
-                {isSwitchingAccount
-                  ? t("header.switchingProfile")
-                  : t("header.loadingFinances")}
-              </span>
-            </div>
-          }
-        />
-      </div>
-    );
-  }
+  const handleLogout = useCallback(async () => {
+    setUserMenuOpen(false);
+    setIsProfileModalOpen(false);
+    setIsMobileMoreOpen(false);
+    setIsGlobalRestoreModalOpen(false);
+    setPendingRecordTarget(null);
+    setPendingInventoryFilter(null);
+    setCalendarInitialDate(null);
+    setActiveTab("dashboard");
+    monthlyDataRef.current = {};
+    setMonthlyData({});
+    globalSavingsRef.current = [];
+    setGlobalSavings([]);
+    const emptyNotifs = createEmptyNotificationsState();
+    notificationsStoreRef.current = emptyNotifs;
+    setNotificationsStore(emptyNotifs);
+    setWorkspaceRevision((prev) => prev + 1);
+    await logoutSupabase();
+  }, [logoutSupabase]);
 
   const handleShareApp = async () => {
     const shareUrl = APP_PRODUCTION_URL;
@@ -1618,19 +1655,82 @@ const AppContent: React.FC = () => {
     }
   };
 
+  if (!minSplashElapsed || isSupabaseLoading || isAuthLoading || isSwitchingAccount) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 px-6 transition-colors relative overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_40%,rgba(99,102,241,0.12),transparent_60%)] dark:bg-[radial-gradient(circle_at_50%_40%,rgba(99,102,241,0.18),transparent_60%)]"
+        />
+        <BrandSplashLockup
+          statusMessage={
+            <div className="flex items-center gap-2 pt-1 text-slate-500 dark:text-slate-400 font-medium text-xs">
+              <Loader2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 animate-spin shrink-0" />
+              <span>
+                {isSwitchingAccount
+                  ? t("header.switchingProfile")
+                  : t("header.loadingFinances")}
+              </span>
+            </div>
+          }
+        />
+      </div>
+    );
+  }
+
+  // Strict Authentication Gate: do not render protected financial screens until authenticated
+  if (!supabaseUser) {
+    return (
+      <>
+        <WelcomeAuthScreen
+          onOpenAbout={() => setIsAboutOpen(true)}
+          onOpenSupport={() => setIsSupportOpen(true)}
+          onShare={handleShareApp}
+          shareCopied={shareCopied}
+        />
+        <AboutModal
+          isOpen={isAboutOpen}
+          onClose={() => setIsAboutOpen(false)}
+          onOpenSupport={() => {
+            setIsAboutOpen(false);
+            setIsSupportOpen(true);
+          }}
+        />
+        <SupportModal
+          isOpen={isSupportOpen}
+          onClose={() => setIsSupportOpen(false)}
+        />
+        <AuthModal />
+        <PasswordRecoveryModal />
+      </>
+    );
+  }
+
+  const accountDisplayName =
+    supabaseProfile?.display_name ||
+    supabaseUser.user_metadata?.display_name ||
+    supabaseUser.user_metadata?.full_name ||
+    displayUser?.displayName ||
+    supabaseProfile?.email ||
+    supabaseUser.email ||
+    "User";
+  const accountEmail = supabaseProfile?.email || supabaseUser.email || "";
+  const accountInitial =
+    (accountDisplayName || accountEmail || "U").trim().charAt(0).toUpperCase() || "U";
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
       <header className="bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-50 shadow-xs backdrop-blur-md transition-colors">
         <div className="max-w-6xl mx-auto header-safe-x">
           {/* Row 1: Brand Logo, Active Month & Controls */}
           <div className="flex justify-between items-center h-14 sm:h-15 gap-1.5 sm:gap-2 border-b border-slate-100 dark:border-slate-800/80">
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink min-w-0">
               <button
                 type="button"
                 onClick={handleHeaderHomeClick}
                 aria-label={`${APP_NAME} — ${t("nav.dashboard")}`}
                 title={t("nav.dashboard")}
-                className="inline-flex items-center text-left rounded-xl py-1 pr-1.5 -ml-1 pl-1 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 active:scale-[0.98] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70 shrink-0 min-w-0"
+                className="inline-flex items-center text-left rounded-xl py-1 pr-1 -ml-1 pl-1 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 active:scale-[0.98] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70 shrink min-w-0 max-w-full"
               >
                 <BrandHeaderLockup />
               </button>
@@ -1640,41 +1740,130 @@ const AppContent: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-              {/* Supabase Account / Sign In Trigger */}
-              {supabaseUser ? (
+              {/* Compact Account Icon Entry Point (Avatar or Initial) */}
+              <div ref={userMenuRef} className="relative shrink-0">
                 <button
                   type="button"
-                  onClick={() => handleSelectTab("settings")}
-                  title={supabaseProfile?.email || supabaseUser.email || t("nav.settings")}
-                  className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/60 text-xs font-semibold text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  onClick={() => setUserMenuOpen((prev) => !prev)}
+                  aria-haspopup="menu"
+                  aria-expanded={userMenuOpen}
+                  aria-label={t("auth.accountIconAria")}
+                  title={accountDisplayName}
+                  className={`h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 overflow-hidden ${
+                    userMenuOpen
+                      ? "ring-2 ring-indigo-500/70 border-indigo-400 dark:border-indigo-500"
+                      : "border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-600"
+                  } ${
+                    displayUser?.photoURL
+                      ? "bg-slate-100 dark:bg-slate-800"
+                      : "bg-indigo-600 text-white"
+                  }`}
                 >
-                  <UserCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="hidden sm:inline text-[11px] max-w-[80px] truncate">
-                    {(
-                      supabaseProfile?.display_name ||
-                      supabaseUser.user_metadata?.display_name ||
-                      supabaseUser.email ||
-                      ""
-                    ).split(/[\s@]/)[0]}
-                  </span>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">
-                    {supabasePlanState.effectivePlan}
-                  </span>
+                  {displayUser?.photoURL ? (
+                    <img
+                      src={displayUser.photoURL}
+                      alt={accountDisplayName}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <span className="text-xs sm:text-sm font-extrabold leading-none select-none">
+                      {accountInitial}
+                    </span>
+                  )}
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => openAuthModal("login")}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 shadow-2xs"
-                >
-                  <LogIn className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t("auth.headerSignInBtn")}</span>
-                </button>
-              )}
 
-              {/* Google Drive Sync Status Chip (Unified under primary Google identity; unavailable indicator for email-only) */}
+                {userMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label={t("auth.accountIconAria")}
+                    className="fixed left-3 right-3 top-[58px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-64 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl py-2 z-[70] animate-in fade-in zoom-in-95 duration-150"
+                  >
+                    {/* Account Identity Summary */}
+                    <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
+                      {displayUser?.photoURL ? (
+                        <img
+                          src={displayUser.photoURL}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-full bg-indigo-600 text-white font-extrabold text-sm flex items-center justify-center shrink-0">
+                          {accountInitial}
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                          {accountDisplayName}
+                        </div>
+                        {accountEmail && (
+                          <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                            {accountEmail}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Account Menu Actions: Profile, Subscription, Logout */}
+                    <div className="py-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setUserMenuOpen(false);
+                          setIsProfileModalOpen(true);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
+                      >
+                        <UserCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <span className="truncate">{t("auth.profileMenu")}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          handleSelectTab("settings");
+                          setUserMenuOpen(false);
+                        }}
+                        className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
+                      >
+                        <Crown className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        <span className="truncate">{t("auth.subscriptionMenu")}</span>
+                      </button>
+                    </div>
+
+                    <div className="border-t border-slate-100 dark:border-slate-800 pt-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={isLoggingOutMenu}
+                        onClick={async () => {
+                          setIsLoggingOutMenu(true);
+                          try {
+                            await handleLogout();
+                          } finally {
+                            setIsLoggingOutMenu(false);
+                          }
+                        }}
+                        className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50/70 dark:hover:bg-rose-950/40 transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        {isLoggingOutMenu ? (
+                          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        ) : (
+                          <LogOut className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>{t("auth.logoutBtn")}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Compact Cloud Sync Status Trigger (No duplicate avatar) */}
               {isCloudSyncAvailable && displayUser ? (
-                <div className="flex items-center gap-1 sm:gap-1.5">
+                <div className="flex items-center gap-1 shrink-0">
                   {driveSessionStatus === "needs_reauth" &&
                     autoBackupEnabled &&
                     isOnline &&
@@ -1685,35 +1874,24 @@ const AppContent: React.FC = () => {
                           reconnectGoogleDrive().catch(() => setActiveTab("backup"));
                         }}
                         title={t("header.unsyncedTooltip")}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-[11px] font-semibold text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 transition-colors cursor-pointer"
+                        className="hidden sm:inline-flex items-center gap-1 h-9 px-2.5 rounded-full bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-[11px] font-semibold text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 transition-colors cursor-pointer"
                       >
                         <UploadCloud className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-                        <span className="hidden sm:inline">{t("header.syncBtn")}</span>
+                        <span>{t("header.syncBtn")}</span>
                       </button>
                     )}
                   <button
                     type="button"
                     onClick={() => setActiveTab("backup")}
                     title={`Google Drive: ${displayUser.email || t("header.connectedLabel")}`}
-                    className="flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer border border-slate-200 dark:border-slate-700"
+                    className="relative h-8 w-8 sm:h-9 sm:w-auto inline-flex items-center justify-center gap-1.5 sm:px-2.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer border border-slate-200 dark:border-slate-700 shrink-0"
                   >
-                    {displayUser.photoURL ? (
-                      <img
-                        src={displayUser.photoURL}
-                        alt="Google Profile"
-                        referrerPolicy="no-referrer"
-                        className="w-4 h-4 rounded-full object-cover"
-                      />
-                    ) : (
-                      <Cloud className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                    )}
-                    <span className="hidden lg:inline font-semibold text-[11px] max-w-[80px] truncate">
-                      {displayUser.displayName
-                        ? displayUser.displayName.split(" ")[0]
-                        : "Drive"}
+                    <Cloud className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    <span className="hidden lg:inline font-semibold text-[11px]">
+                      Drive
                     </span>
                     <span
-                      className={`w-2 h-2 rounded-full ${
+                      className={`w-2 h-2 rounded-full shrink-0 ${
                         !isOnline
                           ? "bg-amber-400"
                           : isRestoringDriveSession || syncStatus === "syncing"
@@ -1724,8 +1902,6 @@ const AppContent: React.FC = () => {
                           ? "bg-amber-400"
                           : syncStatus === "failed"
                           ? "bg-rose-500"
-                          : hasDriveAccessToken || driveSessionStatus === "standby"
-                          ? "bg-emerald-500"
                           : "bg-emerald-500"
                       }`}
                       title={
@@ -1750,17 +1926,18 @@ const AppContent: React.FC = () => {
                     />
                   </button>
                 </div>
-              ) : cloudAuthMethod === "email" && supabaseUser ? (
+              ) : (isSupabaseCloudActive || cloudAuthMethod === "email") && supabaseUser ? (
                 <button
                   type="button"
                   onClick={() => setActiveTab("backup")}
-                  title={t("backup.googleCard.syncUnavailableTitle")}
-                  className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/50 dark:hover:bg-amber-900/60 text-xs font-medium text-amber-800 dark:text-amber-200 transition-colors cursor-pointer border border-amber-200 dark:border-amber-800 whitespace-nowrap shrink-0"
+                  title={t("header.cloudActiveTooltip")}
+                  className="h-8 w-8 sm:h-9 sm:w-auto inline-flex items-center justify-center gap-1.5 sm:px-2.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer border border-slate-200 dark:border-slate-700 whitespace-nowrap shrink-0"
                 >
-                  <Cloud className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span className="hidden lg:inline text-[11px] font-semibold">
-                    {t("header.syncOffShort")}
+                    {t("header.cloudShort")}
                   </span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                 </button>
               ) : null}
 
@@ -2387,6 +2564,14 @@ const AppContent: React.FC = () => {
           setIsGlobalRestoreModalOpen(false);
           handleDataRestored();
         }}
+      />
+
+      {/* Dedicated Account Profile Modal */}
+      <ProfileModal
+        isOpen={isProfileModalOpen}
+        onClose={() => setIsProfileModalOpen(false)}
+        onOpenSubscription={() => handleSelectTab("settings")}
+        onLogout={handleLogout}
       />
 
       {/* Supabase Account Auth & Password Recovery Modals */}
