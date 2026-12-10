@@ -1610,6 +1610,7 @@ export function markRecurrenceDismissed(
   // Keep latest 500 tombstones to avoid unbounded growth
   const pruned = Array.from(existing).slice(-500);
   userStorage.setJSON(STORAGE_BASE_RECURRENCE_DISMISSED, pruned);
+  userStorage.markLocalModified();
 }
 
 function toYyyyMmDd(date: Date): string {

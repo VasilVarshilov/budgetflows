@@ -83,11 +83,13 @@ export function markElectricityExpenseDeletedFromHistory(expenseId: string): voi
   if (!expenseId) return;
   try {
     const ids = getDeletedElectricityExpenseIds();
+    if (ids.has(expenseId)) return;
     ids.add(expenseId);
     userStorage.setItem(
       STORAGE_BASE_ELECTRICITY_DELETED_EXPENSES,
       JSON.stringify(Array.from(ids))
     );
+    userStorage.markLocalModified();
   } catch {
     // ignore
   }
@@ -103,6 +105,7 @@ export function unmarkElectricityExpenseDeletedFromHistory(expenseId: string): v
       STORAGE_BASE_ELECTRICITY_DELETED_EXPENSES,
       JSON.stringify(Array.from(ids))
     );
+    userStorage.markLocalModified();
   } catch {
     // ignore
   }

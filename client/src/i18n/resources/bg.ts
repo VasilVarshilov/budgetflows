@@ -2454,6 +2454,13 @@ export const bg = {
       driveConnectProtectionDesc: "Свържете Google Drive за допълнителна защита с архив.",
       connectGoogleDriveBtn: "Свържи Google Drive",
       driveBackupActiveStatus: "✅ Архивът в Google Drive е активен",
+      syncingStatus: "🔄 Синхронизиране...",
+      offlineStatus: "📡 Офлайн (Локален кеш)",
+      errorStatus: "⚠ Отложена синхронизация",
+      lastCloudSyncLabel: "Последна синхронизация:",
+      recordsSyncedLabel: "Синхронизирани записи:",
+      pendingChangesHint: "чакащи",
+      syncNowBtn: "Синхронизирай сега",
     },
   },
   ocr: {

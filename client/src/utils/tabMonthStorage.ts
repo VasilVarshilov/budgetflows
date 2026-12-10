@@ -153,5 +153,6 @@ export function saveSelectedTabMonth(
     lastViewedMonth: formatYearMonthTag(now),
   };
   userStorage.setJSON(baseKey, state, specificUid);
+  userStorage.markLocalModified(specificUid);
   return state;
 }

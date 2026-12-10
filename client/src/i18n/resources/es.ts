@@ -2503,6 +2503,13 @@ export const es: TranslationShape<TranslationSchema> = {
       driveConnectProtectionDesc: "Conecta Google Drive para obtener protección adicional con copia de seguridad.",
       connectGoogleDriveBtn: "Conectar Google Drive",
       driveBackupActiveStatus: "✅ Copia de seguridad en Google Drive activa",
+      syncingStatus: "🔄 Sincronizando...",
+      offlineStatus: "📡 Sin conexión (Caché local)",
+      errorStatus: "⚠ Sincronización pendiente",
+      lastCloudSyncLabel: "Última sincronización:",
+      recordsSyncedLabel: "Registros sincronizados:",
+      pendingChangesHint: "pendientes",
+      syncNowBtn: "Sincronizar ahora",
     },
   },
   ocr: {

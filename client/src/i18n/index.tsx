@@ -60,6 +60,30 @@ const I18nContext =
   (i18nContextStore[I18N_CONTEXT_SYMBOL] =
     createContext<I18nContextValue | null>(null));
 
+import { PREFERENCES_HYDRATED_EVENT } from "@/utils/themeContext";
+import { STORAGE_BASE_SETTINGS, userStorage } from "@/utils/userStorage";
+
+function syncLanguageToAccountSettings(nextLang: SupportedLanguage): void {
+  const uid = userStorage.getActiveUid();
+  if (!uid || uid === "guest") return;
+  try {
+    const current = userStorage.getJSON<Record<string, unknown>>(
+      STORAGE_BASE_SETTINGS,
+      {},
+      uid
+    );
+    if (current?.language === nextLang) return;
+    userStorage.setJSON(
+      STORAGE_BASE_SETTINGS,
+      { ...current, language: nextLang },
+      uid
+    );
+    userStorage.markLocalModified(uid);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
@@ -77,14 +101,26 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({
         setLanguageState(e.newValue);
       }
     };
+    const handleHydrated = (ev: Event) => {
+      const nextLang = (ev as CustomEvent<{ language?: string }>)?.detail?.language;
+      if (isSupportedLanguage(nextLang)) {
+        setStoredLanguage(nextLang);
+        setLanguageState(nextLang);
+      }
+    };
     window.addEventListener("storage", handleStorage);
-    return () => window.removeEventListener("storage", handleStorage);
+    window.addEventListener(PREFERENCES_HYDRATED_EVENT, handleHydrated);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener(PREFERENCES_HYDRATED_EVENT, handleHydrated);
+    };
   }, []);
 
   const setLanguage = useCallback((nextLang: SupportedLanguage) => {
     if (!isSupportedLanguage(nextLang)) return;
     setStoredLanguage(nextLang);
     setLanguageState(nextLang);
+    syncLanguageToAccountSettings(nextLang);
   }, []);
 
   const t = useCallback(

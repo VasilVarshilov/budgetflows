@@ -392,6 +392,8 @@ const AppContent: React.FC = () => {
   const {
     triggerAutoSync,
     syncStatus,
+    supabaseSyncStatus,
+    supabaseLastSyncTime,
     user,
     storedProfile,
     activeUid,
@@ -688,7 +690,7 @@ const AppContent: React.FC = () => {
       );
       if (res.changed) {
         notificationsStoreRef.current = res.nextState;
-        saveNotificationsStore(res.nextState, uid);
+        saveNotificationsStore(res.nextState, uid, { markDirty: true });
         setNotificationsStore(res.nextState);
       }
     };
@@ -1208,7 +1210,7 @@ const AppContent: React.FC = () => {
       const uid = userStorage.getActiveUid();
       const next = updater(notificationsStoreRef.current);
       notificationsStoreRef.current = next;
-      saveNotificationsStore(next, uid);
+      saveNotificationsStore(next, uid, { markDirty: true });
       setNotificationsStore(next);
     },
     []
@@ -1930,14 +1932,34 @@ const AppContent: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveTab("backup")}
-                  title={t("header.cloudActiveTooltip")}
+                  title={
+                    !isOnline || supabaseSyncStatus === "offline"
+                      ? t("header.cloudOfflineShort")
+                      : supabaseSyncStatus === "syncing"
+                      ? t("header.cloudSyncingShort")
+                      : supabaseSyncStatus === "error"
+                      ? t("header.cloudError")
+                      : supabaseLastSyncTime
+                      ? `${t("header.cloudActiveTooltip")} (${new Date(supabaseLastSyncTime).toLocaleTimeString()})`
+                      : t("header.cloudActiveTooltip")
+                  }
                   className="h-8 w-8 sm:h-9 sm:w-auto inline-flex items-center justify-center gap-1.5 sm:px-2.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer border border-slate-200 dark:border-slate-700 whitespace-nowrap shrink-0"
                 >
                   <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span className="hidden lg:inline text-[11px] font-semibold">
                     {t("header.cloudShort")}
                   </span>
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      !isOnline || supabaseSyncStatus === "offline"
+                        ? "bg-amber-400"
+                        : supabaseSyncStatus === "syncing"
+                        ? "bg-blue-500 animate-pulse"
+                        : supabaseSyncStatus === "error"
+                        ? "bg-rose-500"
+                        : "bg-emerald-500"
+                    }`}
+                  />
                 </button>
               ) : null}
 

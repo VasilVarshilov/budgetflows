@@ -1,4 +1,6 @@
-import { userStorage } from "@/utils/userStorage";
+import { STORAGE_BASE_DASHBOARD_CARD_ORDER, userStorage } from "@/utils/userStorage";
+
+export const DASHBOARD_PREFS_UPDATED_EVENT = "budgetflows:dashboard-prefs-updated";
 
 export type DashboardCardId =
   | "overview"
@@ -79,8 +81,6 @@ export const DEFAULT_DASHBOARD_CARD_ORDER: DashboardCardId[] = [
   "ai-insights",
 ];
 
-const STORAGE_BASE_CARD_ORDER = "DashboardCardOrder";
-
 export function isDashboardCardId(value: unknown): value is DashboardCardId {
   return (
     typeof value === "string" &&
@@ -109,16 +109,26 @@ export function normalizeDashboardCardOrder(raw: unknown): DashboardCardId[] {
   return valid;
 }
 
-export function loadDashboardCardOrder(): DashboardCardId[] {
+export function loadDashboardCardOrder(specificUid?: string): DashboardCardId[] {
   const saved = userStorage.getJSON<unknown>(
-    STORAGE_BASE_CARD_ORDER,
-    DEFAULT_DASHBOARD_CARD_ORDER
+    STORAGE_BASE_DASHBOARD_CARD_ORDER,
+    DEFAULT_DASHBOARD_CARD_ORDER,
+    specificUid
   );
   return normalizeDashboardCardOrder(saved);
 }
 
-export function saveDashboardCardOrder(order: DashboardCardId[]): DashboardCardId[] {
+export function saveDashboardCardOrder(
+  order: DashboardCardId[],
+  options?: { markDirty?: boolean; emitEvent?: boolean; specificUid?: string }
+): DashboardCardId[] {
   const normalized = normalizeDashboardCardOrder(order);
-  userStorage.setJSON(STORAGE_BASE_CARD_ORDER, normalized);
+  userStorage.setJSON(STORAGE_BASE_DASHBOARD_CARD_ORDER, normalized, options?.specificUid);
+  if (options?.markDirty !== false) {
+    userStorage.markLocalModified(options?.specificUid);
+  }
+  if (options?.emitEvent !== false && typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(DASHBOARD_PREFS_UPDATED_EVENT));
+  }
   return normalized;
 }

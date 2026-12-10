@@ -166,7 +166,8 @@ export function loadNotificationsStore(uid?: string): NotificationsStoreState {
 
 export function saveNotificationsStore(
   state: NotificationsStoreState,
-  uid?: string
+  uid?: string,
+  options?: { markDirty?: boolean }
 ): NotificationsStoreState {
   const sanitized: NotificationsStoreState = {
     notifications: capHistorySize(state.notifications),
@@ -174,6 +175,9 @@ export function saveNotificationsStore(
   };
 
   userStorage.setJSON(STORAGE_BASE_NOTIFICATIONS, sanitized, uid);
+  if (options?.markDirty) {
+    userStorage.markLocalModified(uid);
+  }
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent(NOTIFICATIONS_UPDATED_EVENT));

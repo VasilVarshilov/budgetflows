@@ -65,6 +65,12 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
     localUpdatedAt,
     cloudUpdatedAt,
     lastSyncError,
+    supabaseSyncStatus,
+    supabaseLastSyncTime,
+    supabaseRecordsSynced,
+    supabaseSyncError,
+    hasPendingSupabaseSync,
+    syncSupabaseNow,
     cloudBackupInfo,
     isLoadingCloudInfo,
     syncConflict,
@@ -79,6 +85,7 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
   } = useCloudSync();
 
   const [isResolvingConflict, setIsResolvingConflict] = useState(false);
+  const [isSyncingSupabase, setIsSyncingSupabase] = useState(false);
 
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isBackingUp, setIsBackingUp] = useState(false);
@@ -547,28 +554,96 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
 
       {/* Primary Layer: Supabase Cloud Storage (Active for ALL Authenticated Users) */}
       {isSupabaseCloudActive && (
-        <div className="rounded-xl p-4 sm:p-5 bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/90 dark:border-emerald-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3 min-w-0">
-            <div className="p-2 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 shrink-0">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-                  {t("backup.cloudStorage.primaryHeading")}
-                </h3>
-                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-900/70 text-emerald-800 dark:text-emerald-200 text-xs font-bold">
-                  {t("backup.cloudStorage.activeStatus")}
-                </span>
+        <div className="rounded-xl p-4 sm:p-5 bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200/90 dark:border-emerald-800/70 flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="p-2 rounded-lg bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 shrink-0">
+                <ShieldCheck className="w-5 h-5" />
               </div>
-              <p className="text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200">
-                {t("backup.cloudStorage.storedInCloudDesc")}
-              </p>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {t("backup.cloudStorage.multiDeviceHint")}
-              </p>
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                    {t("backup.cloudStorage.primaryHeading")}
+                  </h3>
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-bold ${
+                      !isOnline || supabaseSyncStatus === "offline"
+                        ? "bg-amber-100 dark:bg-amber-900/70 text-amber-800 dark:text-amber-200"
+                        : supabaseSyncStatus === "error"
+                        ? "bg-rose-100 dark:bg-rose-900/70 text-rose-800 dark:text-rose-200"
+                        : supabaseSyncStatus === "syncing"
+                        ? "bg-sky-100 dark:bg-sky-900/70 text-sky-800 dark:text-sky-200"
+                        : "bg-emerald-100 dark:bg-emerald-900/70 text-emerald-800 dark:text-emerald-200"
+                    }`}
+                  >
+                    {!isOnline || supabaseSyncStatus === "offline"
+                      ? t("backup.cloudStorage.offlineStatus")
+                      : supabaseSyncStatus === "syncing"
+                      ? t("backup.cloudStorage.syncingStatus")
+                      : supabaseSyncStatus === "error"
+                      ? t("backup.cloudStorage.errorStatus")
+                      : t("backup.cloudStorage.activeStatus")}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200">
+                  {t("backup.cloudStorage.storedInCloudDesc")}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {t("backup.cloudStorage.multiDeviceHint")}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={async () => {
+                setIsSyncingSupabase(true);
+                try {
+                  await syncSupabaseNow();
+                } finally {
+                  setIsSyncingSupabase(false);
+                }
+              }}
+              disabled={isSyncingSupabase || supabaseSyncStatus === "syncing" || !isOnline}
+              className="shrink-0 min-h-[38px] inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {isSyncingSupabase || supabaseSyncStatus === "syncing" ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>{t("backup.cloudStorage.syncNowBtn")}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-emerald-200/70 dark:border-emerald-800/50 text-xs">
+            <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+              <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="font-medium">{t("backup.cloudStorage.lastCloudSyncLabel")}</span>
+              <span className="font-bold text-slate-900 dark:text-white tabular-nums">
+                {formatIsoDate(supabaseLastSyncTime)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 sm:justify-end text-slate-600 dark:text-slate-300">
+              <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="font-medium">{t("backup.cloudStorage.recordsSyncedLabel")}</span>
+              <span className="font-bold text-slate-900 dark:text-white tabular-nums">
+                {supabaseRecordsSynced}
+              </span>
+              {hasPendingSupabaseSync && (
+                <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  ({t("backup.cloudStorage.pendingChangesHint")})
+                </span>
+              )}
             </div>
           </div>
+
+          {supabaseSyncError && (
+            <div className="text-[11px] text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{supabaseSyncError}</span>
+            </div>
+          )}
         </div>
       )}
 

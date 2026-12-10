@@ -35,6 +35,13 @@ export const STORAGE_BASE_INCOME_MONTH = "IncomeSelectedMonth";
 export const STORAGE_BASE_DEFAULTS_INITIALIZED = "DefaultsInitialized";
 export const STORAGE_BASE_SUBSCRIPTION = "Subscription";
 export const STORAGE_BASE_SUBSCRIPTION_ANALYTICS = "SubscriptionAnalytics";
+export const STORAGE_BASE_DASHBOARD_CARD_ORDER = "DashboardCardOrder";
+export const STORAGE_BASE_SUPABASE_LAST_SYNC = "SupabaseLastSync";
+export const STORAGE_BASE_SUPABASE_PENDING_SYNC = "SupabasePendingSync";
+export const STORAGE_BASE_SUPABASE_PENDING_DOMAINS = "SupabasePendingDomains";
+export const STORAGE_BASE_SUPABASE_RECORDS_COUNT = "SupabaseRecordsSynced";
+export const STORAGE_BASE_SUPABASE_CLOUD_UPDATED_AT = "SupabaseCloudUpdatedAt";
+export const STORAGE_BASE_SUPABASE_MIGRATED_PREFIX = "SupabaseCloudMigrated_";
 export const STORAGE_BASE_PRE_RESTORE_PREFIX = "PreRestore_Backup_";
 
 // Legacy un-namespaced keys for one-time migration ONLY to the guest namespace
@@ -231,11 +238,25 @@ export function setLocalDataUpdatedAt(isoTimestamp: string | null, specificUid?:
 
 export function markLocalDataModified(specificUid?: string, isoTimestamp?: string): string {
   const ts = isoTimestamp || new Date().toISOString();
-  setUserItem(STORAGE_BASE_LOCAL_UPDATED_AT, ts, specificUid);
+  const targetUid = specificUid ? sanitizeUid(specificUid) : activeUid;
+  setUserItem(STORAGE_BASE_LOCAL_UPDATED_AT, ts, targetUid);
+  if (targetUid && targetUid !== "guest") {
+    setUserItem(STORAGE_BASE_SUPABASE_PENDING_SYNC, "true", targetUid);
+  }
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("budgetflows:local-data-updated", { detail: { timestamp: ts } }));
   }
   return ts;
+}
+
+export function clearSupabaseCacheMetadata(specificUid?: string): void {
+  const targetUid = specificUid ? sanitizeUid(specificUid) : activeUid;
+  if (!targetUid || targetUid === "guest") return;
+  removeUserItem(STORAGE_BASE_SUPABASE_PENDING_SYNC, targetUid);
+  removeUserItem(STORAGE_BASE_SUPABASE_PENDING_DOMAINS, targetUid);
+  removeUserItem(STORAGE_BASE_SUPABASE_LAST_SYNC, targetUid);
+  removeUserItem(STORAGE_BASE_SUPABASE_RECORDS_COUNT, targetUid);
+  removeUserItem(STORAGE_BASE_SUPABASE_CLOUD_UPDATED_AT, targetUid);
 }
 
 /**
@@ -413,6 +434,7 @@ export const userStorage = {
   setJSON: setUserJSON,
   isEmpty: isUserStorageEmpty,
   clear: clearUserStorage,
+  clearSupabaseCacheMetadata,
   migrateGuestToUserIfEmpty: migrateGuestStorageToUserIfTargetEmpty,
   savePreRestoreSnapshot,
   purgeLegacySharedKeys,

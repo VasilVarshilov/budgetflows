@@ -2,21 +2,29 @@ import type {
   AppSettings,
   BackupData,
   BudgetConfig,
+  CategoriesStore,
+  ElectricityInputs,
+  ElectricityRecord,
+  ExpenseCategory,
   HomeInventoryItem,
   IncomeItem,
   InventoryMovementRecord,
   MonthlyRecord,
+  NotificationsStoreState,
+  RecurringIncomeTemplate,
   SavingsGoal,
   ShoppingChecklist,
 } from "@/types";
 import type { SupabaseAuthMethod } from "@/utils/supabaseAuthContext";
+import type { StoredTabMonthState } from "@/utils/tabMonthStorage";
+import type { DashboardCardId } from "@/components/dashboard/dashboardCardConfig";
 
 /**
  * Budget Force 365 Storage Architecture Contract
  *
  * Clear separation across 3 independent layers:
- * 1. Local Storage Layer (device cache & offline-safe isolation)
- * 2. Supabase Cloud Layer (Source Of Truth for all authenticated users)
+ * 1. Local Storage Layer (device offline cache & dirty write queue)
+ * 2. Supabase Cloud Layer (Primary Data Store / Source Of Truth for all authenticated users)
  * 3. Google Drive Backup Layer (Optional user-owned backup & recovery layer)
  */
 export const SOURCE_OF_TRUTH = "supabase" as const;
@@ -26,6 +34,14 @@ export type StorageSourceOfTruth = typeof SOURCE_OF_TRUTH;
 export type BackupStorageProvider = typeof OPTIONAL_BACKUP_LAYER;
 
 export type CloudStorageStatus = "active" | "inactive";
+
+export type SupabaseSyncStatus =
+  | "idle"
+  | "syncing"
+  | "synced"
+  | "offline"
+  | "error"
+  | "migrating";
 
 export type GoogleDriveBackupStatus =
   | "active"
@@ -37,21 +53,79 @@ export type GoogleDriveBackupStatus =
 export type DataDomainKey =
   | "expenses"
   | "income"
+  | "recurring_incomes"
+  | "calendar_events"
   | "savings"
+  | "savings_goals"
   | "budgets"
+  | "categories"
   | "inventory"
+  | "inventory_movements"
   | "shopping_lists"
+  | "electricity"
+  | "notifications"
   | "settings";
 
 export const MIGRATABLE_DATA_DOMAINS: readonly DataDomainKey[] = [
   "expenses",
   "income",
+  "recurring_incomes",
+  "calendar_events",
   "savings",
+  "savings_goals",
   "budgets",
+  "categories",
   "inventory",
+  "inventory_movements",
   "shopping_lists",
+  "electricity",
+  "notifications",
   "settings",
 ] as const;
+
+export interface FullWorkspaceSnapshot {
+  monthlyRecords: Record<string, MonthlyRecord>;
+  recurringIncomes: RecurringIncomeTemplate[];
+  dismissedRecurrences: string[];
+  savings: IncomeItem[];
+  savingsGoals: SavingsGoal[];
+  budgets: BudgetConfig[];
+  totalMonthlyBudget: number | null;
+  categories: CategoriesStore;
+  inventoryCategories: ExpenseCategory[];
+  homeInventory: HomeInventoryItem[];
+  inventoryMovements: InventoryMovementRecord[];
+  shoppingChecklists: ShoppingChecklist[];
+  electricityHistory: ElectricityRecord[];
+  electricityLastReadings: ElectricityInputs | null;
+  deletedElectricityExpenseIds: string[];
+  notifications: NotificationsStoreState;
+  settings: AppSettings;
+  dashboardCardOrder: DashboardCardId[];
+  expensesSelectedMonth: StoredTabMonthState | null;
+  incomeSelectedMonth: StoredTabMonthState | null;
+  localUpdatedAt: string | null;
+}
+
+export interface CloudSyncMetadataRecord {
+  userId: string;
+  lastSyncedAt: string | null;
+  lastDeviceId: string | null;
+  schemaVersion: number;
+  recordsSynced: number;
+  migratedFromLocalAt: string | null;
+  domainVersions: Record<string, string>;
+  updatedAt: string | null;
+}
+
+export interface CloudSyncStats {
+  status: SupabaseSyncStatus;
+  lastSyncedAt: string | null;
+  recordsSynced: number;
+  pendingLocalChanges: boolean;
+  lastError: string | null;
+  isMigrating: boolean;
+}
 
 export interface RepositoryReadResult<T> {
   data: T;
@@ -67,7 +141,7 @@ export interface RepositoryWriteResult<T> {
 }
 
 /**
- * Generic repository contract implemented identically across Local and Supabase Cloud layers.
+ * Generic repository contract implemented identically across Local Cache and Supabase Cloud layers.
  */
 export interface IDataDomainRepository<TPayload> {
   readonly domain: DataDomainKey;
@@ -85,15 +159,39 @@ export interface IIncomeRepository
   readonly domain: "income";
 }
 
+export interface IRecurringIncomeRepository
+  extends IDataDomainRepository<RecurringIncomeTemplate[]> {
+  readonly domain: "recurring_incomes";
+}
+
+export interface ICalendarEventsRepository extends IDataDomainRepository<string[]> {
+  readonly domain: "calendar_events";
+}
+
 export interface ISavingsRepository {
   readonly domain: "savings";
   read(userId: string): Promise<RepositoryReadResult<IncomeItem[]>>;
   write(userId: string, payload: IncomeItem[]): Promise<RepositoryWriteResult<IncomeItem[]>>;
   readGoals(userId: string): Promise<RepositoryReadResult<SavingsGoal[]>>;
+  writeGoals(
+    userId: string,
+    payload: SavingsGoal[]
+  ): Promise<RepositoryWriteResult<SavingsGoal[]>>;
 }
 
 export interface IBudgetRepository extends IDataDomainRepository<BudgetConfig[]> {
   readonly domain: "budgets";
+}
+
+export interface ICategoryRepository extends IDataDomainRepository<CategoriesStore> {
+  readonly domain: "categories";
+  readInventoryCategories(
+    userId: string
+  ): Promise<RepositoryReadResult<ExpenseCategory[]>>;
+  writeInventoryCategories(
+    userId: string,
+    payload: ExpenseCategory[]
+  ): Promise<RepositoryWriteResult<ExpenseCategory[]>>;
 }
 
 export interface IInventoryRepository {
@@ -104,11 +202,25 @@ export interface IInventoryRepository {
     payload: HomeInventoryItem[]
   ): Promise<RepositoryWriteResult<HomeInventoryItem[]>>;
   readMovements(userId: string): Promise<RepositoryReadResult<InventoryMovementRecord[]>>;
+  writeMovements(
+    userId: string,
+    payload: InventoryMovementRecord[]
+  ): Promise<RepositoryWriteResult<InventoryMovementRecord[]>>;
 }
 
 export interface IShoppingListRepository
   extends IDataDomainRepository<ShoppingChecklist[]> {
   readonly domain: "shopping_lists";
+}
+
+export interface IElectricityRepository
+  extends IDataDomainRepository<ElectricityRecord[]> {
+  readonly domain: "electricity";
+}
+
+export interface INotificationsRepository
+  extends IDataDomainRepository<NotificationsStoreState> {
+  readonly domain: "notifications";
 }
 
 export interface ISettingsRepository extends IDataDomainRepository<AppSettings> {
@@ -118,16 +230,28 @@ export interface ISettingsRepository extends IDataDomainRepository<AppSettings> 
 export interface IBudgetForceRepositories {
   expenses: IExpenseRepository;
   income: IIncomeRepository;
+  recurringIncomes: IRecurringIncomeRepository;
+  calendarEvents: ICalendarEventsRepository;
   savings: ISavingsRepository;
   budgets: IBudgetRepository;
+  categories: ICategoryRepository;
   inventory: IInventoryRepository;
   shoppingLists: IShoppingListRepository;
+  electricity: IElectricityRepository;
+  notifications: INotificationsRepository;
   settings: ISettingsRepository;
 }
 
 /**
+ * Prepared contract for future Supabase Realtime subscriptions (intentionally inactive in this phase).
+ */
+export interface IFutureRealtimeSyncAdapter {
+  readonly enabled: false;
+  subscribeUserData(userId: string, onRemoteChange: () => void): () => void;
+}
+
+/**
  * Multi-device synchronization envelope contract (`Phone -> Supabase -> Laptop`).
- * Prepared for Phase-2 cloud persistence & cross-device hydration without performing full migration yet.
  */
 export interface DeviceSyncDescriptor {
   deviceId: string;
@@ -177,7 +301,7 @@ export interface StorageArchitectureCapabilities {
 }
 
 /**
- * Layer 1: Local Storage Layer
+ * Layer 1: Local Storage Layer (Offline Cache)
  */
 export interface ILocalStorageLayer {
   readonly layerName: "local_storage";
@@ -185,6 +309,12 @@ export interface ILocalStorageLayer {
   setActiveUid(uid: string | null | undefined): string;
   getUpdatedAt(uid?: string): string | null;
   isEmpty(uid?: string): boolean;
+  readWorkspaceSnapshot(uid?: string): FullWorkspaceSnapshot;
+  writeWorkspaceSnapshot(
+    snapshot: FullWorkspaceSnapshot,
+    uid?: string,
+    options?: { markDirty?: boolean; emitEvents?: boolean }
+  ): void;
   exportLocalSnapshot(owner?: { uid?: string | null; email?: string | null }): BackupData;
   getRepositories(uid?: string): IBudgetForceRepositories;
 }

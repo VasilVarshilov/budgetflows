@@ -2453,6 +2453,13 @@ export const en: TranslationShape<TranslationSchema> = {
       driveConnectProtectionDesc: "Connect Google Drive for additional backup protection.",
       connectGoogleDriveBtn: "Connect Google Drive",
       driveBackupActiveStatus: "✅ Google Drive Backup Active",
+      syncingStatus: "🔄 Syncing...",
+      offlineStatus: "📡 Offline (Local Cache)",
+      errorStatus: "⚠ Sync Deferred",
+      lastCloudSyncLabel: "Last Sync:",
+      recordsSyncedLabel: "Records Synced:",
+      pendingChangesHint: "pending",
+      syncNowBtn: "Sync Now",
     },
   },
   ocr: {

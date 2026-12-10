@@ -53,14 +53,21 @@ import {
   STORAGE_BASE_DRIVE_CONNECTED,
   STORAGE_BASE_PENDING_SYNC,
   STORAGE_BASE_DISMISSED_RESTORE_PROMPT,
+  STORAGE_BASE_SUPABASE_LAST_SYNC,
+  STORAGE_BASE_SUPABASE_PENDING_SYNC,
+  STORAGE_BASE_SUPABASE_RECORDS_COUNT,
 } from "./userStorage";
 import { BackupData } from "@/types";
 import { t } from "@/i18n/helpers";
+import { getSupabaseClientAsync } from "./supabaseClient";
 import {
+  reconcileSupabaseCloudWorkspace,
   resolveStorageCapabilities,
   SOURCE_OF_TRUTH,
   type StorageArchitectureCapabilities,
   type StorageSourceOfTruth,
+  type SupabaseSyncResult,
+  type SupabaseSyncStatus,
 } from "@/storage";
 
 export type SyncStatus = "idle" | "syncing" | "synced" | "failed" | "offline";
@@ -392,6 +399,12 @@ interface CloudSyncContextType {
   localUpdatedAt: string | null;
   cloudUpdatedAt: string | null;
   lastSyncError: string | null;
+  supabaseSyncStatus: SupabaseSyncStatus;
+  supabaseLastSyncTime: string | null;
+  supabaseRecordsSynced: number;
+  supabaseSyncError: string | null;
+  hasPendingSupabaseSync: boolean;
+  syncSupabaseNow: () => Promise<SupabaseSyncResult>;
   cloudBackupInfo: DriveFileInfo | null;
   isLoadingCloudInfo: boolean;
   pendingRestoreOffer: PendingRestoreOffer | null;
@@ -475,6 +488,11 @@ export const CloudSyncProvider: React.FC<{
   const [lastSyncTime, setLastSyncTime] = useState<string | null>(null);
   const [localUpdatedAt, setLocalUpdatedAt] = useState<string | null>(null);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [supabaseSyncStatus, setSupabaseSyncStatus] = useState<SupabaseSyncStatus>("idle");
+  const [supabaseLastSyncTime, setSupabaseLastSyncTime] = useState<string | null>(null);
+  const [supabaseRecordsSynced, setSupabaseRecordsSynced] = useState<number>(0);
+  const [supabaseSyncError, setSupabaseSyncError] = useState<string | null>(null);
+  const [hasPendingSupabaseSync, setHasPendingSupabaseSync] = useState<boolean>(false);
   const [cloudBackupInfo, setCloudBackupInfo] = useState<DriveFileInfo | null>(
     null
   );
@@ -486,12 +504,17 @@ export const CloudSyncProvider: React.FC<{
   );
 
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const supabaseDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasPendingSyncRef = useRef<boolean>(false);
   const authUidRef = useRef<string>("guest");
+  const supabaseUserIdRef = useRef<string | null>(null);
   const userRef = useRef<CloudSyncUser | null>(null);
   const primaryEmailRef = useRef<string | null>(null);
   const isCloudSyncAvailableRef = useRef<boolean>(false);
+  const isSupabaseCloudActiveRef = useRef<boolean>(false);
+  const isSupabaseSyncInFlightRef = useRef<boolean>(false);
+  const queuedSupabaseResyncRef = useRef<boolean>(false);
   const supabaseProviderTokenRef = useRef<string | null>(supabaseProviderToken);
   supabaseProviderTokenRef.current = supabaseProviderToken;
   const rejectedProviderTokenRef = useRef<string | null>(null);
@@ -500,6 +523,16 @@ export const CloudSyncProvider: React.FC<{
   const isApplyingRestoreRef = useRef<boolean>(false);
   const isBackupInFlightRef = useRef<boolean>(false);
   const triggerAutoSyncRef = useRef<() => void>(() => {});
+  const triggerSupabaseAutoSyncRef = useRef<() => void>(() => {});
+  const executeSupabaseSyncRef = useRef<
+    (options?: { forcePush?: boolean }) => Promise<SupabaseSyncResult>
+  >(async () => ({
+    success: false,
+    status: "idle",
+    action: "already_in_sync",
+    lastSyncedAt: null,
+    recordsSynced: 0,
+  }));
   const executeBackupRef = useRef<
     (isAutomatic?: boolean, allowOverwriteConflict?: boolean) => Promise<{ success: boolean; message: string }>
   >(async () => ({ success: false, message: "" }));
@@ -519,7 +552,12 @@ export const CloudSyncProvider: React.FC<{
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
+    if (supabaseDebounceTimerRef.current) {
+      clearTimeout(supabaseDebounceTimerRef.current);
+      supabaseDebounceTimerRef.current = null;
+    }
     hasPendingSyncRef.current = false;
+    queuedSupabaseResyncRef.current = false;
   }, []);
 
   const clearRefreshTimer = useCallback(() => {
@@ -540,6 +578,19 @@ export const CloudSyncProvider: React.FC<{
 
     const localTs = userStorage.getLocalUpdatedAt(uid);
     setLocalUpdatedAt(localTs);
+
+    if (uid && uid !== "guest") {
+      const sbLast = userStorage.getItem(STORAGE_BASE_SUPABASE_LAST_SYNC, uid);
+      const sbCount = Number(userStorage.getItem(STORAGE_BASE_SUPABASE_RECORDS_COUNT, uid) || 0);
+      const sbPending = userStorage.getItem(STORAGE_BASE_SUPABASE_PENDING_SYNC, uid) === "true";
+      setSupabaseLastSyncTime(sbLast);
+      setSupabaseRecordsSynced(Number.isFinite(sbCount) ? sbCount : 0);
+      setHasPendingSupabaseSync(sbPending);
+    } else {
+      setSupabaseLastSyncTime(null);
+      setSupabaseRecordsSynced(0);
+      setHasPendingSupabaseSync(false);
+    }
 
     const cachedInfo =
       uid && uid !== "guest"
@@ -571,8 +622,160 @@ export const CloudSyncProvider: React.FC<{
     setLocalUpdatedAt(userStorage.getLocalUpdatedAt(uid));
   }, []);
 
+  const executeSupabaseSync = useCallback(
+    async (options?: { forcePush?: boolean }): Promise<SupabaseSyncResult> => {
+      const cloudUid = supabaseUserIdRef.current;
+      const cacheUid = authUidRef.current;
+      if (!isSupabaseCloudActiveRef.current || !cloudUid || !cacheUid || cacheUid === "guest") {
+        return {
+          success: false,
+          status: "idle",
+          action: "already_in_sync",
+          lastSyncedAt: null,
+          recordsSynced: 0,
+        };
+      }
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setSupabaseSyncStatus("offline");
+        setHasPendingSupabaseSync(
+          userStorage.getItem(STORAGE_BASE_SUPABASE_PENDING_SYNC, cacheUid) === "true"
+        );
+        return {
+          success: false,
+          status: "offline",
+          action: "offline_queued",
+          lastSyncedAt: userStorage.getItem(STORAGE_BASE_SUPABASE_LAST_SYNC, cacheUid),
+          recordsSynced: Number(
+            userStorage.getItem(STORAGE_BASE_SUPABASE_RECORDS_COUNT, cacheUid) || 0
+          ),
+        };
+      }
+
+      if (isSupabaseSyncInFlightRef.current) {
+        queuedSupabaseResyncRef.current = true;
+        return {
+          success: true,
+          status: "syncing",
+          action: "already_in_sync",
+          lastSyncedAt: userStorage.getItem(STORAGE_BASE_SUPABASE_LAST_SYNC, cacheUid),
+          recordsSynced: Number(
+            userStorage.getItem(STORAGE_BASE_SUPABASE_RECORDS_COUNT, cacheUid) || 0
+          ),
+        };
+      }
+
+      const client = await getSupabaseClientAsync();
+      if (!client) {
+        return {
+          success: false,
+          status: "idle",
+          action: "already_in_sync",
+          lastSyncedAt: null,
+          recordsSynced: 0,
+        };
+      }
+
+      isSupabaseSyncInFlightRef.current = true;
+      setSupabaseSyncStatus("syncing");
+      setSupabaseSyncError(null);
+
+      try {
+        const res = await reconcileSupabaseCloudWorkspace({
+          supabase: client,
+          supabaseUserId: cloudUid,
+          localCacheUid: cacheUid,
+          forcePush: options?.forcePush,
+          onHydratedFromCloud: () => {
+            isApplyingRestoreRef.current = true;
+            try {
+              onDataRestored?.();
+            } finally {
+              setTimeout(() => {
+                isApplyingRestoreRef.current = false;
+              }, 50);
+            }
+          },
+        });
+
+        if (supabaseUserIdRef.current !== cloudUid || authUidRef.current !== cacheUid) {
+          return res;
+        }
+
+        setSupabaseSyncStatus(res.status);
+        setSupabaseLastSyncTime(res.lastSyncedAt);
+        setSupabaseRecordsSynced(res.recordsSynced);
+        setHasPendingSupabaseSync(
+          userStorage.getItem(STORAGE_BASE_SUPABASE_PENDING_SYNC, cacheUid) === "true"
+        );
+        setLocalUpdatedAt(userStorage.getLocalUpdatedAt(cacheUid));
+        return res;
+      } catch (err: any) {
+        const message = err?.message || "Cloud synchronization error";
+        console.warn("[SupabaseSync] Reconcile error:", err);
+        if (supabaseUserIdRef.current === cloudUid) {
+          setSupabaseSyncStatus(
+            typeof navigator !== "undefined" && navigator.onLine === false ? "offline" : "error"
+          );
+          setSupabaseSyncError(message);
+          setHasPendingSupabaseSync(true);
+        }
+        return {
+          success: false,
+          status: "error",
+          action: "offline_queued",
+          lastSyncedAt: userStorage.getItem(STORAGE_BASE_SUPABASE_LAST_SYNC, cacheUid),
+          recordsSynced: Number(
+            userStorage.getItem(STORAGE_BASE_SUPABASE_RECORDS_COUNT, cacheUid) || 0
+          ),
+          error: message,
+        };
+      } finally {
+        isSupabaseSyncInFlightRef.current = false;
+        if (
+          queuedSupabaseResyncRef.current &&
+          supabaseUserIdRef.current === cloudUid &&
+          isSupabaseCloudActiveRef.current
+        ) {
+          queuedSupabaseResyncRef.current = false;
+          void executeSupabaseSyncRef.current();
+        }
+      }
+    },
+    [onDataRestored]
+  );
+
+  executeSupabaseSyncRef.current = executeSupabaseSync;
+
+  const triggerSupabaseAutoSync = useCallback(() => {
+    const cloudUid = supabaseUserIdRef.current;
+    const cacheUid = authUidRef.current;
+    if (!isSupabaseCloudActiveRef.current || !cloudUid || !cacheUid || cacheUid === "guest") {
+      return;
+    }
+
+    setHasPendingSupabaseSync(true);
+
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      setSupabaseSyncStatus("offline");
+      return;
+    }
+
+    if (supabaseDebounceTimerRef.current) {
+      clearTimeout(supabaseDebounceTimerRef.current);
+    }
+
+    setSupabaseSyncStatus("syncing");
+    supabaseDebounceTimerRef.current = setTimeout(() => {
+      if (supabaseUserIdRef.current !== cloudUid || authUidRef.current !== cacheUid) return;
+      void executeSupabaseSyncRef.current();
+    }, 800);
+  }, []);
+
+  triggerSupabaseAutoSyncRef.current = triggerSupabaseAutoSync;
+
   // Keep localUpdatedAt synchronized whenever any storage module writes user changes
-  // (Expenses, Incomes, Budgets, Categories, Electricity, Settings) and queue auto-sync cleanly.
+  // (Expenses, Incomes, Budgets, Categories, Electricity, Inventory, Checklists, Settings) and queue auto-sync cleanly.
   useEffect(() => {
     const handleLocalUpdate = (ev: Event) => {
       const uid = authUidRef.current;
@@ -583,19 +786,21 @@ export const CloudSyncProvider: React.FC<{
         setLocalUpdatedAt(userStorage.getLocalUpdatedAt(uid));
       }
 
-      if (!isApplyingRestoreRef.current && uid && uid !== "guest" && isCloudSyncAvailableRef.current) {
-        persistPendingSyncFlag(uid, true);
-        if (autoBackupRef.current && userRef.current) {
-          triggerAutoSyncRef.current();
+      if (!isApplyingRestoreRef.current && uid && uid !== "guest") {
+        if (isSupabaseCloudActiveRef.current && supabaseUserIdRef.current) {
+          triggerSupabaseAutoSyncRef.current();
+        }
+        if (isCloudSyncAvailableRef.current) {
+          persistPendingSyncFlag(uid, true);
+          if (autoBackupRef.current && userRef.current) {
+            triggerAutoSyncRef.current();
+          }
         }
       }
     };
     window.addEventListener("budgetflows:local-data-updated", handleLocalUpdate);
     return () => {
-      window.removeEventListener(
-        "budgetflows:local-data-updated",
-        handleLocalUpdate
-      );
+      window.removeEventListener("budgetflows:local-data-updated", handleLocalUpdate);
     };
   }, [persistPendingSyncFlag]);
 
@@ -982,6 +1187,8 @@ export const CloudSyncProvider: React.FC<{
     }
 
     isCloudSyncAvailableRef.current = unifiedIdentity.isCloudSyncAvailable;
+    isSupabaseCloudActiveRef.current = unifiedIdentity.isSupabaseCloudActive;
+    supabaseUserIdRef.current = supabaseUser?.id || null;
     primaryEmailRef.current = unifiedIdentity.primaryEmail;
     authUidRef.current = nextUid;
     userRef.current = nextUser;
@@ -997,6 +1204,11 @@ export const CloudSyncProvider: React.FC<{
       clearStoredOAuthToken();
       setLastSyncTime(null);
       setLocalUpdatedAt(null);
+      setSupabaseLastSyncTime(null);
+      setSupabaseRecordsSynced(0);
+      setHasPendingSupabaseSync(false);
+      setSupabaseSyncStatus("idle");
+      setSupabaseSyncError(null);
       setCloudBackupInfo(null);
       setLastSyncError(null);
       setPendingRestoreOffer(null);
@@ -1007,6 +1219,15 @@ export const CloudSyncProvider: React.FC<{
       readUserSyncPreferences(nextUid);
     }
     setIsAuthLoading(false);
+
+    // Primary Cloud Storage (Source Of Truth): reconcile Supabase for ALL authenticated users (Email & Google)
+    if (unifiedIdentity.isSupabaseCloudActive && supabaseUser?.id && nextUid !== "guest") {
+      if (typeof navigator === "undefined" || navigator.onLine !== false) {
+        void executeSupabaseSyncRef.current();
+      } else {
+        setSupabaseSyncStatus("offline");
+      }
+    }
 
     if (!nextUser || !unifiedIdentity.isCloudSyncAvailable) {
       setHasDriveAccessToken(false);
@@ -1119,10 +1340,27 @@ export const CloudSyncProvider: React.FC<{
   // Passively verify token expiry on tab focus / visibility return, AND flush pending sync before page hide/close
   useEffect(() => {
     const flushPendingOnLeave = () => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+
+      // Flush pending Supabase primary cloud sync (Email & Google users)
+      const cacheUid = authUidRef.current;
+      if (
+        isSupabaseCloudActiveRef.current &&
+        supabaseUserIdRef.current &&
+        cacheUid !== "guest" &&
+        (supabaseDebounceTimerRef.current ||
+          userStorage.getItem(STORAGE_BASE_SUPABASE_PENDING_SYNC, cacheUid) === "true")
+      ) {
+        if (supabaseDebounceTimerRef.current) {
+          clearTimeout(supabaseDebounceTimerRef.current);
+          supabaseDebounceTimerRef.current = null;
+        }
+        void executeSupabaseSyncRef.current();
+      }
+
       const activeUser = userRef.current;
       if (!activeUser || !autoBackupRef.current || !isCloudSyncAvailableRef.current) return;
       if (!debounceTimerRef.current && !hasPendingSyncRef.current) return;
-      if (typeof navigator !== "undefined" && !navigator.onLine) return;
       if (!getStoredOAuthToken(activeUser.uid)) return;
 
       if (debounceTimerRef.current) {
@@ -1137,6 +1375,15 @@ export const CloudSyncProvider: React.FC<{
         flushPendingOnLeave();
         return;
       }
+
+      if (
+        isSupabaseCloudActiveRef.current &&
+        supabaseUserIdRef.current &&
+        (typeof navigator === "undefined" || navigator.onLine !== false)
+      ) {
+        void executeSupabaseSyncRef.current();
+      }
+
       const activeUser = userRef.current;
       if (!activeUser || !isCloudSyncAvailableRef.current) return;
 
@@ -1481,6 +1728,16 @@ export const CloudSyncProvider: React.FC<{
     const currentUser = userRef.current;
     const uid = authUidRef.current;
 
+    if (isSupabaseCloudActiveRef.current && supabaseUserIdRef.current && uid && uid !== "guest") {
+      if (!userStorage.getLocalUpdatedAt(uid)) {
+        const ts = userStorage.markLocalModified(uid);
+        setLocalUpdatedAt(ts);
+      } else {
+        userStorage.setItem(STORAGE_BASE_SUPABASE_PENDING_SYNC, "true", uid);
+      }
+      triggerSupabaseAutoSyncRef.current();
+    }
+
     if (!isCloudSyncAvailableRef.current || !currentUser) return;
 
     if (uid && uid !== "guest") {
@@ -1540,6 +1797,11 @@ export const CloudSyncProvider: React.FC<{
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
+
+      if (isSupabaseCloudActiveRef.current && supabaseUserIdRef.current) {
+        void executeSupabaseSyncRef.current();
+      }
+
       const currentUser = userRef.current;
       if (!currentUser) return;
 
@@ -1576,6 +1838,9 @@ export const CloudSyncProvider: React.FC<{
     const handleOffline = () => {
       setIsOnline(false);
       setSyncStatus("offline");
+      if (isSupabaseCloudActiveRef.current) {
+        setSupabaseSyncStatus("offline");
+      }
     };
 
     window.addEventListener("online", handleOnline);
@@ -1586,6 +1851,10 @@ export const CloudSyncProvider: React.FC<{
       window.removeEventListener("offline", handleOffline);
     };
   }, [triggerAutoSync]);
+
+  const syncSupabaseNow = useCallback(async (): Promise<SupabaseSyncResult> => {
+    return executeSupabaseSyncRef.current({ forcePush: false });
+  }, []);
 
   // Download and parse cloud backup for preview modal (with strict ownership validation)
   const downloadAndParseCloudBackup = useCallback(async () => {
@@ -1988,6 +2257,8 @@ export const CloudSyncProvider: React.FC<{
         await logoutSupabase();
       }
       authUidRef.current = "guest";
+      supabaseUserIdRef.current = null;
+      isSupabaseCloudActiveRef.current = false;
       userRef.current = null;
       primaryEmailRef.current = null;
       isCloudSyncAvailableRef.current = false;
@@ -2004,6 +2275,11 @@ export const CloudSyncProvider: React.FC<{
       setSyncConflict(null);
       setSyncStatus("idle");
       setLastSyncError(null);
+      setSupabaseSyncStatus("idle");
+      setSupabaseLastSyncTime(null);
+      setSupabaseRecordsSynced(0);
+      setHasPendingSupabaseSync(false);
+      setSupabaseSyncError(null);
       setAuthError(null);
       readUserSyncPreferences("guest");
     } finally {
@@ -2036,6 +2312,10 @@ export const CloudSyncProvider: React.FC<{
     checkedRestoreOfferForUidRef.current = null;
     setLastSyncTime(null);
     setLocalUpdatedAt(null);
+    setSupabaseLastSyncTime(null);
+    setSupabaseRecordsSynced(0);
+    setHasPendingSupabaseSync(false);
+    setSupabaseSyncStatus("idle");
     setPendingRestoreOffer(null);
     setSyncConflict(null);
     if (onDataRestored) {
@@ -2264,6 +2544,12 @@ export const CloudSyncProvider: React.FC<{
         localUpdatedAt,
         cloudUpdatedAt,
         lastSyncError,
+        supabaseSyncStatus,
+        supabaseLastSyncTime,
+        supabaseRecordsSynced,
+        supabaseSyncError,
+        hasPendingSupabaseSync,
+        syncSupabaseNow,
         cloudBackupInfo,
         isLoadingCloudInfo,
         pendingRestoreOffer,

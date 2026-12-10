@@ -2544,6 +2544,13 @@ export const pt: TranslationShape<TranslationSchema> = {
       driveConnectProtectionDesc: "Ligue o Google Drive para proteção adicional com cópia de segurança.",
       connectGoogleDriveBtn: "Ligar Google Drive",
       driveBackupActiveStatus: "✅ Cópia de segurança Google Drive ativa",
+      syncingStatus: "🔄 A sincronizar...",
+      offlineStatus: "📡 Offline (Cache local)",
+      errorStatus: "⚠ Sincronização adiada",
+      lastCloudSyncLabel: "Última sincronização:",
+      recordsSyncedLabel: "Registos sincronizados:",
+      pendingChangesHint: "pendentes",
+      syncNowBtn: "Sincronizar agora",
     },
   },
   ocr: {

@@ -1,8 +1,10 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { STORAGE_BASE_SETTINGS, userStorage } from "./userStorage";
 
 export type Theme = "light" | "dark" | "system";
 
 export const STORAGE_KEY_THEME = "HomeBudget_Theme";
+export const PREFERENCES_HYDRATED_EVENT = "budgetflows:preferences-hydrated";
 
 interface ThemeContextType {
   theme: Theme;
@@ -29,6 +31,27 @@ function getSystemTheme(): "light" | "dark" {
   return window.matchMedia("(prefers-color-scheme: dark)").matches
     ? "dark"
     : "light";
+}
+
+function syncThemeToAccountSettings(nextTheme: Theme): void {
+  const uid = userStorage.getActiveUid();
+  if (!uid || uid === "guest") return;
+  try {
+    const current = userStorage.getJSON<Record<string, unknown>>(
+      STORAGE_BASE_SETTINGS,
+      {},
+      uid
+    );
+    if (current?.theme === nextTheme) return;
+    userStorage.setJSON(
+      STORAGE_BASE_SETTINGS,
+      { ...current, theme: nextTheme },
+      uid
+    );
+    userStorage.markLocalModified(uid);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
@@ -78,6 +101,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
     (newTheme: Theme) => {
       setThemeState(newTheme);
       applyTheme(newTheme);
+      syncThemeToAccountSettings(newTheme);
     },
     [applyTheme]
   );
@@ -87,8 +111,22 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({
       const currentResolved = prev === "system" ? getSystemTheme() : prev;
       const nextTheme: Theme = currentResolved === "dark" ? "light" : "dark";
       applyTheme(nextTheme);
+      syncThemeToAccountSettings(nextTheme);
       return nextTheme;
     });
+  }, [applyTheme]);
+
+  // Listen for cloud preference hydration without marking local dirty
+  useEffect(() => {
+    const handleHydrated = (ev: Event) => {
+      const nextTheme = (ev as CustomEvent<{ theme?: Theme }>)?.detail?.theme;
+      if (nextTheme === "light" || nextTheme === "dark" || nextTheme === "system") {
+        setThemeState(nextTheme);
+        applyTheme(nextTheme);
+      }
+    };
+    window.addEventListener(PREFERENCES_HYDRATED_EVENT, handleHydrated);
+    return () => window.removeEventListener(PREFERENCES_HYDRATED_EVENT, handleHydrated);
   }, [applyTheme]);
 
   // Handle system preference changes when on "system" mode

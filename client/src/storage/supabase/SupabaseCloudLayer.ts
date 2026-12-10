@@ -1,14 +1,21 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   AppSettings,
   BudgetConfig,
+  CategoriesStore,
+  ElectricityRecord,
+  ExpenseCategory,
   HomeInventoryItem,
   IncomeItem,
   InventoryMovementRecord,
   MonthlyRecord,
+  NotificationsStoreState,
+  RecurringIncomeTemplate,
   SavingsGoal,
   ShoppingChecklist,
 } from "@/types";
 import type { SupabaseAuthMethod } from "@/utils/supabaseAuthContext";
+import { getSupabaseClientAsync } from "@/utils/supabaseClient";
 import { localStorageLayer } from "../local/LocalStorageLayer";
 import {
   MIGRATABLE_DATA_DOMAINS,
@@ -16,11 +23,18 @@ import {
   type CloudSyncEnvelope,
   type DataDomainKey,
   type DeviceSyncDescriptor,
+  type FullWorkspaceSnapshot,
   type IBudgetForceRepositories,
   type IBudgetRepository,
+  type ICalendarEventsRepository,
+  type ICategoryRepository,
+  type IElectricityRepository,
   type IExpenseRepository,
+  type IFutureRealtimeSyncAdapter,
   type IIncomeRepository,
   type IInventoryRepository,
+  type INotificationsRepository,
+  type IRecurringIncomeRepository,
   type ISavingsRepository,
   type ISettingsRepository,
   type IShoppingListRepository,
@@ -29,9 +43,13 @@ import {
   type RepositoryWriteResult,
   type SupabaseCloudCapabilities,
 } from "../interfaces";
+import {
+  readFullSupabaseWorkspaceSnapshot,
+  writeFullSupabaseWorkspaceSnapshot,
+} from "./supabaseRepositories";
 
 const DEVICE_ID_STORAGE_KEY = "budgetflows_device_id";
-const DEFAULT_CLOUD_SCHEMA_VERSION = 1;
+const DEFAULT_CLOUD_SCHEMA_VERSION = 2;
 
 export function getOrCreateDeviceId(): string {
   if (typeof window === "undefined" || !window.localStorage) {
@@ -62,158 +80,513 @@ export function detectDevicePlatform(): DeviceSyncDescriptor["platform"] {
 }
 
 /**
- * Supabase Cloud Repository Adapters (Prepared Architecture for Phase-2 Migration).
- *
- * Notice: Full table migration & real-time conflict sync are intentionally NOT enabled yet.
- * Writes stage through LocalStorageLayer cleanly while structuring the CloudSyncEnvelope contract
- * so Phone -> Supabase (Source Of Truth) -> Laptop persistence can be activated seamlessly later.
+ * Future Realtime Sync Hook Interface (intentionally inactive in this migration phase).
  */
+export const futureRealtimeSyncAdapter: IFutureRealtimeSyncAdapter = {
+  enabled: false,
+  subscribeUserData: () => {
+    return () => {};
+  },
+};
+
+function isCloudWriteOnline(): boolean {
+  return typeof navigator === "undefined" ? true : navigator.onLine !== false;
+}
+
+async function resolveClientOrNull(): Promise<SupabaseClient | null> {
+  if (!isCloudWriteOnline()) return null;
+  return getSupabaseClientAsync();
+}
+
+async function readSupabaseOrFallback<T>(
+  cloudUserId: string,
+  pick: (snap: FullWorkspaceSnapshot) => T,
+  localRead: () => Promise<RepositoryReadResult<T>>
+): Promise<RepositoryReadResult<T>> {
+  const client = await resolveClientOrNull();
+  if (client && cloudUserId && cloudUserId !== "guest") {
+    try {
+      const { snapshot } = await readFullSupabaseWorkspaceSnapshot(client, cloudUserId);
+      return {
+        data: pick(snapshot),
+        source: SOURCE_OF_TRUTH,
+        updatedAt: snapshot.localUpdatedAt,
+      };
+    } catch {
+      // Fall back safely to offline local cache
+    }
+  }
+  return localRead();
+}
+
+async function writeSupabaseAndCache<T>(
+  cloudUserId: string,
+  localCacheUid: string,
+  mutateSnapshot: (snap: FullWorkspaceSnapshot) => FullWorkspaceSnapshot,
+  payload: T
+): Promise<RepositoryWriteResult<T>> {
+  const nextSnap = mutateSnapshot(localStorageLayer.readWorkspaceSnapshot(localCacheUid));
+  localStorageLayer.writeWorkspaceSnapshot(nextSnap, localCacheUid, {
+    markDirty: true,
+    emitEvents: false,
+  });
+
+  const client = await resolveClientOrNull();
+  if (client && cloudUserId && cloudUserId !== "guest") {
+    try {
+      const res = await writeFullSupabaseWorkspaceSnapshot(client, cloudUserId, nextSnap, {
+        pruneMissing: true,
+        deviceId: getOrCreateDeviceId(),
+      });
+      return {
+        success: true,
+        data: payload,
+        updatedAt: res.metadata.lastSyncedAt || new Date().toISOString(),
+        queuedForCloudSync: false,
+      };
+    } catch {
+      // Remain queued in local offline cache for reconnect push
+    }
+  }
+
+  return {
+    success: true,
+    data: payload,
+    updatedAt: localStorageLayer.getUpdatedAt(localCacheUid) || new Date().toISOString(),
+    queuedForCloudSync: true,
+  };
+}
+
 class SupabaseExpenseRepository implements IExpenseRepository {
   readonly domain = "expenses" as const;
-  constructor(private readonly cloudUserId: string) {}
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
 
   async read(userId: string): Promise<RepositoryReadResult<Record<string, MonthlyRecord>>> {
-    return localStorageLayer.getRepositories(userId || this.cloudUserId).expenses.read(userId || this.cloudUserId);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.monthlyRecords,
+      () => localStorageLayer.getRepositories(cacheUid).expenses.read(cacheUid)
+    );
   }
 
   async write(
     userId: string,
     payload: Record<string, MonthlyRecord>
   ): Promise<RepositoryWriteResult<Record<string, MonthlyRecord>>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .expenses.write(userId || this.cloudUserId, payload);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, monthlyRecords: payload }),
+      payload
+    );
   }
 }
 
 class SupabaseIncomeRepository implements IIncomeRepository {
   readonly domain = "income" as const;
-  constructor(private readonly cloudUserId: string) {}
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
 
   async read(userId: string): Promise<RepositoryReadResult<Record<string, MonthlyRecord>>> {
-    return localStorageLayer.getRepositories(userId || this.cloudUserId).income.read(userId || this.cloudUserId);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.monthlyRecords,
+      () => localStorageLayer.getRepositories(cacheUid).income.read(cacheUid)
+    );
   }
 
   async write(
     userId: string,
     payload: Record<string, MonthlyRecord>
   ): Promise<RepositoryWriteResult<Record<string, MonthlyRecord>>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .income.write(userId || this.cloudUserId, payload);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, monthlyRecords: payload }),
+      payload
+    );
+  }
+}
+
+class SupabaseRecurringIncomeRepository implements IRecurringIncomeRepository {
+  readonly domain = "recurring_incomes" as const;
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
+
+  async read(userId: string): Promise<RepositoryReadResult<RecurringIncomeTemplate[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.recurringIncomes,
+      () => localStorageLayer.getRepositories(cacheUid).recurringIncomes.read(cacheUid)
+    );
+  }
+
+  async write(
+    userId: string,
+    payload: RecurringIncomeTemplate[]
+  ): Promise<RepositoryWriteResult<RecurringIncomeTemplate[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, recurringIncomes: payload }),
+      payload
+    );
+  }
+}
+
+class SupabaseCalendarEventsRepository implements ICalendarEventsRepository {
+  readonly domain = "calendar_events" as const;
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
+
+  async read(userId: string): Promise<RepositoryReadResult<string[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.dismissedRecurrences,
+      () => localStorageLayer.getRepositories(cacheUid).calendarEvents.read(cacheUid)
+    );
+  }
+
+  async write(
+    userId: string,
+    payload: string[]
+  ): Promise<RepositoryWriteResult<string[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, dismissedRecurrences: payload }),
+      payload
+    );
   }
 }
 
 class SupabaseSavingsRepository implements ISavingsRepository {
   readonly domain = "savings" as const;
-  constructor(private readonly cloudUserId: string) {}
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
 
   async read(userId: string): Promise<RepositoryReadResult<IncomeItem[]>> {
-    return localStorageLayer.getRepositories(userId || this.cloudUserId).savings.read(userId || this.cloudUserId);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.savings,
+      () => localStorageLayer.getRepositories(cacheUid).savings.read(cacheUid)
+    );
   }
 
   async write(
     userId: string,
     payload: IncomeItem[]
   ): Promise<RepositoryWriteResult<IncomeItem[]>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .savings.write(userId || this.cloudUserId, payload);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, savings: payload }),
+      payload
+    );
   }
 
   async readGoals(userId: string): Promise<RepositoryReadResult<SavingsGoal[]>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .savings.readGoals(userId || this.cloudUserId);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.savingsGoals,
+      () => localStorageLayer.getRepositories(cacheUid).savings.readGoals(cacheUid)
+    );
+  }
+
+  async writeGoals(
+    userId: string,
+    payload: SavingsGoal[]
+  ): Promise<RepositoryWriteResult<SavingsGoal[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, savingsGoals: payload }),
+      payload
+    );
   }
 }
 
 class SupabaseBudgetRepository implements IBudgetRepository {
   readonly domain = "budgets" as const;
-  constructor(private readonly cloudUserId: string) {}
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
 
   async read(userId: string): Promise<RepositoryReadResult<BudgetConfig[]>> {
-    return localStorageLayer.getRepositories(userId || this.cloudUserId).budgets.read(userId || this.cloudUserId);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.budgets,
+      () => localStorageLayer.getRepositories(cacheUid).budgets.read(cacheUid)
+    );
   }
 
   async write(
     userId: string,
     payload: BudgetConfig[]
   ): Promise<RepositoryWriteResult<BudgetConfig[]>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .budgets.write(userId || this.cloudUserId, payload);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, budgets: payload }),
+      payload
+    );
+  }
+}
+
+class SupabaseCategoryRepository implements ICategoryRepository {
+  readonly domain = "categories" as const;
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
+
+  async read(userId: string): Promise<RepositoryReadResult<CategoriesStore>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.categories,
+      () => localStorageLayer.getRepositories(cacheUid).categories.read(cacheUid)
+    );
+  }
+
+  async write(
+    userId: string,
+    payload: CategoriesStore
+  ): Promise<RepositoryWriteResult<CategoriesStore>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, categories: payload }),
+      payload
+    );
+  }
+
+  async readInventoryCategories(
+    userId: string
+  ): Promise<RepositoryReadResult<ExpenseCategory[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.inventoryCategories,
+      () => localStorageLayer.getRepositories(cacheUid).categories.readInventoryCategories(cacheUid)
+    );
+  }
+
+  async writeInventoryCategories(
+    userId: string,
+    payload: ExpenseCategory[]
+  ): Promise<RepositoryWriteResult<ExpenseCategory[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, inventoryCategories: payload }),
+      payload
+    );
   }
 }
 
 class SupabaseInventoryRepository implements IInventoryRepository {
   readonly domain = "inventory" as const;
-  constructor(private readonly cloudUserId: string) {}
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
 
   async read(userId: string): Promise<RepositoryReadResult<HomeInventoryItem[]>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .inventory.read(userId || this.cloudUserId);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.homeInventory,
+      () => localStorageLayer.getRepositories(cacheUid).inventory.read(cacheUid)
+    );
   }
 
   async write(
     userId: string,
     payload: HomeInventoryItem[]
   ): Promise<RepositoryWriteResult<HomeInventoryItem[]>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .inventory.write(userId || this.cloudUserId, payload);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, homeInventory: payload }),
+      payload
+    );
   }
 
   async readMovements(userId: string): Promise<RepositoryReadResult<InventoryMovementRecord[]>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .inventory.readMovements(userId || this.cloudUserId);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.inventoryMovements,
+      () => localStorageLayer.getRepositories(cacheUid).inventory.readMovements(cacheUid)
+    );
+  }
+
+  async writeMovements(
+    userId: string,
+    payload: InventoryMovementRecord[]
+  ): Promise<RepositoryWriteResult<InventoryMovementRecord[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, inventoryMovements: payload }),
+      payload
+    );
   }
 }
 
 class SupabaseShoppingListRepository implements IShoppingListRepository {
   readonly domain = "shopping_lists" as const;
-  constructor(private readonly cloudUserId: string) {}
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
 
   async read(userId: string): Promise<RepositoryReadResult<ShoppingChecklist[]>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .shoppingLists.read(userId || this.cloudUserId);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.shoppingChecklists,
+      () => localStorageLayer.getRepositories(cacheUid).shoppingLists.read(cacheUid)
+    );
   }
 
   async write(
     userId: string,
     payload: ShoppingChecklist[]
   ): Promise<RepositoryWriteResult<ShoppingChecklist[]>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .shoppingLists.write(userId || this.cloudUserId, payload);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, shoppingChecklists: payload }),
+      payload
+    );
+  }
+}
+
+class SupabaseElectricityRepository implements IElectricityRepository {
+  readonly domain = "electricity" as const;
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
+
+  async read(userId: string): Promise<RepositoryReadResult<ElectricityRecord[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.electricityHistory,
+      () => localStorageLayer.getRepositories(cacheUid).electricity.read(cacheUid)
+    );
+  }
+
+  async write(
+    userId: string,
+    payload: ElectricityRecord[]
+  ): Promise<RepositoryWriteResult<ElectricityRecord[]>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, electricityHistory: payload }),
+      payload
+    );
+  }
+}
+
+class SupabaseNotificationsRepository implements INotificationsRepository {
+  readonly domain = "notifications" as const;
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
+
+  async read(userId: string): Promise<RepositoryReadResult<NotificationsStoreState>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.notifications,
+      () => localStorageLayer.getRepositories(cacheUid).notifications.read(cacheUid)
+    );
+  }
+
+  async write(
+    userId: string,
+    payload: NotificationsStoreState
+  ): Promise<RepositoryWriteResult<NotificationsStoreState>> {
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, notifications: payload }),
+      payload
+    );
   }
 }
 
 class SupabaseSettingsRepository implements ISettingsRepository {
   readonly domain = "settings" as const;
-  constructor(private readonly cloudUserId: string) {}
+  constructor(
+    private readonly cloudUserId: string,
+    private readonly localCacheUid?: string
+  ) {}
 
   async read(userId: string): Promise<RepositoryReadResult<AppSettings>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .settings.read(userId || this.cloudUserId);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return readSupabaseOrFallback(
+      userId || this.cloudUserId,
+      (s) => s.settings,
+      () => localStorageLayer.getRepositories(cacheUid).settings.read(cacheUid)
+    );
   }
 
   async write(
     userId: string,
     payload: AppSettings
   ): Promise<RepositoryWriteResult<AppSettings>> {
-    return localStorageLayer
-      .getRepositories(userId || this.cloudUserId)
-      .settings.write(userId || this.cloudUserId, payload);
+    const cacheUid = this.localCacheUid || localStorageLayer.getActiveUid();
+    return writeSupabaseAndCache(
+      userId || this.cloudUserId,
+      cacheUid,
+      (s) => ({ ...s, settings: payload }),
+      payload
+    );
   }
 }
 
 /**
- * Layer 2: Supabase Cloud Layer — Source Of Truth for all authenticated users (Email & Google).
+ * Layer 2: Supabase Cloud Layer — Primary Data Store (Source Of Truth) for all authenticated users (Email & Google).
  */
 export class SupabaseCloudLayerImpl implements ISupabaseCloudLayer {
   readonly layerName = "supabase_cloud" as const;
@@ -269,15 +642,20 @@ export class SupabaseCloudLayerImpl implements ISupabaseCloudLayer {
     };
   }
 
-  getCloudRepositories(userId: string): IBudgetForceRepositories {
+  getCloudRepositories(userId: string, localCacheUid?: string): IBudgetForceRepositories {
     return {
-      expenses: new SupabaseExpenseRepository(userId),
-      income: new SupabaseIncomeRepository(userId),
-      savings: new SupabaseSavingsRepository(userId),
-      budgets: new SupabaseBudgetRepository(userId),
-      inventory: new SupabaseInventoryRepository(userId),
-      shoppingLists: new SupabaseShoppingListRepository(userId),
-      settings: new SupabaseSettingsRepository(userId),
+      expenses: new SupabaseExpenseRepository(userId, localCacheUid),
+      income: new SupabaseIncomeRepository(userId, localCacheUid),
+      recurringIncomes: new SupabaseRecurringIncomeRepository(userId, localCacheUid),
+      calendarEvents: new SupabaseCalendarEventsRepository(userId, localCacheUid),
+      savings: new SupabaseSavingsRepository(userId, localCacheUid),
+      budgets: new SupabaseBudgetRepository(userId, localCacheUid),
+      categories: new SupabaseCategoryRepository(userId, localCacheUid),
+      inventory: new SupabaseInventoryRepository(userId, localCacheUid),
+      shoppingLists: new SupabaseShoppingListRepository(userId, localCacheUid),
+      electricity: new SupabaseElectricityRepository(userId, localCacheUid),
+      notifications: new SupabaseNotificationsRepository(userId, localCacheUid),
+      settings: new SupabaseSettingsRepository(userId, localCacheUid),
     };
   }
 }

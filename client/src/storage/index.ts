@@ -9,8 +9,24 @@ import { localStorageLayer } from "./local/LocalStorageLayer";
 import { supabaseCloudLayer } from "./supabase/SupabaseCloudLayer";
 
 export * from "./interfaces";
-export { localStorageLayer } from "./local/LocalStorageLayer";
-export { supabaseCloudLayer } from "./supabase/SupabaseCloudLayer";
+export { localStorageLayer, hasAnyLocalDataForCloudMigration } from "./local/LocalStorageLayer";
+export {
+  supabaseCloudLayer,
+  futureRealtimeSyncAdapter,
+  getOrCreateDeviceId,
+} from "./supabase/SupabaseCloudLayer";
+export {
+  readFullSupabaseWorkspaceSnapshot,
+  writeFullSupabaseWorkspaceSnapshot,
+  readCloudSyncMetadata,
+  writeCloudSyncMetadata,
+} from "./supabase/supabaseRepositories";
+export {
+  reconcileSupabaseCloudWorkspace,
+  mergeWorkspaceSnapshots,
+  type SupabaseSyncResult,
+  type SyncExecutionAction,
+} from "./sync/SupabaseSyncService";
 export { googleDriveBackupLayer } from "./backup/GoogleDriveBackupLayer";
 
 export const STORAGE_ARCHITECTURE_CONTRACT = {
