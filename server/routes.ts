@@ -3,6 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import fs from "fs";
 import path from "path";
+import { createClient } from "@supabase/supabase-js";
 import {
   analyzeReceiptWithGemini,
   resolveGeminiReceiptModels,
@@ -202,6 +203,176 @@ export async function registerRoutes(
     }
 
     return res.json({ url, publishableKey });
+  });
+
+  // Server-authoritative profile creation & existing-user recovery endpoint.
+  // Verifies caller JWT via Supabase Auth, then uses SUPABASE_SECRET_KEY to ensure a row exists in `public.profiles`.
+  app.post("/api/auth/ensure-profile", async (req, res) => {
+    try {
+      const authHeader = String(req.headers.authorization || "");
+      const tokenMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+      const accessToken = tokenMatch?.[1]?.trim();
+
+      if (!accessToken) {
+        return res.status(401).json({
+          ok: false,
+          code: "AUTH_REQUIRED",
+          message: "Bearer access token is required.",
+        });
+      }
+
+      const url = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "").trim();
+      const secretKey = (
+        process.env.SUPABASE_SECRET_KEY ||
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        ""
+      ).trim();
+
+      if (!url || !secretKey) {
+        return res.status(503).json({
+          ok: false,
+          code: "ADMIN_CONFIG_MISSING",
+          message: "Server profile recovery service is not configured.",
+        });
+      }
+
+      const adminClient = createClient(url, secretKey, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+          detectSessionInUrl: false,
+        },
+      });
+
+      const {
+        data: { user: authUser },
+        error: userError,
+      } = await adminClient.auth.getUser(accessToken);
+
+      if (userError || !authUser) {
+        return res.status(401).json({
+          ok: false,
+          code: "INVALID_TOKEN",
+          message: "Invalid or expired Supabase session.",
+        });
+      }
+
+      const preferredNameRaw =
+        typeof req.body?.displayName === "string"
+          ? req.body.displayName.trim().slice(0, 120)
+          : "";
+
+      const identityData =
+        Array.isArray(authUser.identities) && authUser.identities[0]?.identity_data
+          ? (authUser.identities[0].identity_data as Record<string, unknown>)
+          : {};
+
+      const resolvedDisplayName =
+        preferredNameRaw ||
+        String(authUser.user_metadata?.display_name || "").trim() ||
+        String(authUser.user_metadata?.full_name || "").trim() ||
+        String(authUser.user_metadata?.name || "").trim() ||
+        String(identityData.full_name || "").trim() ||
+        String(identityData.name || "").trim() ||
+        (authUser.email ? authUser.email.split("@")[0] : "") ||
+        "User";
+
+      const { data: existing, error: fetchError } = await adminClient
+        .from("profiles")
+        .select("*")
+        .eq("id", authUser.id)
+        .maybeSingle();
+
+      if (fetchError) {
+        return res.status(500).json({
+          ok: false,
+          code: "PROFILE_READ_FAILED",
+          message: fetchError.message,
+        });
+      }
+
+      if (existing) {
+        const needsEmail = !existing.email && Boolean(authUser.email);
+        const needsName = !String(existing.display_name || "").trim() && Boolean(resolvedDisplayName);
+
+        if (needsEmail || needsName) {
+          const patch: Record<string, unknown> = {};
+          if (needsEmail) patch.email = authUser.email || null;
+          if (needsName) patch.display_name = resolvedDisplayName;
+
+          const { data: patched } = await adminClient
+            .from("profiles")
+            .update(patch)
+            .eq("id", authUser.id)
+            .select("*")
+            .maybeSingle();
+
+          return res.json({
+            ok: true,
+            recovered: false,
+            profile: patched || { ...existing, ...patch },
+          });
+        }
+
+        return res.json({
+          ok: true,
+          recovered: false,
+          profile: existing,
+        });
+      }
+
+      const now = new Date();
+      const trialStartIso = now.toISOString();
+      const trialEndIso = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+      const insertPayload = {
+        id: authUser.id,
+        email: authUser.email || null,
+        display_name: resolvedDisplayName,
+        plan: "TRIAL",
+        subscription_status: "ACTIVE",
+        trial_start: trialStartIso,
+        trial_end: trialEndIso,
+        created_at: authUser.created_at || trialStartIso,
+      };
+
+      const { data: inserted, error: insertError } = await adminClient
+        .from("profiles")
+        .insert(insertPayload)
+        .select("*")
+        .maybeSingle();
+
+      if (insertError) {
+        // Handle concurrent creation (e.g. database trigger ran simultaneously)
+        if (insertError.code === "23505") {
+          const { data: refetch } = await adminClient
+            .from("profiles")
+            .select("*")
+            .eq("id", authUser.id)
+            .maybeSingle();
+          if (refetch) {
+            return res.json({ ok: true, recovered: true, profile: refetch });
+          }
+        }
+        return res.status(500).json({
+          ok: false,
+          code: "PROFILE_INSERT_FAILED",
+          message: insertError.message,
+        });
+      }
+
+      return res.json({
+        ok: true,
+        recovered: true,
+        profile: inserted || insertPayload,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        code: "PROFILE_RECOVERY_ERROR",
+        message: err?.message || "Failed to ensure user profile.",
+      });
+    }
   });
 
   // OCR Receipt analysis endpoint using shared 2-pass Gemini multi-model fallback chain + configured GEMINI_BACKUP_MODELS

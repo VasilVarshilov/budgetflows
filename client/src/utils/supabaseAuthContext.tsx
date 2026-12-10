@@ -143,12 +143,14 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clientRef = useRef<SupabaseClient | null>(null);
   const userRef = useRef<User | null>(null);
+  const hydrationInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
 
   const hydrateUserAccount = useCallback(
     async (
       activeClient: SupabaseClient,
       activeUser: User | null,
-      preferredDisplayName?: string
+      preferredDisplayName?: string,
+      accessToken?: string | null
     ) => {
       if (!activeUser) {
         setProfile(null);
@@ -163,42 +165,59 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
-      setIsProfileLoading(true);
-      try {
-        let pendingName = preferredDisplayName;
-        if (!pendingName && typeof window !== "undefined") {
-          try {
-            pendingName = window.sessionStorage?.getItem(PENDING_DISPLAY_NAME_KEY) || undefined;
-          } catch {
-            // ignore
-          }
-        }
-
-        const [ensuredProfile, ensuredStats, loadedLimits, loadedRequests] =
-          await Promise.all([
-            ensureProfileAndTrialForUser(activeClient, activeUser, pendingName),
-            ensureUsageStatsForUser(activeClient, activeUser.id),
-            loadSubscriptionLimits(activeClient),
-            loadUserUpgradeRequests(activeClient, activeUser.id),
-          ]);
-
-        if (pendingName && typeof window !== "undefined") {
-          try {
-            window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
-          } catch {
-            // ignore
-          }
-        }
-
-        if (userRef.current?.id !== activeUser.id) return;
-
-        setProfile(ensuredProfile);
-        setUsageStats(ensuredStats);
-        setLimitsMap(loadedLimits);
-        setUpgradeRequests(loadedRequests);
-      } finally {
-        setIsProfileLoading(false);
+      const existingFlight = hydrationInFlightRef.current.get(activeUser.id);
+      if (existingFlight) {
+        return existingFlight;
       }
+
+      const task = (async () => {
+        setIsProfileLoading(true);
+        try {
+          let pendingName = preferredDisplayName;
+          if (!pendingName && typeof window !== "undefined") {
+            try {
+              pendingName = window.sessionStorage?.getItem(PENDING_DISPLAY_NAME_KEY) || undefined;
+            } catch {
+              // ignore
+            }
+          }
+
+          const [ensuredProfile, ensuredStats, loadedLimits, loadedRequests] =
+            await Promise.all([
+              ensureProfileAndTrialForUser(
+                activeClient,
+                activeUser,
+                pendingName,
+                new Date(),
+                { accessToken }
+              ),
+              ensureUsageStatsForUser(activeClient, activeUser.id),
+              loadSubscriptionLimits(activeClient),
+              loadUserUpgradeRequests(activeClient, activeUser.id),
+            ]);
+
+          if (pendingName && typeof window !== "undefined") {
+            try {
+              window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
+            } catch {
+              // ignore
+            }
+          }
+
+          if (userRef.current?.id !== activeUser.id) return;
+
+          setProfile(ensuredProfile);
+          setUsageStats(ensuredStats);
+          setLimitsMap(loadedLimits);
+          setUpgradeRequests(loadedRequests);
+        } finally {
+          hydrationInFlightRef.current.delete(activeUser.id);
+          setIsProfileLoading(false);
+        }
+      })();
+
+      hydrationInFlightRef.current.set(activeUser.id, task);
+      return task;
     },
     []
   );
@@ -278,7 +297,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           window.dispatchEvent(new CustomEvent("budgetflows:supabase-logged-out"));
         }
 
-        void hydrateUserAccount(resolvedClient, nextUser);
+        void hydrateUserAccount(
+          resolvedClient,
+          nextUser,
+          undefined,
+          nextSession?.access_token
+        );
       });
 
       unsubscribeAuth = () => subscription.unsubscribe();
@@ -299,7 +323,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         } else if (initialSession?.provider_token) {
           setProviderToken(initialSession.provider_token);
         }
-        await hydrateUserAccount(resolvedClient, initialUser);
+        await hydrateUserAccount(
+          resolvedClient,
+          initialUser,
+          undefined,
+          initialSession?.access_token
+        );
       } finally {
         if (!isDisposed) {
           setIsLoading(false);
@@ -336,7 +365,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           setProviderToken(null);
         }
         setIsAuthModalOpen(false);
-        await hydrateUserAccount(activeClient, freshUser);
+        await hydrateUserAccount(
+          activeClient,
+          freshUser,
+          undefined,
+          freshSession?.access_token
+        );
       } else if (freshSession?.provider_token && resolveSupabaseAuthMethod(freshUser) === "google") {
         setProviderToken(freshSession.provider_token);
       }
@@ -419,7 +453,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     } else if (freshSession?.provider_token) {
       setProviderToken(freshSession.provider_token);
     }
-    await hydrateUserAccount(activeClient, freshUser);
+    await hydrateUserAccount(
+      activeClient,
+      freshUser,
+      undefined,
+      freshSession?.access_token
+    );
   }, [hydrateUserAccount]);
 
   const registerWithEmail = useCallback(
@@ -468,7 +507,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         userRef.current = data.user;
         setSession(data.session);
         setUser(data.user);
-        await hydrateUserAccount(activeClient, data.user, cleanName);
+        await hydrateUserAccount(
+          activeClient,
+          data.user,
+          cleanName,
+          data.session.access_token
+        );
         setIsAuthModalOpen(false);
         return { success: true };
       }
@@ -507,7 +551,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         userRef.current = data.user;
         setSession(data.session);
         setUser(data.user);
-        await hydrateUserAccount(activeClient, data.user);
+        await hydrateUserAccount(
+          activeClient,
+          data.user,
+          undefined,
+          data.session.access_token
+        );
         setIsAuthModalOpen(false);
       }
 

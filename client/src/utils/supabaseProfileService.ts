@@ -146,39 +146,123 @@ export function normalizeSubscriptionLimitsRows(
 }
 
 export function resolveDisplayNameFromUser(user: User, preferredDisplayName?: string): string {
+  const identityData =
+    Array.isArray(user.identities) && user.identities[0]?.identity_data
+      ? (user.identities[0].identity_data as Record<string, unknown>)
+      : {};
+
   const candidate =
     preferredDisplayName?.trim() ||
     String(user.user_metadata?.display_name || "").trim() ||
     String(user.user_metadata?.full_name || "").trim() ||
     String(user.user_metadata?.name || "").trim() ||
+    String(identityData.full_name || "").trim() ||
+    String(identityData.name || "").trim() ||
     (user.email ? user.email.split("@")[0] : "") ||
     "User";
   return candidate;
+}
+
+function resolveEnsureProfileEndpoint(): string {
+  try {
+    const rawBase = String((import.meta as any)?.env?.VITE_API_BASE_URL || "").trim();
+    if (rawBase) {
+      return `${rawBase.replace(/\/+$/, "")}/api/auth/ensure-profile`;
+    }
+  } catch {
+    // ignore in non-Vite test environments
+  }
+  return "/api/auth/ensure-profile";
+}
+
+async function recoverProfileViaServer(
+  accessToken: string | null | undefined,
+  displayName: string
+): Promise<SupabaseProfileRow | null> {
+  if (!accessToken || typeof fetch === "undefined") return null;
+  try {
+    const res = await fetch(resolveEnsureProfileEndpoint(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ displayName }),
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (json?.ok && json?.profile?.id) {
+      return json.profile as SupabaseProfileRow;
+    }
+  } catch {
+    // Offline or backend unavailable
+  }
+  return null;
+}
+
+async function recoverProfileViaRpc(
+  client: SupabaseClient,
+  displayName: string
+): Promise<SupabaseProfileRow | null> {
+  try {
+    if (typeof (client as any).rpc !== "function") return null;
+    const { data, error } = await client.rpc("ensure_current_user_profile", {
+      preferred_display_name: displayName,
+    });
+    if (error) return null;
+    const row = Array.isArray(data) ? data[0] : data;
+    if (row && typeof row === "object" && row.id) {
+      return row as SupabaseProfileRow;
+    }
+  } catch {
+    // RPC not deployed yet
+  }
+  return null;
 }
 
 export async function ensureProfileAndTrialForUser(
   client: SupabaseClient,
   user: User,
   preferredDisplayName?: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options?: { accessToken?: string | null }
 ): Promise<SupabaseProfileRow | null> {
-  const { data: existing, error: fetchError } = await client
+  const displayName = resolveDisplayNameFromUser(user, preferredDisplayName);
+
+  const resolveAccessToken = async (): Promise<string | null> => {
+    if (options?.accessToken) return options.accessToken;
+    try {
+      const { data } = await client.auth.getSession();
+      return data?.session?.access_token ?? null;
+    } catch {
+      return null;
+    }
+  };
+
+  let existing: SupabaseProfileRow | null = null;
+  let fetchErrorMessage: string | null = null;
+
+  const { data: fetchedRow, error: fetchError } = await client
     .from("profiles")
     .select("*")
     .eq("id", user.id)
     .maybeSingle();
 
   if (fetchError) {
+    fetchErrorMessage = fetchError.message;
     console.warn("[SupabaseProfile] Error loading profile:", fetchError.message);
-    return null;
+  } else {
+    existing = (fetchedRow as SupabaseProfileRow | null) ?? null;
   }
 
+  // Automatic recovery when profile is missing (new signup without trigger, or existing auth.users account)
   if (!existing) {
     const trialStart = now.toISOString();
     const trialEnd = addDays(now, TRIAL_DURATION_DAYS).toISOString();
-    const displayName = resolveDisplayNameFromUser(user, preferredDisplayName);
+    const createdAt = (user as { created_at?: string })?.created_at || trialStart;
 
-    const newProfilePayload = {
+    const newProfilePayload: SupabaseProfileRow = {
       id: user.id,
       display_name: displayName,
       email: user.email || null,
@@ -186,24 +270,86 @@ export async function ensureProfileAndTrialForUser(
       subscription_status: "ACTIVE",
       trial_start: trialStart,
       trial_end: trialEnd,
+      created_at: createdAt,
     };
 
-    const { data: inserted, error: insertError } = await client
+    if (!fetchErrorMessage) {
+      const { data: inserted, error: insertError } = await client
+        .from("profiles")
+        .insert(newProfilePayload)
+        .select("*")
+        .maybeSingle();
+
+      if (!insertError && inserted) {
+        existing = inserted as SupabaseProfileRow;
+      } else if (insertError?.code === "23505") {
+        // Trigger or concurrent auth callback created the row at the same time -> fetch it
+        const { data: refetch } = await client
+          .from("profiles")
+          .select("*")
+          .eq("id", user.id)
+          .maybeSingle();
+        if (refetch) {
+          existing = refetch as SupabaseProfileRow;
+        }
+      } else if (insertError) {
+        console.warn("[SupabaseProfile] Direct profile insert failed, running recovery:", insertError.message);
+      }
+    }
+
+    // Recovery Path B: PostgreSQL SECURITY DEFINER RPC
+    if (!existing) {
+      existing = await recoverProfileViaRpc(client, displayName);
+    }
+
+    // Recovery Path C: Server-authoritative recovery via /api/auth/ensure-profile (uses SUPABASE_SECRET_KEY)
+    if (!existing) {
+      const token = await resolveAccessToken();
+      existing = await recoverProfileViaServer(token, displayName);
+    }
+
+    if (!existing) {
+      console.error(
+        "[SupabaseProfile] Unable to persist missing profile to public.profiles. Ensure migrations 004_profiles_trigger_rls_and_backfill.sql or SUPABASE_SECRET_KEY are active."
+      );
+      return newProfilePayload;
+    }
+  }
+
+  let profileRow = existing;
+
+  // Backfill missing email or blank display_name on recovered/existing profile without touching plan/trial fields
+  const missingEmail = !profileRow.email && Boolean(user.email);
+  const missingDisplayName = !String(profileRow.display_name || "").trim() && Boolean(displayName);
+  if (missingEmail || missingDisplayName) {
+    const patch: Record<string, unknown> = {};
+    if (missingEmail) patch.email = user.email || null;
+    if (missingDisplayName) patch.display_name = displayName;
+
+    const { data: patchedRow } = await client
       .from("profiles")
-      .upsert(newProfilePayload, { onConflict: "id", ignoreDuplicates: true })
+      .update(patch)
+      .eq("id", user.id)
       .select("*")
       .maybeSingle();
 
-    if (insertError) {
-      console.warn("[SupabaseProfile] Error creating initial trial profile:", insertError.message);
-      // Fallback: return local representation if RLS blocked response
-      return newProfilePayload;
+    if (patchedRow) {
+      profileRow = patchedRow as SupabaseProfileRow;
+    } else {
+      const token = await resolveAccessToken();
+      const serverPatched = await recoverProfileViaServer(token, displayName);
+      if (serverPatched) {
+        profileRow = serverPatched;
+      } else {
+        profileRow = {
+          ...profileRow,
+          ...(missingEmail ? { email: user.email || null } : {}),
+          ...(missingDisplayName ? { display_name: displayName } : {}),
+        };
+      }
     }
-
-    return (inserted as SupabaseProfileRow) || newProfilePayload;
   }
 
-  const profileRow = existing as SupabaseProfileRow;
   const state = computeEffectivePlanState(profileRow, now);
 
   // Sync expired trial safely to BASIC without touching any user data
