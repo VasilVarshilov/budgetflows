@@ -9,6 +9,8 @@ import React, {
 } from "react";
 import type { Session, SupabaseClient, User } from "@supabase/supabase-js";
 import type { UserPlan } from "@/types/subscription";
+import { resolveUserRole, type UserRole } from "@shared/adminAccess";
+import { syncSupabaseSubscriptionSnapshot } from "./subscriptionStorage";
 import type {
   EffectivePlanState,
   FeatureUsageName,
@@ -89,6 +91,8 @@ interface SupabaseAuthContextValue {
   googleEmail: string | null;
   providerToken: string | null;
   profile: SupabaseProfileRow | null;
+  userRole: UserRole;
+  isAdmin: boolean;
   usageStats: SupabaseUsageStatsRow | null;
   limitsMap: Record<UserPlan, SupabaseSubscriptionLimitRow>;
   effectivePlanState: EffectivePlanState;
@@ -765,6 +769,29 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     [limitsMap]
   );
 
+  const userRole = useMemo<UserRole>(() => {
+    if (!user) return "USER";
+    const extraAdminEnv = (import.meta as any)?.env?.VITE_ADMIN_EMAILS;
+    return resolveUserRole({
+      role: profile?.role,
+      email: user.email || profile?.email,
+      extraAllowlistRaw: extraAdminEnv,
+    });
+  }, [user, profile?.role, profile?.email]);
+
+  const isAdmin = userRole === "ADMIN";
+
+  // Keep subscriptionStorage + SubscriptionProvider synchronized with authoritative Supabase plan, limits, and usage
+  useEffect(() => {
+    if (!user?.id) return;
+    syncSupabaseSubscriptionSnapshot({
+      uid: user.id,
+      effectivePlanState,
+      usageStats,
+      limitsMap: mergedLimitsMap,
+    });
+  }, [user?.id, effectivePlanState, usageStats, mergedLimitsMap]);
+
   const authMethod = useMemo(() => resolveSupabaseAuthMethod(user), [user]);
   const googleEmail = useMemo(() => {
     if (authMethod !== "google") return null;
@@ -790,6 +817,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         googleEmail,
         providerToken,
         profile,
+        userRole,
+        isAdmin,
         usageStats,
         limitsMap: mergedLimitsMap,
         effectivePlanState,
@@ -830,6 +859,8 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     googleEmail: null,
     providerToken: null,
     profile: null,
+    userRole: "USER",
+    isAdmin: false,
     usageStats: null,
     limitsMap: {
       TRIAL: { plan: "TRIAL", ...DEFAULT_SUPABASE_LIMITS.TRIAL },

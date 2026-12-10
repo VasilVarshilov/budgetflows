@@ -82,6 +82,7 @@ export const fr: TranslationShape<TranslationSchema> = {
     reports: "Rapports",
     backup: "Sauvegarde",
     settings: "Paramètres",
+    admin: "Admin",
     more: "Plus",
     moreMenuTitle: "Autres modules",
     mobileNavAria: "Navigation principale",
@@ -99,6 +100,7 @@ export const fr: TranslationShape<TranslationSchema> = {
       aiAnalysis: "Analyses financières automatisées",
       backup: "Sauvegarde cloud et Google Drive",
       settings: "Abonnement et utilisation",
+      admin: "Administration de la plateforme",
     },
   },
   header: {

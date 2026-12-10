@@ -15,6 +15,11 @@ import {
   UserMonthlyUsageAnalytics,
   UserPlan,
 } from "@/types/subscription";
+import type {
+  EffectivePlanState,
+  SupabaseSubscriptionLimitRow,
+  SupabaseUsageStatsRow,
+} from "@/types/supabase";
 import {
   sanitizeUid,
   STORAGE_BASE_SUBSCRIPTION,
@@ -27,9 +32,10 @@ export const SUBSCRIPTION_UPDATED_EVENT = "homebudget:subscription-updated";
 export const FEATURE_USAGE_EVENT = "budgetflows:feature-usage";
 
 /**
- * Phase 1 Policy: Track usage analytics only; NEVER enforce or block OCR/AI limits yet.
+ * Phase 2 Policy: Enforce plan entitlements, trial expiration, and OCR/AI monthly limits before execution.
  */
-export const PHASE_1_ENFORCE_LIMITS = false;
+export const ENFORCE_SUBSCRIPTION_LIMITS = true;
+export const PHASE_1_ENFORCE_LIMITS = ENFORCE_SUBSCRIPTION_LIMITS;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -109,7 +115,7 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
   },
   PREMIUM: {
     plan: "PREMIUM",
-    ocrLimit: 60,
+    ocrLimit: 100,
     aiLimit: 250,
     periodKind: "monthly",
     features: {
@@ -123,6 +129,104 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
     },
   },
 };
+
+let dynamicLimitOverrides: Partial<
+  Record<UserPlan, { ocrLimit: number; aiLimit: number }>
+> = {};
+
+export function getEffectivePlanEntitlements(plan: UserPlan): PlanEntitlements {
+  const base = PLAN_DEFINITIONS[plan] || PLAN_DEFINITIONS.BASIC;
+  const override = dynamicLimitOverrides[plan];
+  if (!override) return base;
+  return {
+    ...base,
+    ocrLimit: override.ocrLimit,
+    aiLimit: override.aiLimit,
+  };
+}
+
+export function syncSupabaseSubscriptionSnapshot(params: {
+  uid?: string;
+  effectivePlanState: EffectivePlanState;
+  usageStats: SupabaseUsageStatsRow | null;
+  limitsMap?: Record<UserPlan, SupabaseSubscriptionLimitRow> | null;
+}): SubscriptionRecord {
+  if (params.limitsMap) {
+    const nextOverrides: Partial<
+      Record<UserPlan, { ocrLimit: number; aiLimit: number }>
+    > = {};
+    (["TRIAL", "BASIC", "PRO", "PREMIUM"] as UserPlan[]).forEach((planKey) => {
+      const row = params.limitsMap?.[planKey];
+      if (row) {
+        nextOverrides[planKey] = {
+          ocrLimit: Number.isFinite(Number(row.ocr_limit))
+            ? Math.max(0, Number(row.ocr_limit))
+            : PLAN_DEFINITIONS[planKey].ocrLimit,
+          aiLimit: Number.isFinite(Number(row.ai_limit))
+            ? Math.max(0, Number(row.ai_limit))
+            : PLAN_DEFINITIONS[planKey].aiLimit,
+        };
+      }
+    });
+    dynamicLimitOverrides = nextOverrides;
+  }
+
+  const targetUid = resolveTargetUid(params.uid);
+  const existing = userStorage.getJSON<Partial<SubscriptionRecord> | null>(
+    STORAGE_BASE_SUBSCRIPTION,
+    null,
+    targetUid
+  );
+  const nowIso = new Date().toISOString();
+
+  const nextPlan = params.effectivePlanState.effectivePlan;
+  const nextOcrUsed = params.usageStats
+    ? Math.max(0, Math.floor(Number(params.usageStats.ocr_used) || 0))
+    : Math.max(0, Math.floor(Number(existing?.ocr_used) || 0));
+  const nextAiUsed = params.usageStats
+    ? Math.max(0, Math.floor(Number(params.usageStats.ai_requests_used) || 0))
+    : Math.max(0, Math.floor(Number(existing?.ai_requests_used) || 0));
+  const nextTrialStart =
+    params.effectivePlanState.trialStartDate ||
+    existing?.trial_start_date ||
+    nowIso;
+  const nextTrialEnd =
+    params.effectivePlanState.trialEndDate ||
+    existing?.trial_end_date ||
+    nowIso;
+  const nextResetDate =
+    params.usageStats?.usage_reset_date ||
+    existing?.usage_reset_date ||
+    nextTrialEnd;
+
+  const baseRecord = ensureAndSyncSubscription(targetUid);
+  const nextRecord: SubscriptionRecord = {
+    ...baseRecord,
+    user_plan: nextPlan,
+    ocr_used: nextOcrUsed,
+    ai_requests_used: nextAiUsed,
+    trial_start_date: nextTrialStart,
+    trial_end_date: nextTrialEnd,
+    usage_reset_date: nextResetDate,
+    updated_at: nowIso,
+  };
+
+  const hasDiff =
+    !existing ||
+    existing.user_plan !== nextRecord.user_plan ||
+    existing.ocr_used !== nextRecord.ocr_used ||
+    existing.ai_requests_used !== nextRecord.ai_requests_used ||
+    existing.trial_start_date !== nextRecord.trial_start_date ||
+    existing.trial_end_date !== nextRecord.trial_end_date ||
+    existing.usage_reset_date !== nextRecord.usage_reset_date;
+
+  if (hasDiff) {
+    userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
+    dispatchSubscriptionUpdated(targetUid, nextRecord);
+  }
+
+  return nextRecord;
+}
 
 export const BILLING_PRODUCT_CATALOG: Record<
   Extract<UserPlan, "PRO" | "PREMIUM">,
@@ -435,7 +539,7 @@ export function getSubscriptionSnapshot(
   now: Date = new Date()
 ): SubscriptionSnapshot {
   const record = ensureAndSyncSubscription(specificUid, now);
-  const entitlements = PLAN_DEFINITIONS[record.user_plan];
+  const entitlements = getEffectivePlanEntitlements(record.user_plan);
   const trialDaysRemaining = getTrialDaysRemaining(record, now);
   const isTrialActive = record.user_plan === "TRIAL" && trialDaysRemaining > 0;
   const isTrialExpired =
@@ -665,7 +769,7 @@ export function consumeOcrUsage(
     plan: nextRecord.user_plan,
   });
 
-  const entitlements = PLAN_DEFINITIONS[nextRecord.user_plan];
+  const entitlements = getEffectivePlanEntitlements(nextRecord.user_plan);
   return {
     allowed: true,
     consumed: true,
@@ -704,7 +808,7 @@ export function consumeAiUsage(
     plan: nextRecord.user_plan,
   });
 
-  const entitlements = PLAN_DEFINITIONS[nextRecord.user_plan];
+  const entitlements = getEffectivePlanEntitlements(nextRecord.user_plan);
   return {
     allowed: true,
     consumed: true,

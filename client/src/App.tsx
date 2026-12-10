@@ -52,7 +52,10 @@ import {
 } from "@/components/brand/BrandLogo";
 import { AboutModal } from "@/components/brand/AboutModal";
 import { SupportModal } from "@/components/brand/SupportModal";
-import { Cloud, Coffee, Crown, DownloadCloud, Info, LogOut, Share2, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
+import { Cloud, Coffee, Crown, DownloadCloud, Info, LogOut, Share2, ShieldCheck, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
+import { AdminPortalTab } from "@/components/admin/AdminPortalTab";
+import { getOrCreateDeviceId } from "@/storage/supabase/SupabaseCloudLayer";
+import { sendDeviceHeartbeat } from "@/utils/adminApi";
 import {
   I18nProvider,
   useI18n,
@@ -132,7 +135,7 @@ import {
   RecurringIncomeTemplate,
 } from "@/types";
 
-type Tab = "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "budgets" | "inventory" | "ai-analysis" | "backup" | "settings";
+type Tab = "dashboard" | "monthly" | "income" | "calendar" | "electricity" | "reports" | "savings" | "budgets" | "inventory" | "ai-analysis" | "backup" | "settings" | "admin";
 
 interface NavTabConfig {
   id: Tab;
@@ -254,6 +257,16 @@ const NAV_TAB_CONFIGS: NavTabConfig[] = [
     drawerIconClass: "bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300",
   },
 ];
+
+const ADMIN_NAV_TAB_CONFIG: NavTabConfig = {
+  id: "admin",
+  labelKey: "nav.admin",
+  descriptionKey: "nav.descriptions.admin",
+  icon: ShieldCheck,
+  accentColor: "text-indigo-600 dark:text-indigo-400",
+  drawerActiveClass: "bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 font-bold border border-indigo-200 dark:border-indigo-900",
+  drawerIconClass: "bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300",
+};
 
 const MOBILE_PRIMARY_TABS = NAV_TAB_CONFIGS.slice(0, 5);
 const MOBILE_MORE_TABS = NAV_TAB_CONFIGS.slice(5);
@@ -419,9 +432,33 @@ const AppContent: React.FC = () => {
   const {
     isLoading: isSupabaseLoading,
     user: supabaseUser,
+    session: supabaseSession,
     profile: supabaseProfile,
+    isAdmin: isAdminUser,
     logoutSupabase,
   } = useSupabaseAuth();
+  const visibleDesktopTabs = isAdminUser
+    ? [...NAV_TAB_CONFIGS, ADMIN_NAV_TAB_CONFIG]
+    : NAV_TAB_CONFIGS;
+  const visibleMobileMoreTabs = isAdminUser
+    ? [...MOBILE_MORE_TABS, ADMIN_NAV_TAB_CONFIG]
+    : MOBILE_MORE_TABS;
+
+  const lastHeartbeatTokenRef = useRef<string | null>(null);
+  useEffect(() => {
+    const token = supabaseSession?.access_token;
+    if (!token || !supabaseUser?.id) return;
+    if (lastHeartbeatTokenRef.current === token) return;
+    lastHeartbeatTokenRef.current = token;
+    const deviceId = getOrCreateDeviceId();
+    void sendDeviceHeartbeat(token, deviceId);
+  }, [supabaseSession?.access_token, supabaseUser?.id]);
+
+  useEffect(() => {
+    if (activeTab === "admin" && !isAdminUser) {
+      setActiveTab("dashboard");
+    }
+  }, [activeTab, isAdminUser]);
 
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -1834,6 +1871,21 @@ const AppContent: React.FC = () => {
                         <Crown className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                         <span className="truncate">{t("auth.subscriptionMenu")}</span>
                       </button>
+
+                      {isAdminUser && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            handleSelectTab("admin");
+                            setUserMenuOpen(false);
+                          }}
+                          className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/40 transition-colors cursor-pointer"
+                        >
+                          <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                          <span className="truncate">{t("nav.admin")}</span>
+                        </button>
+                      )}
                     </div>
 
                     <div className="border-t border-slate-100 dark:border-slate-800 pt-1">
@@ -1988,7 +2040,7 @@ const AppContent: React.FC = () => {
               aria-label={t("nav.desktopNavAria")}
               className="flex items-center justify-between gap-0.5 lg:gap-1 p-1 bg-slate-100/90 dark:bg-slate-800/80 rounded-xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xs overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             >
-              {NAV_TAB_CONFIGS.map((tab) => {
+              {visibleDesktopTabs.map((tab) => {
                 const Icon = tab.icon;
                 const isActive = activeTab === tab.id;
                 const label = t(tab.labelKey);
@@ -2139,6 +2191,8 @@ const AppContent: React.FC = () => {
         )}
 
         {activeTab === "settings" && <SubscriptionUsageSection />}
+
+        {activeTab === "admin" && isAdminUser && <AdminPortalTab />}
       </main>
 
       <footer className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 mt-auto transition-colors mb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:mb-0">
@@ -2233,7 +2287,7 @@ const AppContent: React.FC = () => {
 
             <div className="px-4 sm:px-5 pt-3 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] overflow-y-auto overflow-x-hidden flex-1 min-h-0 overscroll-contain touch-pan-y [-webkit-overflow-scrolling:touch]">
               <div className="space-y-2">
-                {MOBILE_MORE_TABS.map((tab) => {
+                {visibleMobileMoreTabs.map((tab) => {
                   const Icon = tab.icon;
                   const isActive = activeTab === tab.id;
                   return (
@@ -2343,7 +2397,7 @@ const AppContent: React.FC = () => {
             type="button"
             onClick={() => setIsMobileMoreOpen((prev) => !prev)}
             className={`min-h-[48px] flex flex-col items-center justify-center transition-all cursor-pointer ${
-              MOBILE_MORE_TABS.some((tab) => tab.id === activeTab) || isMobileMoreOpen
+              visibleMobileMoreTabs.some((tab) => tab.id === activeTab) || isMobileMoreOpen
                 ? "text-indigo-600 dark:text-indigo-400 font-bold scale-105"
                 : "text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
             }`}

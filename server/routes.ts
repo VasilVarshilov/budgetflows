@@ -4,6 +4,8 @@ import { storage } from "./storage";
 import fs from "fs";
 import path from "path";
 import { createClient } from "@supabase/supabase-js";
+import { registerAdminRoutes } from "./adminRoutes";
+import { isAdminEmail, resolveUserRole } from "../shared/adminAccess";
 import {
   analyzeReceiptWithGemini,
   resolveGeminiReceiptModels,
@@ -96,7 +98,42 @@ export async function registerRoutes(
 ): Promise<Server> {
   // Enable CORS & preflight handling for all /api/* endpoints (allows external/static frontends via VITE_API_BASE_URL)
   app.use("/api", (req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const reqPath = req.path || "";
+    const isAuthenticatedNamespace =
+      reqPath.startsWith("/admin") ||
+      reqPath.startsWith("/auth") ||
+      reqPath.startsWith("/device");
+
+    if (isAuthenticatedNamespace) {
+      const origin = String(req.headers.origin || "");
+      const host = String(req.headers["x-forwarded-host"] || req.headers.host || "");
+      const appUrl = String(process.env.APP_URL || "").trim();
+      let allowedOrigin = false;
+      if (origin) {
+        try {
+          const parsedOrigin = new URL(origin);
+          const originHost = parsedOrigin.hostname.toLowerCase();
+          const reqHostname = host.split(":")[0].toLowerCase();
+          const appHostname = appUrl ? new URL(appUrl).hostname.toLowerCase() : "";
+          allowedOrigin =
+            originHost === "localhost" ||
+            originHost === "127.0.0.1" ||
+            originHost.endsWith(".run.app") ||
+            originHost.endsWith(".github.io") ||
+            (Boolean(appHostname) && originHost === appHostname) ||
+            (Boolean(reqHostname) && originHost === reqHostname);
+        } catch {
+          allowedOrigin = false;
+        }
+      }
+      if (allowedOrigin) {
+        res.setHeader("Access-Control-Allow-Origin", origin);
+        res.setHeader("Vary", "Origin");
+      }
+    } else {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+    }
+
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept");
     if (req.method === "OPTIONS") {
@@ -291,56 +328,102 @@ export async function registerRoutes(
         });
       }
 
+      const extraAdminEmails =
+        process.env.ADMIN_EMAILS || process.env.VITE_ADMIN_EMAILS || "";
+      const bootstrapAdmin = isAdminEmail(authUser.email, extraAdminEmails);
+
       if (existing) {
         const needsEmail = !existing.email && Boolean(authUser.email);
-        const needsName = !String(existing.display_name || "").trim() && Boolean(resolvedDisplayName);
+        const needsName =
+          !String(existing.display_name || "").trim() && Boolean(resolvedDisplayName);
+        const currentRole = resolveUserRole({
+          role: existing.role,
+          email: existing.email || authUser.email,
+          extraAllowlistRaw: extraAdminEmails,
+        });
+        const needsRoleHeal =
+          bootstrapAdmin && String(existing.role || "").toUpperCase() !== "ADMIN";
 
-        if (needsEmail || needsName) {
+        if (needsEmail || needsName || needsRoleHeal) {
           const patch: Record<string, unknown> = {};
           if (needsEmail) patch.email = authUser.email || null;
           if (needsName) patch.display_name = resolvedDisplayName;
+          if (needsRoleHeal) patch.role = "ADMIN";
 
-          const { data: patched } = await adminClient
+          let { data: patched, error: patchError } = await adminClient
             .from("profiles")
             .update(patch)
             .eq("id", authUser.id)
             .select("*")
             .maybeSingle();
 
+          if (patchError && needsRoleHeal) {
+            delete patch.role;
+            if (Object.keys(patch).length > 0) {
+              const retryRes = await adminClient
+                .from("profiles")
+                .update(patch)
+                .eq("id", authUser.id)
+                .select("*")
+                .maybeSingle();
+              patched = retryRes.data;
+            }
+          }
+
           return res.json({
             ok: true,
             recovered: false,
-            profile: patched || { ...existing, ...patch },
+            profile: {
+              ...(patched || { ...existing, ...patch }),
+              role: currentRole,
+            },
           });
         }
 
         return res.json({
           ok: true,
           recovered: false,
-          profile: existing,
+          profile: {
+            ...existing,
+            role: currentRole,
+          },
         });
       }
 
       const now = new Date();
       const trialStartIso = now.toISOString();
       const trialEndIso = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      const assignedRole = bootstrapAdmin ? "ADMIN" : "USER";
 
-      const insertPayload = {
+      const insertPayload: Record<string, unknown> = {
         id: authUser.id,
         email: authUser.email || null,
         display_name: resolvedDisplayName,
-        plan: "TRIAL",
+        role: assignedRole,
+        plan: bootstrapAdmin ? "PREMIUM" : "TRIAL",
         subscription_status: "ACTIVE",
         trial_start: trialStartIso,
         trial_end: trialEndIso,
         created_at: authUser.created_at || trialStartIso,
       };
 
-      const { data: inserted, error: insertError } = await adminClient
+      let { data: inserted, error: insertError } = await adminClient
         .from("profiles")
         .insert(insertPayload)
         .select("*")
         .maybeSingle();
+
+      // Forward/backward compatibility if SQL migration 006 hasn't added profiles.role yet
+      if (insertError && /role/i.test(insertError.message || "")) {
+        const { role: _omitted, ...legacyInsertPayload } = insertPayload;
+        const retryInsert = await adminClient
+          .from("profiles")
+          .insert(legacyInsertPayload)
+          .select("*")
+          .maybeSingle();
+        inserted = retryInsert.data;
+        insertError = retryInsert.error;
+      }
 
       if (insertError) {
         // Handle concurrent creation (e.g. database trigger ran simultaneously)
@@ -351,7 +434,18 @@ export async function registerRoutes(
             .eq("id", authUser.id)
             .maybeSingle();
           if (refetch) {
-            return res.json({ ok: true, recovered: true, profile: refetch });
+            return res.json({
+              ok: true,
+              recovered: true,
+              profile: {
+                ...refetch,
+                role: resolveUserRole({
+                  role: refetch.role,
+                  email: refetch.email || authUser.email,
+                  extraAllowlistRaw: extraAdminEmails,
+                }),
+              },
+            });
           }
         }
         return res.status(500).json({
@@ -364,7 +458,10 @@ export async function registerRoutes(
       return res.json({
         ok: true,
         recovered: true,
-        profile: inserted || insertPayload,
+        profile: {
+          ...(inserted || insertPayload),
+          role: assignedRole,
+        },
       });
     } catch (err: any) {
       return res.status(500).json({
@@ -374,6 +471,9 @@ export async function registerRoutes(
       });
     }
   });
+
+  // Admin Portal Phase 1 & Device Tracking APIs
+  registerAdminRoutes(app);
 
   // OCR Receipt analysis endpoint using shared 2-pass Gemini multi-model fallback chain + configured GEMINI_BACKUP_MODELS
   app.post("/api/ocr/receipt", async (req, res) => {

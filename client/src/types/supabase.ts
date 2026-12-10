@@ -1,4 +1,5 @@
 import type { UserPlan } from "./subscription";
+import type { UserRole } from "@shared/adminAccess";
 
 export type SubscriptionStatus = "ACTIVE" | "EXPIRED" | "CANCELED" | "PAST_DUE" | string;
 
@@ -13,6 +14,7 @@ export interface SupabaseProfileRow {
   id: string;
   display_name: string | null;
   email: string | null;
+  role?: UserRole;
   plan: UserPlan;
   subscription_status: SubscriptionStatus;
   trial_start: string | null;

@@ -79,6 +79,7 @@ export const bg = {
     reports: "Отчети",
     backup: "Архив",
     settings: "Настройки",
+    admin: "Админ",
     more: "Още",
     moreMenuTitle: "Още модули",
     mobileNavAria: "Основна навигация",
@@ -96,6 +97,7 @@ export const bg = {
       aiAnalysis: "Автоматични финансови препоръки",
       backup: "Облачен архив & Google Drive",
       settings: "Абонамент, лимити и настройки",
+      admin: "Админ портал и управление на платформата",
     },
   },
   header: {

@@ -1,5 +1,6 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import type { UserPlan } from "@/types/subscription";
+import { isAdminEmail, resolveUserRole } from "@shared/adminAccess";
 import type {
   EffectivePlanState,
   FeatureUsageLogEntry,
@@ -20,7 +21,7 @@ export const DEFAULT_SUPABASE_LIMITS: Record<
   TRIAL: { ocr_limit: 10, ai_limit: 25 },
   BASIC: { ocr_limit: 0, ai_limit: 0 },
   PRO: { ocr_limit: 15, ai_limit: 50 },
-  PREMIUM: { ocr_limit: 60, ai_limit: 250 },
+  PREMIUM: { ocr_limit: 100, ai_limit: 250 },
 };
 
 export function normalizePlanCode(raw: unknown): UserPlan {
@@ -262,11 +263,13 @@ export async function ensureProfileAndTrialForUser(
     const trialEnd = addDays(now, TRIAL_DURATION_DAYS).toISOString();
     const createdAt = (user as { created_at?: string })?.created_at || trialStart;
 
+    const isBootstrapAdmin = isAdminEmail(user.email);
     const newProfilePayload: SupabaseProfileRow = {
       id: user.id,
       display_name: displayName,
       email: user.email || null,
-      plan: "TRIAL" as UserPlan,
+      role: isBootstrapAdmin ? "ADMIN" : "USER",
+      plan: (isBootstrapAdmin ? "PREMIUM" : "TRIAL") as UserPlan,
       subscription_status: "ACTIVE",
       trial_start: trialStart,
       trial_end: trialEnd,
@@ -318,20 +321,28 @@ export async function ensureProfileAndTrialForUser(
 
   let profileRow = existing;
 
-  // Backfill missing email or blank display_name on recovered/existing profile without touching plan/trial fields
+  // Backfill missing email, blank display_name, or missing bootstrap admin role without overwriting simulated plan
   const missingEmail = !profileRow.email && Boolean(user.email);
   const missingDisplayName = !String(profileRow.display_name || "").trim() && Boolean(displayName);
-  if (missingEmail || missingDisplayName) {
+  const resolvedRole = resolveUserRole({
+    role: profileRow.role,
+    email: user.email || profileRow.email,
+  });
+  const needsRoleFix = profileRow.role !== resolvedRole;
+  if (missingEmail || missingDisplayName || needsRoleFix) {
     const patch: Record<string, unknown> = {};
     if (missingEmail) patch.email = user.email || null;
     if (missingDisplayName) patch.display_name = displayName;
+    if (needsRoleFix && resolvedRole === "ADMIN") patch.role = "ADMIN";
 
-    const { data: patchedRow } = await client
-      .from("profiles")
-      .update(patch)
-      .eq("id", user.id)
-      .select("*")
-      .maybeSingle();
+    const { data: patchedRow } = Object.keys(patch).length > 0
+      ? await client
+          .from("profiles")
+          .update(patch)
+          .eq("id", user.id)
+          .select("*")
+          .maybeSingle()
+      : { data: null };
 
     if (patchedRow) {
       profileRow = patchedRow as SupabaseProfileRow;
@@ -343,6 +354,7 @@ export async function ensureProfileAndTrialForUser(
       } else {
         profileRow = {
           ...profileRow,
+          role: resolvedRole,
           ...(missingEmail ? { email: user.email || null } : {}),
           ...(missingDisplayName ? { display_name: displayName } : {}),
         };
@@ -523,7 +535,54 @@ export async function logFeatureUsageToSupabase(
   userId: string,
   featureName: FeatureUsageName,
   metadata?: Record<string, unknown> | null
-): Promise<{ logged: boolean; updatedStats?: SupabaseUsageStatsRow }> {
+): Promise<{
+  logged: boolean;
+  blocked?: boolean;
+  reason?: "plan_restricted" | "limit_reached";
+  updatedStats?: SupabaseUsageStatsRow;
+}> {
+  const isOcr = featureName === "OCR_SCAN";
+
+  // Enforce plan & quota BEFORE persisting usage log or incrementing counters
+  let current: SupabaseUsageStatsRow;
+  try {
+    const [{ data: profData }, statsRow, limits] = await Promise.all([
+      client.from("profiles").select("*").eq("id", userId).maybeSingle(),
+      ensureUsageStatsForUser(client, userId),
+      loadSubscriptionLimits(client),
+    ]);
+    current = statsRow;
+
+    const planState = computeEffectivePlanState(
+      (profData as SupabaseProfileRow | null) ?? null
+    );
+    const activeLimits = limits[planState.effectivePlan] || DEFAULT_SUPABASE_LIMITS.BASIC;
+    const limit = isOcr ? activeLimits.ocr_limit : activeLimits.ai_limit;
+    const used = isOcr
+      ? Number(current.ocr_used) || 0
+      : Number(current.ai_requests_used) || 0;
+
+    if (planState.effectivePlan === "BASIC" || limit <= 0) {
+      return {
+        logged: false,
+        blocked: true,
+        reason: "plan_restricted",
+        updatedStats: current,
+      };
+    }
+
+    if (used >= limit) {
+      return {
+        logged: false,
+        blocked: true,
+        reason: "limit_reached",
+        updatedStats: current,
+      };
+    }
+  } catch {
+    current = await ensureUsageStatsForUser(client, userId);
+  }
+
   const entry: FeatureUsageLogEntry = {
     user_id: userId,
     feature_name: featureName,
@@ -543,10 +602,7 @@ export async function logFeatureUsageToSupabase(
     console.warn("[SupabaseUsageLog] Failed inserting feature_usage_logs:", err);
   }
 
-  // Update usage_stats counter silently (analytics only — no enforcement in Phase 1)
   try {
-    const current = await ensureUsageStatsForUser(client, userId);
-    const isOcr = featureName === "OCR_SCAN";
     const nextPatch = {
       ocr_used: (Number(current.ocr_used) || 0) + (isOcr ? 1 : 0),
       ai_requests_used: (Number(current.ai_requests_used) || 0) + (isOcr ? 0 : 1),
@@ -566,6 +622,6 @@ export async function logFeatureUsageToSupabase(
       },
     };
   } catch {
-    return { logged };
+    return { logged, updatedStats: current };
   }
 }
