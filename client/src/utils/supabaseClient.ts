@@ -11,10 +11,11 @@ let configLoadPromise: Promise<SupabasePublicConfig | null> | null = null;
 
 function readEnvSupabaseConfig(): SupabasePublicConfig | null {
   try {
-    const env = (import.meta as any)?.env || {};
-    const url = String(env.VITE_SUPABASE_URL || "").trim();
+    const url = String(import.meta.env.VITE_SUPABASE_URL || "").trim();
     const publishableKey = String(
-      env.VITE_SUPABASE_PUBLISHABLE_KEY || env.VITE_SUPABASE_ANON_KEY || ""
+      import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+        import.meta.env.VITE_SUPABASE_ANON_KEY ||
+        ""
     ).trim();
 
     if (url && publishableKey) {

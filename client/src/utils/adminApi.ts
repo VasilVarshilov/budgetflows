@@ -1,50 +1,910 @@
-import type { AdminOverviewResponse } from "@/types/admin";
+import type { SupabaseClient, User } from "@supabase/supabase-js";
+import type {
+  AdminCloudSyncStatus,
+  AdminOverviewResponse,
+  AdminUserRecord,
+} from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
 import type { SubscriptionStatus } from "@/types/supabase";
-import type { UserRole } from "@shared/adminAccess";
+import {
+  isAdminEmail,
+  normalizeUserRole,
+  resolveUserRole,
+  type UserRole,
+} from "@shared/adminAccess";
+import { getSupabaseClientAsync } from "./supabaseClient";
 
-function resolveApiUrl(path: string): string {
-  try {
-    const rawBase = String((import.meta as any)?.env?.VITE_API_BASE_URL || "").trim();
-    if (rawBase) {
-      return `${rawBase.replace(/\/+$/, "")}${path}`;
-    }
-  } catch {
-    // ignore in non-Vite runtimes
-  }
-  return path;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+interface AuthDirectoryEntry {
+  id: string;
+  email: string | null;
+  created_at: string | null;
+  last_sign_in_at: string | null;
+  auth_provider: string | null;
+  display_name: string | null;
 }
 
-async function parseJsonSafe(res: Response): Promise<any> {
+function normalizePlan(raw: unknown): UserPlan {
+  const upper = String(raw || "").trim().toUpperCase();
+  if (
+    upper === "BASIC" ||
+    upper === "PRO" ||
+    upper === "PREMIUM" ||
+    upper === "TRIAL"
+  ) {
+    return upper;
+  }
+  return "TRIAL";
+}
+
+function getExtraAdminAllowlist(): string {
   try {
-    return await res.json();
+    return String(import.meta.env.VITE_ADMIN_EMAILS || "");
   } catch {
-    return null;
+    return "";
   }
 }
 
-export async function fetchAdminOverview(
-  accessToken: string
-): Promise<AdminOverviewResponse> {
-  const res = await fetch(resolveApiUrl("/api/admin/overview"), {
-    method: "GET",
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${accessToken}`,
-    },
+function formatFeatureLabel(featureName: string): string {
+  switch (featureName) {
+    case "OCR_SCAN":
+      return "Receipt OCR Scans";
+    case "AI_CHAT":
+      return "AI Assistant Chat";
+    case "AI_MONTHLY_REVIEW":
+      return "Monthly AI Reviews";
+    case "AI_ANALYSIS":
+      return "Financial AI Analysis";
+    case "INVENTORY_AI":
+      return "Inventory AI Insights";
+    default:
+      return featureName;
+  }
+}
+
+function resolveDisplayNameFromMeta(
+  email?: string | null,
+  fallbackName?: string | null
+): string {
+  const clean = String(fallbackName || "").trim();
+  if (clean) return clean;
+  if (email && email.includes("@")) {
+    return email.split("@")[0] || "User";
+  }
+  return "User";
+}
+
+function detectDeviceFromNavigator(
+  userAgent: string,
+  isMobileViewport: boolean
+): { deviceLabel: string; platform: string; browserInfo: string } {
+  const ua = (userAgent || "").toLowerCase();
+
+  let deviceLabel = "Desktop";
+  let platform = "desktop";
+
+  if (/iphone/.test(ua)) {
+    deviceLabel = "iPhone";
+    platform = "ios";
+  } else if (/ipad/.test(ua)) {
+    deviceLabel = "iPad";
+    platform = "ios";
+  } else if (/android/.test(ua)) {
+    deviceLabel = /mobile/.test(ua) ? "Android Phone" : "Android";
+    platform = "android";
+  } else if (isMobileViewport) {
+    deviceLabel = "Mobile Browser";
+    platform = "mobile_web";
+  } else if (/macintosh|mac os x/.test(ua)) {
+    deviceLabel = "Mac Desktop";
+    platform = "desktop";
+  } else if (/windows/.test(ua)) {
+    deviceLabel = "Windows Desktop";
+    platform = "desktop";
+  } else if (/linux/.test(ua)) {
+    deviceLabel = "Linux Desktop";
+    platform = "desktop";
+  }
+
+  let browser = "Browser";
+  if (/edg\//.test(ua)) browser = "Edge";
+  else if (/chrome|crios/.test(ua)) browser = "Chrome";
+  else if (/firefox|fxios/.test(ua)) browser = "Firefox";
+  else if (/safari/.test(ua)) browser = "Safari";
+
+  return {
+    deviceLabel,
+    platform,
+    browserInfo: browser,
+  };
+}
+
+async function requireSupabaseAdmin(): Promise<{
+  supabase: SupabaseClient;
+  adminUser: User;
+  adminRole: UserRole;
+}> {
+  const supabase = await getSupabaseClientAsync();
+  if (!supabase) {
+    throw new Error("Supabase client is not configured.");
+  }
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  let activeUser = user;
+  if (authError || !activeUser) {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    activeUser = session?.user ?? null;
+  }
+
+  if (!activeUser) {
+    throw new Error("Authentication required to access Admin Portal.");
+  }
+
+  let profileRole: unknown = null;
+  const { data: roleRow, error: roleErr } = await supabase
+    .from("profiles")
+    .select("role")
+    .eq("id", activeUser.id)
+    .maybeSingle();
+
+  if (!roleErr && roleRow) {
+    profileRole = (roleRow as { role?: unknown }).role;
+  }
+
+  const extraAllowlist = getExtraAdminAllowlist();
+  const resolvedRole = resolveUserRole({
+    role: profileRole,
+    email: activeUser.email,
+    extraAllowlistRaw: extraAllowlist,
   });
 
-  const body = await parseJsonSafe(res);
-  if (!res.ok || !body?.ok) {
-    throw new Error(
-      body?.message || `Failed loading admin telemetry (HTTP ${res.status})`
-    );
+  if (resolvedRole !== "ADMIN") {
+    throw new Error("Administrator access required.");
   }
-  return body as AdminOverviewResponse;
+
+  return {
+    supabase,
+    adminUser: activeUser,
+    adminRole: resolvedRole,
+  };
+}
+
+async function safeSelectRows<T = Record<string, any>>(
+  supabase: SupabaseClient,
+  relation: string,
+  columns: string,
+  warnings: string[],
+  fallbackRelation?: string
+): Promise<T[]> {
+  const { data, error } = await supabase.from(relation).select(columns);
+  if (!error) {
+    return (data || []) as T[];
+  }
+  if (fallbackRelation) {
+    const fallbackRes = await supabase.from(fallbackRelation).select("user_id");
+    if (!fallbackRes.error) {
+      return (fallbackRes.data || []) as T[];
+    }
+  }
+  warnings.push(`${relation}: ${error.message}`);
+  return [];
+}
+
+async function countUserIdsFromRelation(
+  supabase: SupabaseClient,
+  viewName: string,
+  fallbackTable: string,
+  warnings: string[]
+): Promise<Map<string, number>> {
+  const rows = await safeSelectRows<{ user_id?: string }>(
+    supabase,
+    viewName,
+    "user_id",
+    warnings,
+    fallbackTable
+  );
+  const map = new Map<string, number>();
+  for (const row of rows) {
+    const uid = typeof row?.user_id === "string" ? row.user_id : "";
+    if (!uid) continue;
+    map.set(uid, (map.get(uid) || 0) + 1);
+  }
+  return map;
+}
+
+async function writeSupabaseAdminAuditLog(
+  supabase: SupabaseClient,
+  entry: {
+    adminUserId: string;
+    adminEmail: string;
+    action: string;
+    targetUserId?: string | null;
+    targetEmail?: string | null;
+    previousValue?: Record<string, unknown> | null;
+    newValue?: Record<string, unknown> | null;
+    details?: Record<string, unknown>;
+  }
+): Promise<void> {
+  try {
+    const payload = {
+      admin_user_id: entry.adminUserId,
+      admin_email: entry.adminEmail,
+      action: entry.action,
+      target_user_id: entry.targetUserId || null,
+      target_email: entry.targetEmail || null,
+      previous_value: entry.previousValue || null,
+      new_value: entry.newValue || null,
+      details: entry.details || {},
+    };
+    const { error } = await supabase.from("admin_audit_logs").insert(payload);
+    if (error) {
+      if (error.code === "23514" || /check constraint/i.test(error.message || "")) {
+        const { error: fallbackErr } = await supabase.from("admin_audit_logs").insert({
+          ...payload,
+          action: "MANUAL_MODIFICATION",
+          details: {
+            ...(entry.details || {}),
+            original_action: entry.action,
+          },
+        });
+        if (!fallbackErr) return;
+      }
+      console.warn("[AdminAuditLog] Supabase insert warning:", error.message);
+    }
+  } catch (err) {
+    console.warn("[AdminAuditLog] Failed writing Supabase audit entry:", err);
+  }
+}
+
+async function fetchTargetProfileOrRecover(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<Record<string, any>> {
+  const { data: existing, error: fetchErr } = await supabase
+    .from("profiles")
+    .select("*")
+    .eq("id", userId)
+    .maybeSingle();
+
+  if (fetchErr) {
+    throw new Error(fetchErr.message);
+  }
+  if (existing) {
+    return existing as Record<string, any>;
+  }
+
+  // Attempt RPC recovery from auth.users if user exists only in auth.users
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc(
+    "admin_recover_user_profile",
+    { target_user_id: userId }
+  );
+  if (!rpcErr && rpcRes && typeof rpcRes === "object" && (rpcRes as any).profile) {
+    return (rpcRes as any).profile as Record<string, any>;
+  }
+
+  throw new Error(
+    "User profile was not found in public.profiles. Please ensure the Supabase static admin migration has been applied."
+  );
+}
+
+/**
+ * Fetches full Admin Portal overview directly from Supabase (no Express / Node backend required).
+ */
+export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
+  const { supabase, adminUser } = await requireSupabaseAdmin();
+  const warnings: string[] = [];
+
+  const [
+    authRpcResult,
+    profilesRows,
+    usageStatsRows,
+    upgradeRequestRows,
+    featureLogsRows,
+    cloudSyncRows,
+    userDevicesRows,
+    auditLogsRows,
+    monthlyUsersRows,
+    expensesCountMap,
+    incomesCountMap,
+    inventoryCountMap,
+    budgetsCountMap,
+    shoppingCountMap,
+    savingsGoalsCountMap,
+    savingsTxCountMap,
+  ] = await Promise.all([
+    (async (): Promise<AuthDirectoryEntry[]> => {
+      try {
+        const { data, error } = await supabase.rpc("admin_list_auth_users");
+        if (error) {
+          // Gracefully degrade if optional RPC hasn't been deployed yet
+          return [];
+        }
+        return Array.isArray(data) ? (data as AuthDirectoryEntry[]) : [];
+      } catch {
+        return [];
+      }
+    })(),
+    (async () => {
+      const withRole = await supabase
+        .from("profiles")
+        .select(
+          "id, email, display_name, role, plan, subscription_status, trial_start, trial_end, created_at, updated_at"
+        );
+      if (!withRole.error) {
+        return (withRole.data || []) as Record<string, any>[];
+      }
+      return safeSelectRows<Record<string, any>>(
+        supabase,
+        "profiles",
+        "id, email, display_name, plan, subscription_status, trial_start, trial_end, created_at, updated_at",
+        warnings
+      );
+    })(),
+    safeSelectRows<Record<string, any>>(
+      supabase,
+      "usage_stats",
+      "user_id, ocr_used, ai_requests_used, usage_reset_date, updated_at",
+      warnings
+    ),
+    safeSelectRows<Record<string, any>>(
+      supabase,
+      "upgrade_requests",
+      "id, user_id, requested_plan, status, created_at",
+      warnings
+    ),
+    safeSelectRows<Record<string, any>>(
+      supabase,
+      "feature_usage_logs",
+      "id, user_id, feature_name, created_at",
+      warnings
+    ),
+    safeSelectRows<Record<string, any>>(
+      supabase,
+      "cloud_sync_metadata",
+      "user_id, last_synced_at, last_device_id, records_synced, migrated_from_local_at, updated_at",
+      warnings
+    ),
+    safeSelectRows<Record<string, any>>(
+      supabase,
+      "user_devices",
+      "user_id, device_id, device_label, platform, browser_info, last_seen_at",
+      warnings
+    ),
+    (async () => {
+      const { data, error } = await supabase
+        .from("admin_audit_logs")
+        .select(
+          "id, created_at, admin_user_id, admin_email, action, target_user_id, target_email, previous_value, new_value, details"
+        )
+        .order("created_at", { ascending: false })
+        .limit(200);
+      if (error) {
+        warnings.push(`admin_audit_logs: ${error.message}`);
+        return [];
+      }
+      return (data || []) as Record<string, any>[];
+    })(),
+    safeSelectRows<{ user_id?: string }>(
+      supabase,
+      "monthly_records_with_users",
+      "user_id",
+      warnings,
+      "user_monthly_records"
+    ),
+    countUserIdsFromRelation(supabase, "expenses_with_users", "user_expenses", warnings),
+    countUserIdsFromRelation(supabase, "income_with_users", "user_incomes", warnings),
+    countUserIdsFromRelation(supabase, "inventory_with_users", "home_inventory", warnings),
+    countUserIdsFromRelation(supabase, "budgets_with_users", "user_budgets", warnings),
+    countUserIdsFromRelation(
+      supabase,
+      "shopping_checklists_with_users",
+      "shopping_checklists",
+      warnings
+    ),
+    countUserIdsFromRelation(
+      supabase,
+      "savings_goals_with_users",
+      "savings_goals",
+      warnings
+    ),
+    countUserIdsFromRelation(supabase, "savings_with_users", "user_savings", warnings),
+  ]);
+
+  const authMap = new Map<string, AuthDirectoryEntry>(
+    authRpcResult.filter((u) => u?.id).map((u) => [String(u.id), u])
+  );
+  const profileMap = new Map<string, Record<string, any>>(
+    profilesRows.filter((p) => p?.id).map((p) => [String(p.id), p])
+  );
+  const usageMap = new Map<string, Record<string, any>>(
+    usageStatsRows.filter((u) => u?.user_id).map((u) => [String(u.user_id), u])
+  );
+  const cloudMap = new Map<string, Record<string, any>>(
+    cloudSyncRows.filter((c) => c?.user_id).map((c) => [String(c.user_id), c])
+  );
+
+  const monthlyCountMap = new Map<string, number>();
+  for (const r of monthlyUsersRows) {
+    if (r?.user_id) {
+      monthlyCountMap.set(r.user_id, (monthlyCountMap.get(r.user_id) || 0) + 1);
+    }
+  }
+
+  const devicesByUser = new Map<
+    string,
+    Array<{
+      deviceId: string;
+      deviceLabel: string;
+      platform: string;
+      browserInfo: string | null;
+      lastSeenAt: string | null;
+    }>
+  >();
+
+  for (const row of userDevicesRows) {
+    const uid = String(row?.user_id || "");
+    if (!uid) continue;
+    const list = devicesByUser.get(uid) || [];
+    list.push({
+      deviceId: String(row.device_id || ""),
+      deviceLabel: String(row.device_label || "Desktop"),
+      platform: String(row.platform || "web"),
+      browserInfo: row.browser_info ? String(row.browser_info) : null,
+      lastSeenAt: row.last_seen_at ? String(row.last_seen_at) : null,
+    });
+    devicesByUser.set(uid, list);
+  }
+
+  const lastFeatureActivityByUser = new Map<string, string>();
+  const perUserFeatureCounts = new Map<string, { ocr: number; ai: number }>();
+  const featureCounts = new Map<string, number>();
+  const dailyTrendMap = new Map<string, { ocrScans: number; aiRequests: number }>();
+
+  const now = new Date();
+  for (let offset = 13; offset >= 0; offset--) {
+    const d = new Date(now.getTime() - offset * DAY_MS);
+    const key = d.toISOString().slice(0, 10);
+    dailyTrendMap.set(key, { ocrScans: 0, aiRequests: 0 });
+  }
+
+  for (const logRow of featureLogsRows) {
+    const uid = String(logRow?.user_id || "");
+    const fname = String(logRow?.feature_name || "");
+    const createdAt = logRow?.created_at ? String(logRow.created_at) : "";
+    if (fname) {
+      featureCounts.set(fname, (featureCounts.get(fname) || 0) + 1);
+    }
+    if (uid) {
+      const prev = lastFeatureActivityByUser.get(uid);
+      if (createdAt && (!prev || createdAt > prev)) {
+        lastFeatureActivityByUser.set(uid, createdAt);
+      }
+      const counters = perUserFeatureCounts.get(uid) || { ocr: 0, ai: 0 };
+      if (fname === "OCR_SCAN") counters.ocr += 1;
+      else if (fname) counters.ai += 1;
+      perUserFeatureCounts.set(uid, counters);
+    }
+    if (createdAt) {
+      const dayKey = createdAt.slice(0, 10);
+      const bucket = dailyTrendMap.get(dayKey);
+      if (bucket) {
+        if (fname === "OCR_SCAN") bucket.ocrScans += 1;
+        else bucket.aiRequests += 1;
+      }
+    }
+  }
+
+  const allUserIds = new Set<string>([
+    ...Array.from(authMap.keys()),
+    ...Array.from(profileMap.keys()),
+  ]);
+
+  const nowMs = now.getTime();
+  const startOfTodayUtc = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  ).getTime();
+  const startOfMonthUtc = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)
+  ).getTime();
+
+  let trialUsers = 0;
+  let basicUsers = 0;
+  let proUsers = 0;
+  let premiumUsers = 0;
+  let registeredToday = 0;
+  let registeredThisMonth = 0;
+
+  const extraAdminEmails = getExtraAdminAllowlist();
+
+  const users: AdminUserRecord[] = Array.from(allUserIds).map((uid) => {
+    const authEntry = authMap.get(uid) || null;
+    const prof = profileMap.get(uid) || null;
+    const usage = usageMap.get(uid) || null;
+    const cloud = cloudMap.get(uid) || null;
+
+    const hasProfile = Boolean(prof);
+    const email =
+      String(
+        prof?.email ||
+          authEntry?.email ||
+          (uid === adminUser.id ? adminUser.email : "") ||
+          ""
+      ).trim() || "(no-email)";
+    const displayName =
+      String(prof?.display_name || "").trim() ||
+      resolveDisplayNameFromMeta(email, authEntry?.display_name);
+    const role = resolveUserRole({
+      role: prof?.role,
+      email: prof?.email || authEntry?.email,
+      extraAllowlistRaw: extraAdminEmails,
+    });
+    const rawPlan = normalizePlan(prof?.plan);
+    const trialEndIso = prof?.trial_end ? String(prof.trial_end) : null;
+    const trialEndMs = trialEndIso ? Date.parse(trialEndIso) : NaN;
+    const isExpiredTrial =
+      rawPlan === "TRIAL" && Number.isFinite(trialEndMs) && trialEndMs <= nowMs;
+    const plan: UserPlan = isExpiredTrial ? "BASIC" : rawPlan;
+    const subscriptionStatus = (
+      isExpiredTrial
+        ? "EXPIRED"
+        : String(prof?.subscription_status || "ACTIVE").toUpperCase()
+    ) as SubscriptionStatus;
+    const createdAt =
+      (authEntry?.created_at ? String(authEntry.created_at) : null) ||
+      (prof?.created_at ? String(prof.created_at) : null);
+
+    if (hasProfile) {
+      if (plan === "TRIAL") trialUsers += 1;
+      else if (plan === "BASIC") basicUsers += 1;
+      else if (plan === "PRO") proUsers += 1;
+      else if (plan === "PREMIUM") premiumUsers += 1;
+    }
+
+    const createdMs = createdAt ? Date.parse(createdAt) : NaN;
+    if (Number.isFinite(createdMs)) {
+      if (createdMs >= startOfTodayUtc) registeredToday += 1;
+      if (createdMs >= startOfMonthUtc) registeredThisMonth += 1;
+    }
+
+    const expensesCount = expensesCountMap.get(uid) || 0;
+    const incomesCount = incomesCountMap.get(uid) || 0;
+    const inventoryCount = inventoryCountMap.get(uid) || 0;
+    const budgetsCount = budgetsCountMap.get(uid) || 0;
+    const shoppingListsCount = shoppingCountMap.get(uid) || 0;
+    const savingsGoalsCount = savingsGoalsCountMap.get(uid) || 0;
+    const savingsTransactionsCount = savingsTxCountMap.get(uid) || 0;
+    const monthlyCount = monthlyCountMap.get(uid) || 0;
+    const totalCloudRecordsCalculated =
+      expensesCount +
+      incomesCount +
+      inventoryCount +
+      budgetsCount +
+      shoppingListsCount +
+      savingsGoalsCount +
+      savingsTransactionsCount +
+      monthlyCount;
+
+    const userDevices = [...(devicesByUser.get(uid) || [])].sort((a, b) =>
+      String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || ""))
+    );
+    const lastCloudDeviceId = cloud?.last_device_id ? String(cloud.last_device_id) : null;
+    if (
+      lastCloudDeviceId &&
+      !userDevices.some((d) => d.deviceId === lastCloudDeviceId)
+    ) {
+      userDevices.push({
+        deviceId: lastCloudDeviceId,
+        deviceLabel: "Desktop",
+        platform: "web",
+        browserInfo: null,
+        lastSeenAt: cloud?.last_synced_at ? String(cloud.last_synced_at) : null,
+      });
+    }
+
+    const currentDeviceCount = userDevices.length;
+    const lastActiveDevice = userDevices[0]?.deviceLabel || null;
+    const lastActiveDeviceAt =
+      userDevices[0]?.lastSeenAt ||
+      (cloud?.last_synced_at ? String(cloud.last_synced_at) : null);
+
+    const lastSyncedAt = cloud?.last_synced_at ? String(cloud.last_synced_at) : null;
+    const lastSyncMs = lastSyncedAt ? Date.parse(lastSyncedAt) : NaN;
+    const recordsSynced = Number(cloud?.records_synced ?? 0) || 0;
+
+    let storageHealthIssue: string | null = null;
+    if (!hasProfile) {
+      storageHealthIssue = "Missing public.profiles row for authenticated user.";
+    } else if (totalCloudRecordsCalculated > 0 && !cloud) {
+      storageHealthIssue =
+        "Cloud domain records exist without a cloud_sync_metadata record.";
+    } else if (
+      cloud &&
+      (recordsSynced < 0 || (recordsSynced === 0 && totalCloudRecordsCalculated > 5))
+    ) {
+      storageHealthIssue =
+        "cloud_sync_metadata records_synced counter is out of sync with stored rows.";
+    }
+
+    let cloudSyncStatus: AdminCloudSyncStatus = "never_synced";
+    if (!hasProfile) {
+      cloudSyncStatus = "missing_profile";
+    } else if (storageHealthIssue) {
+      cloudSyncStatus = "error";
+    } else if (Number.isFinite(lastSyncMs)) {
+      const ageMs = nowMs - lastSyncMs;
+      if (ageMs >= 30 * DAY_MS) cloudSyncStatus = "stale_30d";
+      else if (ageMs >= 7 * DAY_MS) cloudSyncStatus = "stale_7d";
+      else cloudSyncStatus = "healthy";
+    } else {
+      cloudSyncStatus = "never_synced";
+    }
+
+    const ocrFromLogs = perUserFeatureCounts.get(uid)?.ocr || 0;
+    const aiFromLogs = perUserFeatureCounts.get(uid)?.ai || 0;
+    const ocrUsed = Math.max(Number(usage?.ocr_used ?? 0) || 0, ocrFromLogs);
+    const aiRequestsUsed = Math.max(
+      Number(usage?.ai_requests_used ?? 0) || 0,
+      aiFromLogs
+    );
+
+    const lastLogin =
+      (authEntry?.last_sign_in_at ? String(authEntry.last_sign_in_at) : null) ||
+      (uid === adminUser.id && adminUser.last_sign_in_at
+        ? String(adminUser.last_sign_in_at)
+        : null);
+
+    const lastActivityCandidates = [
+      lastFeatureActivityByUser.get(uid),
+      usage?.updated_at ? String(usage.updated_at) : null,
+      lastSyncedAt,
+      lastLogin,
+    ].filter((v): v is string => Boolean(v));
+    const lastFeatureActivityAt =
+      lastActivityCandidates.sort((a, b) => b.localeCompare(a))[0] || null;
+
+    const authProvider = String(
+      authEntry?.auth_provider ||
+        (uid === adminUser.id ? adminUser.app_metadata?.provider : null) ||
+        "email"
+    ).toLowerCase();
+
+    return {
+      id: uid,
+      email,
+      displayName,
+      role,
+      plan,
+      subscriptionStatus,
+      createdAt,
+      trialStart: prof?.trial_start ? String(prof.trial_start) : null,
+      trialEnd: trialEndIso,
+      lastLogin,
+      authProvider,
+      hasProfile,
+      ocrUsed,
+      aiRequestsUsed,
+      usageResetDate: usage?.usage_reset_date ? String(usage.usage_reset_date) : null,
+      lastFeatureActivityAt,
+      currentDeviceCount,
+      lastActiveDevice,
+      lastActiveDeviceAt,
+      devices: userDevices,
+      cloudSyncStatus,
+      lastSyncedAt,
+      recordsSynced,
+      storageHealthIssue,
+      storageStats: {
+        expensesCount,
+        incomesCount,
+        inventoryCount,
+        budgetsCount,
+        shoppingListsCount,
+        savingsGoalsCount,
+        savingsTransactionsCount,
+        totalCloudRecordsCalculated,
+      },
+    };
+  });
+
+  users.sort((a, b) =>
+    String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+  );
+
+  const userById = new Map(users.map((u) => [u.id, u]));
+
+  const upgradeRequests = [...upgradeRequestRows]
+    .map((r) => {
+      const target = userById.get(String(r.user_id || ""));
+      return {
+        id: String(r.id || ""),
+        userId: String(r.user_id || ""),
+        email: target?.email || "(unknown user)",
+        displayName: target?.displayName || "User",
+        currentPlan: target?.plan || "TRIAL",
+        requestedPlan:
+          String(r.requested_plan || "").toUpperCase() === "PREMIUM"
+            ? ("PREMIUM" as const)
+            : ("PRO" as const),
+        status: String(r.status || "PENDING").toUpperCase() as
+          | "PENDING"
+          | "APPROVED"
+          | "REJECTED",
+        createdAt: String(r.created_at || new Date().toISOString()),
+      };
+    })
+    .filter((r) => Boolean(r.id))
+    .sort((a, b) => {
+      if (a.status === "PENDING" && b.status !== "PENDING") return -1;
+      if (a.status !== "PENDING" && b.status === "PENDING") return 1;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+  const totalOcrFromLogs = featureCounts.get("OCR_SCAN") || 0;
+  const totalMonthlyReviews = featureCounts.get("AI_MONTHLY_REVIEW") || 0;
+  const totalInventoryAiRequests = featureCounts.get("INVENTORY_AI") || 0;
+  const totalAiChat = featureCounts.get("AI_CHAT") || 0;
+  const totalAiAnalysis = featureCounts.get("AI_ANALYSIS") || 0;
+
+  const totalOcrFromStats = users.reduce((sum, u) => sum + u.ocrUsed, 0);
+  const totalAiFromStats = users.reduce((sum, u) => sum + u.aiRequestsUsed, 0);
+  const totalAiFromLogs =
+    totalMonthlyReviews + totalInventoryAiRequests + totalAiChat + totalAiAnalysis;
+
+  const totalOcrScans = Math.max(totalOcrFromLogs, totalOcrFromStats);
+  const totalAiRequests = Math.max(totalAiFromLogs, totalAiFromStats);
+
+  const knownFeatures = [
+    "OCR_SCAN",
+    "AI_CHAT",
+    "AI_MONTHLY_REVIEW",
+    "AI_ANALYSIS",
+    "INVENTORY_AI",
+  ];
+  for (const key of Array.from(featureCounts.keys())) {
+    if (!knownFeatures.includes(key)) knownFeatures.push(key);
+  }
+
+  const rawBreakdown = knownFeatures.map((fname) => ({
+    featureName: fname,
+    label: formatFeatureLabel(fname),
+    count: featureCounts.get(fname) || 0,
+  }));
+  const totalEvents = rawBreakdown.reduce((sum, item) => sum + item.count, 0);
+  const featureBreakdown = rawBreakdown
+    .map((item) => ({
+      ...item,
+      sharePercent: totalEvents > 0 ? Math.round((item.count / totalEvents) * 100) : 0,
+    }))
+    .sort((a, b) => b.count - a.count);
+
+  const dailyTrend = Array.from(dailyTrendMap.entries()).map(([date, vals]) => ({
+    date,
+    ocrScans: vals.ocrScans,
+    aiRequests: vals.aiRequests,
+    total: vals.ocrScans + vals.aiRequests,
+  }));
+
+  const mostActiveUsers = users
+    .map((u) => ({
+      userId: u.id,
+      email: u.email,
+      displayName: u.displayName,
+      plan: u.plan,
+      ocrUsage: u.ocrUsed,
+      aiUsage: u.aiRequestsUsed,
+      totalUsage: u.ocrUsed + u.aiRequestsUsed,
+      lastActivity: u.lastFeatureActivityAt || u.lastLogin,
+    }))
+    .filter((u) => u.totalUsage > 0 || Boolean(u.lastActivity))
+    .sort((a, b) => {
+      if (b.totalUsage !== a.totalUsage) return b.totalUsage - a.totalUsage;
+      return String(b.lastActivity || "").localeCompare(String(a.lastActivity || ""));
+    })
+    .slice(0, 25);
+
+  const profilesCreated = users.filter((u) => u.hasProfile).length;
+  const missingProfileUsers = users.filter((u) => !u.hasProfile);
+  const totalCloudUsers = users.filter(
+    (u) => Boolean(u.lastSyncedAt) || u.storageStats.totalCloudRecordsCalculated > 0
+  ).length;
+  const cloudStorageEnabled = users.filter((u) => Boolean(u.lastSyncedAt)).length;
+  const notSynced7dUsers = users.filter((u) => {
+    if (!u.lastSyncedAt) return u.hasProfile;
+    return nowMs - Date.parse(u.lastSyncedAt) >= 7 * DAY_MS;
+  });
+  const notSynced30dUsers = users.filter((u) => {
+    if (!u.lastSyncedAt) return u.hasProfile;
+    return nowMs - Date.parse(u.lastSyncedAt) >= 30 * DAY_MS;
+  });
+  const storageErrorUsers = users.filter((u) => Boolean(u.storageHealthIssue));
+  const healthyUsersCount = users.filter(
+    (u) => u.cloudSyncStatus === "healthy"
+  ).length;
+  const syncHealthPercent =
+    users.length > 0
+      ? Math.round(((users.length - storageErrorUsers.length) / users.length) * 100)
+      : 100;
+
+  const auditLogs = [...auditLogsRows]
+    .map((row) => ({
+      id: String(row.id || ""),
+      createdAt: String(row.created_at || new Date().toISOString()),
+      adminUserId: row.admin_user_id ? String(row.admin_user_id) : null,
+      adminEmail: String(row.admin_email || ""),
+      action: String(row.action || "MANUAL_MODIFICATION"),
+      targetUserId: row.target_user_id ? String(row.target_user_id) : null,
+      targetEmail: row.target_email ? String(row.target_email) : null,
+      previousValue:
+        row.previous_value && typeof row.previous_value === "object"
+          ? (row.previous_value as Record<string, unknown>)
+          : null,
+      newValue:
+        row.new_value && typeof row.new_value === "object"
+          ? (row.new_value as Record<string, unknown>)
+          : null,
+      details:
+        row.details && typeof row.details === "object"
+          ? (row.details as Record<string, unknown>)
+          : null,
+    }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 200);
+
+  return {
+    ok: true,
+    generatedAt: now.toISOString(),
+    summary: {
+      totalUsers: users.length,
+      trialUsers,
+      basicUsers,
+      proUsers,
+      premiumUsers,
+      registeredToday,
+      registeredThisMonth,
+      pendingUpgradeRequests: upgradeRequests.filter((r) => r.status === "PENDING")
+        .length,
+    },
+    users,
+    upgradeRequests,
+    usageAnalytics: {
+      totalOcrScans,
+      totalAiRequests,
+      totalMonthlyReviews,
+      totalInventoryAiRequests,
+      totalAiChat,
+      totalAiAnalysis,
+      featureBreakdown,
+      dailyTrend,
+      mostActiveUsers,
+    },
+    cloudHealth: {
+      totalCloudUsers,
+      profilesCreated,
+      usersMissingProfile: missingProfileUsers.length,
+      cloudStorageEnabled,
+      healthyUsersCount,
+      syncHealthPercent,
+      notSynced7dCount: notSynced7dUsers.length,
+      notSynced30dCount: notSynced30dUsers.length,
+      storageErrorCount: storageErrorUsers.length,
+      notSynced7dUsers: notSynced7dUsers.slice(0, 50),
+      notSynced30dUsers: notSynced30dUsers.slice(0, 50),
+      missingProfileUsers: missingProfileUsers.slice(0, 50),
+      storageErrorUsers: storageErrorUsers.slice(0, 50),
+    },
+    auditLogs,
+    warnings,
+  };
 }
 
 export async function updateAdminUserPlan(
-  accessToken: string,
   userId: string,
   payload: {
     plan: UserPlan;
@@ -54,178 +914,447 @@ export async function updateAdminUserPlan(
     resetUsage?: boolean;
   }
 ): Promise<{ ok: true; profile: Record<string, any> }> {
-  const res = await fetch(
-    resolveApiUrl(`/api/admin/users/${encodeURIComponent(userId)}/plan`),
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify(payload),
-    }
-  );
+  const { supabase, adminUser } = await requireSupabaseAdmin();
+  const existingProfile = await fetchTargetProfileOrRecover(supabase, userId);
 
-  const body = await parseJsonSafe(res);
-  if (!res.ok || !body?.ok) {
-    throw new Error(body?.message || `Failed updating user plan (HTTP ${res.status})`);
+  const nextPlan = normalizePlan(payload.plan);
+  const previousPlan = normalizePlan(existingProfile.plan);
+  const previousStatus = String(
+    existingProfile.subscription_status || "ACTIVE"
+  ).toUpperCase();
+  const nextStatus = payload.subscriptionStatus || "ACTIVE";
+
+  const updatePayload: Record<string, unknown> = {
+    plan: nextPlan,
+    subscription_status: nextStatus,
+  };
+
+  if (nextPlan === "TRIAL") {
+    const now = new Date();
+    updatePayload.trial_start = now.toISOString();
+    updatePayload.trial_end = new Date(now.getTime() + 7 * DAY_MS).toISOString();
   }
-  return body;
+
+  const { data: updatedProfile, error: updateError } = await supabase
+    .from("profiles")
+    .update(updatePayload)
+    .eq("id", userId)
+    .select("*")
+    .maybeSingle();
+
+  if (updateError) {
+    throw new Error(updateError.message);
+  }
+
+  if (payload.resetUsage) {
+    const nextResetDate = new Date(Date.now() + 30 * DAY_MS).toISOString();
+    await supabase.from("usage_stats").upsert(
+      {
+        user_id: userId,
+        ocr_used: 0,
+        ai_requests_used: 0,
+        usage_reset_date: nextResetDate,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    );
+  }
+
+  const note = payload.note ? payload.note.trim().slice(0, 300) : "";
+  const actionVariant = payload.actionVariant
+    ? payload.actionVariant.trim().slice(0, 60)
+    : "";
+  const action =
+    previousPlan !== nextPlan || actionVariant
+      ? "PLAN_CHANGED"
+      : previousStatus !== nextStatus
+      ? "SUBSCRIPTION_STATUS_UPDATED"
+      : "MANUAL_MODIFICATION";
+
+  await writeSupabaseAdminAuditLog(supabase, {
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email || "admin",
+    action,
+    targetUserId: userId,
+    targetEmail: existingProfile.email || null,
+    previousValue: {
+      plan: previousPlan,
+      subscription_status: previousStatus,
+    },
+    newValue: {
+      plan: nextPlan,
+      subscription_status: nextStatus,
+    },
+    details: {
+      ...(note ? { note } : {}),
+      ...(actionVariant ? { action_variant: actionVariant } : {}),
+      ...(payload.resetUsage ? { usage_reset: true } : {}),
+    },
+  });
+
+  return {
+    ok: true,
+    profile: (updatedProfile as Record<string, any>) || {
+      ...existingProfile,
+      ...updatePayload,
+    },
+  };
 }
 
 export async function expireAdminUserTrial(
-  accessToken: string,
   userId: string,
   note?: string
 ): Promise<{ ok: true; profile: Record<string, any> }> {
-  const res = await fetch(
-    resolveApiUrl(`/api/admin/users/${encodeURIComponent(userId)}/expire-trial`),
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify(note ? { note } : {}),
-    }
-  );
+  const { supabase, adminUser } = await requireSupabaseAdmin();
+  const existingProfile = await fetchTargetProfileOrRecover(supabase, userId);
 
-  const body = await parseJsonSafe(res);
-  if (!res.ok || !body?.ok) {
-    throw new Error(body?.message || `Failed expiring user trial (HTTP ${res.status})`);
+  const previousPlan = normalizePlan(existingProfile.plan);
+  const previousStatus = String(
+    existingProfile.subscription_status || "ACTIVE"
+  ).toUpperCase();
+  const previousTrialEnd = existingProfile.trial_end
+    ? String(existingProfile.trial_end)
+    : null;
+
+  const now = new Date();
+  const yesterdayIso = new Date(now.getTime() - DAY_MS).toISOString();
+  const existingStartMs = existingProfile.trial_start
+    ? Date.parse(String(existingProfile.trial_start))
+    : NaN;
+  const safeTrialStartIso =
+    Number.isFinite(existingStartMs) && existingStartMs < now.getTime() - DAY_MS
+      ? String(existingProfile.trial_start)
+      : new Date(now.getTime() - 8 * DAY_MS).toISOString();
+
+  const updatePayload = {
+    plan: "BASIC",
+    subscription_status: "EXPIRED",
+    trial_start: safeTrialStartIso,
+    trial_end: yesterdayIso,
+  };
+
+  const { data: updatedProfile, error: updateError } = await supabase
+    .from("profiles")
+    .update(updatePayload)
+    .eq("id", userId)
+    .select("*")
+    .maybeSingle();
+
+  if (updateError) {
+    throw new Error(updateError.message);
   }
-  return body;
+
+  await writeSupabaseAdminAuditLog(supabase, {
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email || "admin",
+    action: "TRIAL_EXPIRED",
+    targetUserId: userId,
+    targetEmail: existingProfile.email || null,
+    previousValue: {
+      plan: previousPlan,
+      subscription_status: previousStatus,
+      trial_end: previousTrialEnd,
+    },
+    newValue: {
+      plan: "BASIC",
+      subscription_status: "EXPIRED",
+      trial_end: yesterdayIso,
+    },
+    details: note ? { note } : { source: "supabase_admin_expire_trial" },
+  });
+
+  return {
+    ok: true,
+    profile: (updatedProfile as Record<string, any>) || {
+      ...existingProfile,
+      ...updatePayload,
+    },
+  };
 }
 
 export async function resetAdminUserUsage(
-  accessToken: string,
   userId: string,
   scope: "ocr" | "ai" | "all",
   note?: string
 ): Promise<{ ok: true; scope: string; usage: Record<string, any> }> {
-  const res = await fetch(
-    resolveApiUrl(`/api/admin/users/${encodeURIComponent(userId)}/reset-usage`),
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ scope, ...(note ? { note } : {}) }),
-    }
-  );
+  const { supabase, adminUser } = await requireSupabaseAdmin();
+  const targetProfile = await fetchTargetProfileOrRecover(supabase, userId);
 
-  const body = await parseJsonSafe(res);
-  if (!res.ok || !body?.ok) {
-    throw new Error(body?.message || `Failed resetting usage counters (HTTP ${res.status})`);
+  const { data: existingUsage, error: usageFetchErr } = await supabase
+    .from("usage_stats")
+    .select("*")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (usageFetchErr) {
+    throw new Error(usageFetchErr.message);
   }
-  return body;
+
+  const prevOcrUsed = Number(existingUsage?.ocr_used ?? 0) || 0;
+  const prevAiUsed = Number(existingUsage?.ai_requests_used ?? 0) || 0;
+
+  const nextOcrUsed = scope === "ocr" || scope === "all" ? 0 : prevOcrUsed;
+  const nextAiUsed = scope === "ai" || scope === "all" ? 0 : prevAiUsed;
+  const nowIso = new Date().toISOString();
+  const usageResetDate =
+    existingUsage?.usage_reset_date ||
+    new Date(Date.now() + 30 * DAY_MS).toISOString();
+
+  const upsertPayload = {
+    user_id: userId,
+    ocr_used: nextOcrUsed,
+    ai_requests_used: nextAiUsed,
+    usage_reset_date: usageResetDate,
+    updated_at: nowIso,
+  };
+
+  const { data: updatedUsage, error: upsertError } = await supabase
+    .from("usage_stats")
+    .upsert(upsertPayload, { onConflict: "user_id" })
+    .select("*")
+    .maybeSingle();
+
+  if (upsertError) {
+    throw new Error(upsertError.message);
+  }
+
+  const action =
+    scope === "ocr"
+      ? "OCR_USAGE_RESET"
+      : scope === "ai"
+      ? "AI_USAGE_RESET"
+      : "USAGE_RESET";
+
+  await writeSupabaseAdminAuditLog(supabase, {
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email || "admin",
+    action,
+    targetUserId: userId,
+    targetEmail: targetProfile.email || null,
+    previousValue: {
+      ocr_used: prevOcrUsed,
+      ai_requests_used: prevAiUsed,
+    },
+    newValue: {
+      ocr_used: nextOcrUsed,
+      ai_requests_used: nextAiUsed,
+    },
+    details: {
+      scope,
+      ...(note ? { note } : {}),
+    },
+  });
+
+  return {
+    ok: true,
+    scope,
+    usage: (updatedUsage as Record<string, any>) || upsertPayload,
+  };
 }
 
 export async function updateAdminUserRole(
-  accessToken: string,
   userId: string,
   role: UserRole,
   note?: string
 ): Promise<{ ok: true; profile: Record<string, any> }> {
-  const res = await fetch(
-    resolveApiUrl(`/api/admin/users/${encodeURIComponent(userId)}/role`),
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ role, ...(note ? { note } : {}) }),
-    }
-  );
+  const { supabase, adminUser } = await requireSupabaseAdmin();
 
-  const body = await parseJsonSafe(res);
-  if (!res.ok || !body?.ok) {
-    throw new Error(body?.message || `Failed updating admin role (HTTP ${res.status})`);
+  if (userId === adminUser.id && role === "USER") {
+    throw new Error("Safety guard: You cannot remove your own admin role.");
   }
-  return body;
+
+  const existingProfile = await fetchTargetProfileOrRecover(supabase, userId);
+
+  if (
+    role === "USER" &&
+    isAdminEmail(existingProfile.email, getExtraAdminAllowlist())
+  ) {
+    throw new Error("Primary bootstrap administrator account cannot be demoted.");
+  }
+
+  const previousRole = normalizeUserRole(existingProfile.role);
+
+  const { data: updatedProfile, error: updateError } = await supabase
+    .from("profiles")
+    .update({ role })
+    .eq("id", userId)
+    .select("*")
+    .maybeSingle();
+
+  if (updateError) {
+    throw new Error(updateError.message);
+  }
+
+  const action = role === "ADMIN" ? "PROMOTED_TO_ADMIN" : "DEMOTED_TO_USER";
+
+  await writeSupabaseAdminAuditLog(supabase, {
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email || "admin",
+    action,
+    targetUserId: userId,
+    targetEmail: existingProfile.email || null,
+    previousValue: {
+      role: previousRole,
+      plan: normalizePlan(existingProfile.plan),
+    },
+    newValue: {
+      role,
+      plan: normalizePlan(existingProfile.plan),
+    },
+    details: note ? { note } : { source: "supabase_admin_role_management" },
+  });
+
+  return {
+    ok: true,
+    profile: {
+      ...((updatedProfile as Record<string, any>) || existingProfile),
+      role,
+    },
+  };
 }
 
 export async function recoverAdminUserProfile(
-  accessToken: string,
   userId: string
 ): Promise<{ ok: true; created: boolean; profile: Record<string, any> }> {
-  const res = await fetch(
-    resolveApiUrl(`/api/admin/users/${encodeURIComponent(userId)}/recover-profile`),
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({}),
-    }
-  );
+  const { supabase } = await requireSupabaseAdmin();
 
-  const body = await parseJsonSafe(res);
-  if (!res.ok || !body?.ok) {
-    throw new Error(body?.message || `Failed recovering profile (HTTP ${res.status})`);
+  const { data, error } = await supabase.rpc("admin_recover_user_profile", {
+    target_user_id: userId,
+  });
+
+  if (error) {
+    throw new Error(error.message || "Failed recovering user profile via Supabase RPC.");
   }
-  return body;
+
+  const payload = (data || {}) as {
+    created?: boolean;
+    profile?: Record<string, any>;
+  };
+  return {
+    ok: true,
+    created: Boolean(payload.created),
+    profile: payload.profile || {},
+  };
 }
 
 export async function decideAdminUpgradeRequest(
-  accessToken: string,
   requestId: string,
   decision: "APPROVE" | "REJECT"
 ): Promise<{ ok: true; decision: "APPROVED" | "REJECTED" }> {
-  const res = await fetch(
-    resolveApiUrl(
-      `/api/admin/upgrade-requests/${encodeURIComponent(requestId)}/decision`
-    ),
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ decision }),
-    }
-  );
+  const { supabase, adminUser } = await requireSupabaseAdmin();
 
-  const body = await parseJsonSafe(res);
-  if (!res.ok || !body?.ok) {
-    throw new Error(
-      body?.message || `Failed processing upgrade request (HTTP ${res.status})`
-    );
+  const { data: reqRow, error: reqFetchErr } = await supabase
+    .from("upgrade_requests")
+    .select("*")
+    .eq("id", requestId)
+    .maybeSingle();
+
+  if (reqFetchErr) {
+    throw new Error(reqFetchErr.message);
   }
-  return body;
+  if (!reqRow) {
+    throw new Error("Upgrade request not found.");
+  }
+
+  const targetUserId = String(reqRow.user_id || "");
+  const requestedPlan = normalizePlan(reqRow.requested_plan);
+  const nextRequestStatus = decision === "APPROVE" ? "APPROVED" : "REJECTED";
+
+  const targetProfile = await fetchTargetProfileOrRecover(supabase, targetUserId);
+  const previousPlan = normalizePlan(targetProfile.plan);
+  const previousSubStatus = String(
+    targetProfile.subscription_status || "ACTIVE"
+  ).toUpperCase();
+
+  if (decision === "APPROVE") {
+    const { error: planErr } = await supabase
+      .from("profiles")
+      .update({
+        plan: requestedPlan,
+        subscription_status: "ACTIVE",
+      })
+      .eq("id", targetUserId);
+
+    if (planErr) {
+      throw new Error(planErr.message);
+    }
+  }
+
+  const { error: reqUpdateErr } = await supabase
+    .from("upgrade_requests")
+    .update({ status: nextRequestStatus })
+    .eq("id", requestId);
+
+  if (reqUpdateErr) {
+    throw new Error(reqUpdateErr.message);
+  }
+
+  await writeSupabaseAdminAuditLog(supabase, {
+    adminUserId: adminUser.id,
+    adminEmail: adminUser.email || "admin",
+    action: decision === "APPROVE" ? "UPGRADE_APPROVED" : "UPGRADE_REJECTED",
+    targetUserId,
+    targetEmail: targetProfile.email || null,
+    previousValue: {
+      plan: previousPlan,
+      subscription_status: previousSubStatus,
+      request_status: reqRow.status,
+    },
+    newValue: {
+      plan: decision === "APPROVE" ? requestedPlan : previousPlan,
+      subscription_status: decision === "APPROVE" ? "ACTIVE" : previousSubStatus,
+      request_status: nextRequestStatus,
+    },
+    details: {
+      request_id: requestId,
+      requested_plan: requestedPlan,
+    },
+  });
+
+  return {
+    ok: true,
+    decision: nextRequestStatus,
+  };
 }
 
+/**
+ * Persists lightweight device heartbeat directly into `public.user_devices` via Supabase RLS
+ * (works on GitHub Pages without any backend `/api/device/heartbeat` endpoint).
+ */
 export async function sendDeviceHeartbeat(
-  accessToken: string,
+  userId: string,
   deviceId: string
 ): Promise<void> {
-  if (!accessToken || !deviceId || typeof fetch === "undefined") return;
+  const cleanUserId = String(userId || "").trim();
+  const cleanDeviceId = String(deviceId || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "")
+    .slice(0, 128);
+  if (!cleanUserId || cleanDeviceId.length < 3) return;
+
   try {
-    const platformHint =
+    const supabase = await getSupabaseClientAsync();
+    if (!supabase) return;
+
+    const ua =
+      typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
+    const isMobileViewport =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
-      window.matchMedia("(max-width: 767px)").matches
-        ? "mobile_web"
-        : "desktop_web";
+      window.matchMedia("(max-width: 767px)").matches;
+    const parsed = detectDeviceFromNavigator(ua, isMobileViewport);
 
-    await fetch(resolveApiUrl("/api/device/heartbeat"), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
+    await supabase.from("user_devices").upsert(
+      {
+        user_id: cleanUserId,
+        device_id: cleanDeviceId,
+        device_label: parsed.deviceLabel,
+        platform: parsed.platform,
+        browser_info: parsed.browserInfo,
+        last_seen_at: new Date().toISOString(),
       },
-      body: JSON.stringify({ deviceId, platformHint }),
-    });
+      { onConflict: "user_id,device_id" }
+    );
   } catch {
     // Non-blocking heartbeat must never fail user interaction
   }

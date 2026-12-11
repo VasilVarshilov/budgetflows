@@ -444,14 +444,13 @@ const AppContent: React.FC = () => {
     ? [...MOBILE_MORE_TABS, ADMIN_NAV_TAB_CONFIG]
     : MOBILE_MORE_TABS;
 
-  const lastHeartbeatTokenRef = useRef<string | null>(null);
+  const lastHeartbeatUserRef = useRef<string | null>(null);
   useEffect(() => {
-    const token = supabaseSession?.access_token;
-    if (!token || !supabaseUser?.id) return;
-    if (lastHeartbeatTokenRef.current === token) return;
-    lastHeartbeatTokenRef.current = token;
+    if (!supabaseSession?.access_token || !supabaseUser?.id) return;
+    if (lastHeartbeatUserRef.current === supabaseUser.id) return;
+    lastHeartbeatUserRef.current = supabaseUser.id;
     const deviceId = getOrCreateDeviceId();
-    void sendDeviceHeartbeat(token, deviceId);
+    void sendDeviceHeartbeat(supabaseUser.id, deviceId);
   }, [supabaseSession?.access_token, supabaseUser?.id]);
 
   useEffect(() => {

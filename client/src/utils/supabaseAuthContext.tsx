@@ -771,7 +771,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const userRole = useMemo<UserRole>(() => {
     if (!user) return "USER";
-    const extraAdminEnv = (import.meta as any)?.env?.VITE_ADMIN_EMAILS;
+    let extraAdminEnv = "";
+    try {
+      extraAdminEnv = String(import.meta.env.VITE_ADMIN_EMAILS || "");
+    } catch {
+      extraAdminEnv = "";
+    }
     return resolveUserRole({
       role: profile?.role,
       email: user.email || profile?.email,

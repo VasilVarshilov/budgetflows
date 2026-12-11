@@ -45,7 +45,6 @@ type AdminSectionTab =
 export const AdminPortalTab: React.FC = () => {
   const {
     user,
-    session,
     isAdmin: isAuthorizedAdmin,
     userRole,
     effectivePlanState,
@@ -61,7 +60,7 @@ export const AdminPortalTab: React.FC = () => {
 
   const loadOverview = useCallback(
     async (opts?: { silent?: boolean }) => {
-      if (!isAuthorizedAdmin || !session?.access_token) {
+      if (!isAuthorizedAdmin || !user?.id) {
         setIsLoading(false);
         return;
       }
@@ -72,7 +71,7 @@ export const AdminPortalTab: React.FC = () => {
       }
       setErrorMsg(null);
       try {
-        const data = await fetchAdminOverview(session.access_token);
+        const data = await fetchAdminOverview();
         setOverview(data);
       } catch (err: any) {
         setErrorMsg(err?.message || "Failed loading Admin Portal telemetry.");
@@ -81,7 +80,7 @@ export const AdminPortalTab: React.FC = () => {
         setIsRefreshing(false);
       }
     },
-    [isAuthorizedAdmin, session?.access_token]
+    [isAuthorizedAdmin, user?.id]
   );
 
   useEffect(() => {
@@ -108,14 +107,12 @@ export const AdminPortalTab: React.FC = () => {
       actionVariant?: string;
     }
   ) => {
-    if (!session?.access_token) throw new Error("Missing admin session.");
-    await updateAdminUserPlan(session.access_token, userId, payload);
+    await updateAdminUserPlan(userId, payload);
     await Promise.all([loadOverview({ silent: true }), syncSelfIfNeeded(userId)]);
   };
 
   const handleExpireUserTrial = async (userId: string, note?: string) => {
-    if (!session?.access_token) throw new Error("Missing admin session.");
-    await expireAdminUserTrial(session.access_token, userId, note);
+    await expireAdminUserTrial(userId, note);
     await Promise.all([loadOverview({ silent: true }), syncSelfIfNeeded(userId)]);
   };
 
@@ -124,8 +121,7 @@ export const AdminPortalTab: React.FC = () => {
     scope: "ocr" | "ai" | "all",
     note?: string
   ) => {
-    if (!session?.access_token) throw new Error("Missing admin session.");
-    await resetAdminUserUsage(session.access_token, userId, scope, note);
+    await resetAdminUserUsage(userId, scope, note);
     await Promise.all([loadOverview({ silent: true }), syncSelfIfNeeded(userId)]);
   };
 
@@ -134,14 +130,12 @@ export const AdminPortalTab: React.FC = () => {
     role: UserRole,
     note?: string
   ) => {
-    if (!session?.access_token) throw new Error("Missing admin session.");
-    await updateAdminUserRole(session.access_token, userId, role, note);
+    await updateAdminUserRole(userId, role, note);
     await Promise.all([loadOverview({ silent: true }), syncSelfIfNeeded(userId)]);
   };
 
   const handleRecoverUserProfile = async (userId: string) => {
-    if (!session?.access_token) throw new Error("Missing admin session.");
-    await recoverAdminUserProfile(session.access_token, userId);
+    await recoverAdminUserProfile(userId);
     await Promise.all([loadOverview({ silent: true }), syncSelfIfNeeded(userId)]);
   };
 
@@ -149,8 +143,7 @@ export const AdminPortalTab: React.FC = () => {
     requestId: string,
     decision: "APPROVE" | "REJECT"
   ) => {
-    if (!session?.access_token) throw new Error("Missing admin session.");
-    await decideAdminUpgradeRequest(session.access_token, requestId, decision);
+    await decideAdminUpgradeRequest(requestId, decision);
     await Promise.all([loadOverview({ silent: true }), refreshAccountState()]);
   };
 
