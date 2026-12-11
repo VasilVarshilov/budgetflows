@@ -226,6 +226,66 @@ async function safeSelectRows<T = Record<string, any>>(
   return [];
 }
 
+function normalizeUid(raw: unknown): string {
+  return String(raw || "").trim().toLowerCase();
+}
+
+function isMissingColumnError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    /does not exist|schema cache|Could not find the/i.test(String(error.message || ""))
+  );
+}
+
+async function upsertUsageStatsResilient(
+  adminClient: SupabaseClient,
+  payload: {
+    user_id: string;
+    ocr_used: number;
+    ai_requests_used: number;
+    usage_reset_date?: string;
+    updated_at?: string;
+  }
+): Promise<{ data: Record<string, any> | null; error: { message: string } | null }> {
+  const candidates: Record<string, unknown>[] = [
+    payload,
+    {
+      user_id: payload.user_id,
+      ocr_used: payload.ocr_used,
+      ai_requests_used: payload.ai_requests_used,
+      ...(payload.usage_reset_date ? { usage_reset_date: payload.usage_reset_date } : {}),
+    },
+    {
+      user_id: payload.user_id,
+      ocr_used: payload.ocr_used,
+      ai_requests_used: payload.ai_requests_used,
+    },
+  ];
+
+  let lastError: { message: string } | null = null;
+  for (const candidate of candidates) {
+    const res = await adminClient
+      .from("usage_stats")
+      .upsert(candidate, { onConflict: "user_id" })
+      .select("*")
+      .maybeSingle();
+
+    if (!res.error) {
+      return { data: (res.data as Record<string, any> | null) ?? candidate, error: null };
+    }
+    lastError = res.error;
+    if (!isMissingColumnError(res.error)) {
+      return { data: null, error: res.error };
+    }
+  }
+
+  return { data: null, error: lastError };
+}
+
 async function countUserIdsFromRelation(
   adminClient: SupabaseClient,
   viewName: string,
@@ -241,7 +301,7 @@ async function countUserIdsFromRelation(
   );
   const map = new Map<string, number>();
   for (const row of rows) {
-    const uid = typeof row?.user_id === "string" ? row.user_id : "";
+    const uid = normalizeUid(row?.user_id);
     if (!uid) continue;
     map.set(uid, (map.get(uid) || 0) + 1);
   }
@@ -450,7 +510,7 @@ export function registerAdminRoutes(app: Express): void {
     try {
       const [
         authUsers,
-        profilesRows,
+        profilesResult,
         usageStatsRows,
         upgradeRequestRows,
         featureLogsRows,
@@ -467,28 +527,42 @@ export function registerAdminRoutes(app: Express): void {
         savingsTxCountMap,
       ] = await Promise.all([
         listAllAuthUsers(adminClient),
-        (async () => {
-          const withRole = await adminClient
+        (async (): Promise<{ rows: Record<string, any>[]; loaded: boolean }> => {
+          const primary = await adminClient.from("profiles").select("*");
+          if (!primary.error) {
+            return {
+              rows: (primary.data || []) as Record<string, any>[],
+              loaded: true,
+            };
+          }
+          const coreColumns = await adminClient
             .from("profiles")
             .select(
-              "id, email, display_name, role, plan, subscription_status, trial_start, trial_end, created_at, updated_at"
+              "id, email, display_name, plan, subscription_status, trial_start, trial_end, created_at"
             );
-          if (!withRole.error) {
-            return (withRole.data || []) as Record<string, any>[];
+          if (!coreColumns.error) {
+            return {
+              rows: (coreColumns.data || []) as Record<string, any>[],
+              loaded: true,
+            };
           }
-          return safeSelectRows<Record<string, any>>(
-            adminClient,
-            "profiles",
-            "id, email, display_name, plan, subscription_status, trial_start, trial_end, created_at, updated_at",
-            warnings
-          );
+          warnings.push(`profiles: ${primary.error.message}`);
+          return { rows: [], loaded: false };
         })(),
-        safeSelectRows<Record<string, any>>(
-          adminClient,
-          "usage_stats",
-          "user_id, ocr_used, ai_requests_used, usage_reset_date, updated_at",
-          warnings
-        ),
+        (async (): Promise<Record<string, any>[]> => {
+          const primary = await adminClient.from("usage_stats").select("*");
+          if (!primary.error) {
+            return (primary.data || []) as Record<string, any>[];
+          }
+          const coreUsage = await adminClient
+            .from("usage_stats")
+            .select("user_id, ocr_used, ai_requests_used");
+          if (!coreUsage.error) {
+            return (coreUsage.data || []) as Record<string, any>[];
+          }
+          warnings.push(`usage_stats: ${primary.error.message}`);
+          return [];
+        })(),
         safeSelectRows<Record<string, any>>(
           adminClient,
           "upgrade_requests",
@@ -545,20 +619,26 @@ export function registerAdminRoutes(app: Express): void {
         countUserIdsFromRelation(adminClient, "savings_with_users", "user_savings", warnings),
       ]);
 
-      const authMap = new Map<string, User>(authUsers.map((u) => [u.id, u]));
+      const profilesLoaded = profilesResult.loaded;
+      const profilesRows = profilesResult.rows;
+
+      const authMap = new Map<string, User>(
+        authUsers.map((u) => [normalizeUid(u.id), u])
+      );
       const profileMap = new Map<string, Record<string, any>>(
-        profilesRows.filter((p) => p?.id).map((p) => [String(p.id), p])
+        profilesRows.filter((p) => p?.id).map((p) => [normalizeUid(p.id), p])
       );
       const usageMap = new Map<string, Record<string, any>>(
-        usageStatsRows.filter((u) => u?.user_id).map((u) => [String(u.user_id), u])
+        usageStatsRows.filter((u) => u?.user_id).map((u) => [normalizeUid(u.user_id), u])
       );
       const cloudMap = new Map<string, Record<string, any>>(
-        cloudSyncRows.filter((c) => c?.user_id).map((c) => [String(c.user_id), c])
+        cloudSyncRows.filter((c) => c?.user_id).map((c) => [normalizeUid(c.user_id), c])
       );
       const monthlyCountMap = new Map<string, number>();
       for (const r of monthlyUsersRows) {
-        if (r?.user_id) {
-          monthlyCountMap.set(r.user_id, (monthlyCountMap.get(r.user_id) || 0) + 1);
+        const uid = normalizeUid(r?.user_id);
+        if (uid) {
+          monthlyCountMap.set(uid, (monthlyCountMap.get(uid) || 0) + 1);
         }
       }
 
@@ -570,7 +650,7 @@ export function registerAdminRoutes(app: Express): void {
         lastSeenAt: string | null;
       }>>();
       for (const row of userDevicesRows) {
-        const uid = String(row?.user_id || "");
+        const uid = normalizeUid(row?.user_id);
         if (!uid) continue;
         const list = devicesByUser.get(uid) || [];
         list.push({
@@ -596,7 +676,7 @@ export function registerAdminRoutes(app: Express): void {
       }
 
       for (const logRow of featureLogsRows) {
-        const uid = String(logRow?.user_id || "");
+        const uid = normalizeUid(logRow?.user_id);
         const fname = String(logRow?.feature_name || "");
         const createdAt = logRow?.created_at ? String(logRow.created_at) : "";
         if (fname) {
@@ -645,13 +725,15 @@ export function registerAdminRoutes(app: Express): void {
       const extraAdminEmails =
         process.env.ADMIN_EMAILS || process.env.VITE_ADMIN_EMAILS || "";
 
-      const users = Array.from(allUserIds).map((uid) => {
-        const authUser = authMap.get(uid) || null;
-        const prof = profileMap.get(uid) || null;
-        const usage = usageMap.get(uid) || null;
-        const cloud = cloudMap.get(uid) || null;
+      const users = Array.from(allUserIds).map((uidKey) => {
+        const authUser = authMap.get(uidKey) || null;
+        const prof = profileMap.get(uidKey) || null;
+        const usage = usageMap.get(uidKey) || null;
+        const cloud = cloudMap.get(uidKey) || null;
+        const canonicalUid = String(prof?.id || authUser?.id || uidKey);
 
-        const hasProfile = Boolean(prof);
+        const hasProfile = profilesLoaded ? Boolean(prof) : true;
+        const isActuallyMissingProfile = profilesLoaded && !prof;
         const email =
           String(prof?.email || authUser?.email || "").trim() || "(no-email)";
         const displayName =
@@ -675,7 +757,7 @@ export function registerAdminRoutes(app: Express): void {
           (authUser?.created_at ? String(authUser.created_at) : null) ||
           (prof?.created_at ? String(prof.created_at) : null);
 
-        if (hasProfile) {
+        if (prof) {
           if (plan === "TRIAL") trialUsers += 1;
           else if (plan === "BASIC") basicUsers += 1;
           else if (plan === "PRO") proUsers += 1;
@@ -688,14 +770,14 @@ export function registerAdminRoutes(app: Express): void {
           if (createdMs >= startOfMonthUtc) registeredThisMonth += 1;
         }
 
-        const expensesCount = expensesCountMap.get(uid) || 0;
-        const incomesCount = incomesCountMap.get(uid) || 0;
-        const inventoryCount = inventoryCountMap.get(uid) || 0;
-        const budgetsCount = budgetsCountMap.get(uid) || 0;
-        const shoppingListsCount = shoppingCountMap.get(uid) || 0;
-        const savingsGoalsCount = savingsGoalsCountMap.get(uid) || 0;
-        const savingsTransactionsCount = savingsTxCountMap.get(uid) || 0;
-        const monthlyCount = monthlyCountMap.get(uid) || 0;
+        const expensesCount = expensesCountMap.get(uidKey) || 0;
+        const incomesCount = incomesCountMap.get(uidKey) || 0;
+        const inventoryCount = inventoryCountMap.get(uidKey) || 0;
+        const budgetsCount = budgetsCountMap.get(uidKey) || 0;
+        const shoppingListsCount = shoppingCountMap.get(uidKey) || 0;
+        const savingsGoalsCount = savingsGoalsCountMap.get(uidKey) || 0;
+        const savingsTransactionsCount = savingsTxCountMap.get(uidKey) || 0;
+        const monthlyCount = monthlyCountMap.get(uidKey) || 0;
         const totalCloudRecordsCalculated =
           expensesCount +
           incomesCount +
@@ -706,7 +788,7 @@ export function registerAdminRoutes(app: Express): void {
           savingsTransactionsCount +
           monthlyCount;
 
-        const userDevices = [...(devicesByUser.get(uid) || [])].sort((a, b) =>
+        const userDevices = [...(devicesByUser.get(uidKey) || [])].sort((a, b) =>
           String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || ""))
         );
         const lastCloudDeviceId = cloud?.last_device_id ? String(cloud.last_device_id) : null;
@@ -734,7 +816,7 @@ export function registerAdminRoutes(app: Express): void {
         const recordsSynced = Number(cloud?.records_synced ?? 0) || 0;
 
         let storageHealthIssue: string | null = null;
-        if (!hasProfile) {
+        if (isActuallyMissingProfile) {
           storageHealthIssue = "Missing public.profiles row for authenticated user.";
         } else if (totalCloudRecordsCalculated > 0 && !cloud) {
           storageHealthIssue =
@@ -752,7 +834,7 @@ export function registerAdminRoutes(app: Express): void {
           | "missing_profile"
           | "error" = "never_synced";
 
-        if (!hasProfile) {
+        if (isActuallyMissingProfile) {
           cloudSyncStatus = "missing_profile";
         } else if (storageHealthIssue) {
           cloudSyncStatus = "error";
@@ -765,8 +847,8 @@ export function registerAdminRoutes(app: Express): void {
           cloudSyncStatus = "never_synced";
         }
 
-        const ocrFromLogs = perUserFeatureCounts.get(uid)?.ocr || 0;
-        const aiFromLogs = perUserFeatureCounts.get(uid)?.ai || 0;
+        const ocrFromLogs = perUserFeatureCounts.get(uidKey)?.ocr || 0;
+        const aiFromLogs = perUserFeatureCounts.get(uidKey)?.ai || 0;
         const ocrUsed = Math.max(Number(usage?.ocr_used ?? 0) || 0, ocrFromLogs);
         const aiRequestsUsed = Math.max(
           Number(usage?.ai_requests_used ?? 0) || 0,
@@ -774,7 +856,7 @@ export function registerAdminRoutes(app: Express): void {
         );
 
         const lastActivityCandidates = [
-          lastFeatureActivityByUser.get(uid),
+          lastFeatureActivityByUser.get(uidKey),
           usage?.updated_at ? String(usage.updated_at) : null,
           lastSyncedAt,
           authUser?.last_sign_in_at ? String(authUser.last_sign_in_at) : null,
@@ -783,8 +865,16 @@ export function registerAdminRoutes(app: Express): void {
           b.localeCompare(a)
         )[0] || null;
 
+        const usageResetDate = usage?.usage_reset_date
+          ? String(usage.usage_reset_date)
+          : usage?.reset_date
+          ? String(usage.reset_date)
+          : usage?.reset_at
+          ? String(usage.reset_at)
+          : null;
+
         return {
-          id: uid,
+          id: canonicalUid,
           email,
           displayName,
           role,
@@ -800,7 +890,7 @@ export function registerAdminRoutes(app: Express): void {
           hasProfile,
           ocrUsed,
           aiRequestsUsed,
-          usageResetDate: usage?.usage_reset_date ? String(usage.usage_reset_date) : null,
+          usageResetDate,
           lastFeatureActivityAt,
           currentDeviceCount,
           lastActiveDevice,
@@ -827,11 +917,11 @@ export function registerAdminRoutes(app: Express): void {
         String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
       );
 
-      const userById = new Map(users.map((u) => [u.id, u]));
+      const userById = new Map(users.map((u) => [normalizeUid(u.id), u]));
 
       const upgradeRequests = [...upgradeRequestRows]
         .map((r) => {
-          const target = userById.get(String(r.user_id || ""));
+          const target = userById.get(normalizeUid(r.user_id));
           return {
             id: String(r.id || ""),
             userId: String(r.user_id || ""),
@@ -918,8 +1008,12 @@ export function registerAdminRoutes(app: Express): void {
         })
         .slice(0, 25);
 
-      const profilesCreated = users.filter((u) => u.hasProfile).length;
-      const missingProfileUsers = users.filter((u) => !u.hasProfile);
+      const profilesCreated = profilesLoaded
+        ? users.filter((u) => u.hasProfile).length
+        : profileMap.size;
+      const missingProfileUsers = profilesLoaded
+        ? users.filter((u) => !u.hasProfile)
+        : [];
       const totalCloudUsers = users.filter(
         (u) => Boolean(u.lastSyncedAt) || u.storageStats.totalCloudRecordsCalculated > 0
       ).length;
@@ -1098,16 +1192,13 @@ export function registerAdminRoutes(app: Express): void {
 
       if (resetUsage) {
         const nextResetDate = new Date(Date.now() + 30 * DAY_MS).toISOString();
-        await adminClient.from("usage_stats").upsert(
-          {
-            user_id: targetUserId,
-            ocr_used: 0,
-            ai_requests_used: 0,
-            usage_reset_date: nextResetDate,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "user_id" }
-        );
+        await upsertUsageStatsResilient(adminClient, {
+          user_id: targetUserId,
+          ocr_used: 0,
+          ai_requests_used: 0,
+          usage_reset_date: nextResetDate,
+          updated_at: new Date().toISOString(),
+        });
       }
 
       const action =
@@ -1293,11 +1384,8 @@ export function registerAdminRoutes(app: Express): void {
         updated_at: nowIso,
       };
 
-      const { data: updatedUsage, error: upsertError } = await adminClient
-        .from("usage_stats")
-        .upsert(upsertPayload, { onConflict: "user_id" })
-        .select("*")
-        .maybeSingle();
+      const { data: updatedUsage, error: upsertError } =
+        await upsertUsageStatsResilient(adminClient, upsertPayload);
 
       if (upsertError) {
         return res.status(500).json({

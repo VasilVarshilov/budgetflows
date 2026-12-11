@@ -176,6 +176,66 @@ async function requireSupabaseAdmin(): Promise<{
   };
 }
 
+function normalizeUid(raw: unknown): string {
+  return String(raw || "").trim().toLowerCase();
+}
+
+function isMissingColumnError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    /does not exist|schema cache|Could not find the/i.test(String(error.message || ""))
+  );
+}
+
+async function upsertUsageStatsResilient(
+  supabase: SupabaseClient,
+  payload: {
+    user_id: string;
+    ocr_used: number;
+    ai_requests_used: number;
+    usage_reset_date?: string;
+    updated_at?: string;
+  }
+): Promise<{ data: Record<string, any> | null; error: { message: string } | null }> {
+  const candidates: Record<string, unknown>[] = [
+    payload,
+    {
+      user_id: payload.user_id,
+      ocr_used: payload.ocr_used,
+      ai_requests_used: payload.ai_requests_used,
+      ...(payload.usage_reset_date ? { usage_reset_date: payload.usage_reset_date } : {}),
+    },
+    {
+      user_id: payload.user_id,
+      ocr_used: payload.ocr_used,
+      ai_requests_used: payload.ai_requests_used,
+    },
+  ];
+
+  let lastError: { message: string } | null = null;
+  for (const candidate of candidates) {
+    const res = await supabase
+      .from("usage_stats")
+      .upsert(candidate, { onConflict: "user_id" })
+      .select("*")
+      .maybeSingle();
+
+    if (!res.error) {
+      return { data: (res.data as Record<string, any> | null) ?? candidate, error: null };
+    }
+    lastError = res.error;
+    if (!isMissingColumnError(res.error)) {
+      return { data: null, error: res.error };
+    }
+  }
+
+  return { data: null, error: lastError };
+}
+
 async function safeSelectRows<T = Record<string, any>>(
   supabase: SupabaseClient,
   relation: string,
@@ -212,7 +272,7 @@ async function countUserIdsFromRelation(
   );
   const map = new Map<string, number>();
   for (const row of rows) {
-    const uid = typeof row?.user_id === "string" ? row.user_id : "";
+    const uid = normalizeUid(row?.user_id);
     if (!uid) continue;
     map.set(uid, (map.get(uid) || 0) + 1);
   }
@@ -303,7 +363,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
 
   const [
     authRpcResult,
-    profilesRows,
+    profilesResult,
     usageStatsRows,
     upgradeRequestRows,
     featureLogsRows,
@@ -331,28 +391,44 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
         return [];
       }
     })(),
-    (async () => {
-      const withRole = await supabase
+    (async (): Promise<{ rows: Record<string, any>[]; loaded: boolean }> => {
+      // Never request optional `profiles.updated_at` explicitly; select("*") reads only existing live columns.
+      const primary = await supabase.from("profiles").select("*");
+      if (!primary.error) {
+        return {
+          rows: (primary.data || []) as Record<string, any>[],
+          loaded: true,
+        };
+      }
+      const coreColumns = await supabase
         .from("profiles")
         .select(
-          "id, email, display_name, role, plan, subscription_status, trial_start, trial_end, created_at, updated_at"
+          "id, email, display_name, plan, subscription_status, trial_start, trial_end, created_at"
         );
-      if (!withRole.error) {
-        return (withRole.data || []) as Record<string, any>[];
+      if (!coreColumns.error) {
+        return {
+          rows: (coreColumns.data || []) as Record<string, any>[],
+          loaded: true,
+        };
       }
-      return safeSelectRows<Record<string, any>>(
-        supabase,
-        "profiles",
-        "id, email, display_name, plan, subscription_status, trial_start, trial_end, created_at, updated_at",
-        warnings
-      );
+      warnings.push(`profiles: ${primary.error.message}`);
+      return { rows: [], loaded: false };
     })(),
-    safeSelectRows<Record<string, any>>(
-      supabase,
-      "usage_stats",
-      "user_id, ocr_used, ai_requests_used, usage_reset_date, updated_at",
-      warnings
-    ),
+    (async (): Promise<Record<string, any>[]> => {
+      // Read existing columns dynamically so missing `usage_reset_date` or `updated_at` never fails overview load.
+      const primary = await supabase.from("usage_stats").select("*");
+      if (!primary.error) {
+        return (primary.data || []) as Record<string, any>[];
+      }
+      const coreUsage = await supabase
+        .from("usage_stats")
+        .select("user_id, ocr_used, ai_requests_used");
+      if (!coreUsage.error) {
+        return (coreUsage.data || []) as Record<string, any>[];
+      }
+      warnings.push(`usage_stats: ${primary.error.message}`);
+      return [];
+    })(),
     safeSelectRows<Record<string, any>>(
       supabase,
       "upgrade_requests",
@@ -417,23 +493,27 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
     countUserIdsFromRelation(supabase, "savings_with_users", "user_savings", warnings),
   ]);
 
+  const profilesLoaded = profilesResult.loaded;
+  const profilesRows = profilesResult.rows;
+
   const authMap = new Map<string, AuthDirectoryEntry>(
-    authRpcResult.filter((u) => u?.id).map((u) => [String(u.id), u])
+    authRpcResult.filter((u) => u?.id).map((u) => [normalizeUid(u.id), u])
   );
   const profileMap = new Map<string, Record<string, any>>(
-    profilesRows.filter((p) => p?.id).map((p) => [String(p.id), p])
+    profilesRows.filter((p) => p?.id).map((p) => [normalizeUid(p.id), p])
   );
   const usageMap = new Map<string, Record<string, any>>(
-    usageStatsRows.filter((u) => u?.user_id).map((u) => [String(u.user_id), u])
+    usageStatsRows.filter((u) => u?.user_id).map((u) => [normalizeUid(u.user_id), u])
   );
   const cloudMap = new Map<string, Record<string, any>>(
-    cloudSyncRows.filter((c) => c?.user_id).map((c) => [String(c.user_id), c])
+    cloudSyncRows.filter((c) => c?.user_id).map((c) => [normalizeUid(c.user_id), c])
   );
 
   const monthlyCountMap = new Map<string, number>();
   for (const r of monthlyUsersRows) {
-    if (r?.user_id) {
-      monthlyCountMap.set(r.user_id, (monthlyCountMap.get(r.user_id) || 0) + 1);
+    const uid = normalizeUid(r?.user_id);
+    if (uid) {
+      monthlyCountMap.set(uid, (monthlyCountMap.get(uid) || 0) + 1);
     }
   }
 
@@ -449,7 +529,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
   >();
 
   for (const row of userDevicesRows) {
-    const uid = String(row?.user_id || "");
+    const uid = normalizeUid(row?.user_id);
     if (!uid) continue;
     const list = devicesByUser.get(uid) || [];
     list.push({
@@ -475,7 +555,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
   }
 
   for (const logRow of featureLogsRows) {
-    const uid = String(logRow?.user_id || "");
+    const uid = normalizeUid(logRow?.user_id);
     const fname = String(logRow?.feature_name || "");
     const createdAt = logRow?.created_at ? String(logRow.created_at) : "";
     if (fname) {
@@ -523,18 +603,23 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
 
   const extraAdminEmails = getExtraAdminAllowlist();
 
-  const users: AdminUserRecord[] = Array.from(allUserIds).map((uid) => {
-    const authEntry = authMap.get(uid) || null;
-    const prof = profileMap.get(uid) || null;
-    const usage = usageMap.get(uid) || null;
-    const cloud = cloudMap.get(uid) || null;
+  const adminUidKey = normalizeUid(adminUser.id);
+  const users: AdminUserRecord[] = Array.from(allUserIds).map((uidKey) => {
+    const authEntry = authMap.get(uidKey) || null;
+    const prof = profileMap.get(uidKey) || null;
+    const usage = usageMap.get(uidKey) || null;
+    const cloud = cloudMap.get(uidKey) || null;
+    const canonicalUid = String(prof?.id || authEntry?.id || uidKey);
 
-    const hasProfile = Boolean(prof);
+    // Only flag a missing profile when public.profiles actually loaded cleanly.
+    const hasProfile = profilesLoaded ? Boolean(prof) : true;
+    const isActuallyMissingProfile = profilesLoaded && !prof;
+
     const email =
       String(
         prof?.email ||
           authEntry?.email ||
-          (uid === adminUser.id ? adminUser.email : "") ||
+          (uidKey === adminUidKey ? adminUser.email : "") ||
           ""
       ).trim() || "(no-email)";
     const displayName =
@@ -560,7 +645,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       (authEntry?.created_at ? String(authEntry.created_at) : null) ||
       (prof?.created_at ? String(prof.created_at) : null);
 
-    if (hasProfile) {
+    if (prof) {
       if (plan === "TRIAL") trialUsers += 1;
       else if (plan === "BASIC") basicUsers += 1;
       else if (plan === "PRO") proUsers += 1;
@@ -573,14 +658,14 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       if (createdMs >= startOfMonthUtc) registeredThisMonth += 1;
     }
 
-    const expensesCount = expensesCountMap.get(uid) || 0;
-    const incomesCount = incomesCountMap.get(uid) || 0;
-    const inventoryCount = inventoryCountMap.get(uid) || 0;
-    const budgetsCount = budgetsCountMap.get(uid) || 0;
-    const shoppingListsCount = shoppingCountMap.get(uid) || 0;
-    const savingsGoalsCount = savingsGoalsCountMap.get(uid) || 0;
-    const savingsTransactionsCount = savingsTxCountMap.get(uid) || 0;
-    const monthlyCount = monthlyCountMap.get(uid) || 0;
+    const expensesCount = expensesCountMap.get(uidKey) || 0;
+    const incomesCount = incomesCountMap.get(uidKey) || 0;
+    const inventoryCount = inventoryCountMap.get(uidKey) || 0;
+    const budgetsCount = budgetsCountMap.get(uidKey) || 0;
+    const shoppingListsCount = shoppingCountMap.get(uidKey) || 0;
+    const savingsGoalsCount = savingsGoalsCountMap.get(uidKey) || 0;
+    const savingsTransactionsCount = savingsTxCountMap.get(uidKey) || 0;
+    const monthlyCount = monthlyCountMap.get(uidKey) || 0;
     const totalCloudRecordsCalculated =
       expensesCount +
       incomesCount +
@@ -591,7 +676,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       savingsTransactionsCount +
       monthlyCount;
 
-    const userDevices = [...(devicesByUser.get(uid) || [])].sort((a, b) =>
+    const userDevices = [...(devicesByUser.get(uidKey) || [])].sort((a, b) =>
       String(b.lastSeenAt || "").localeCompare(String(a.lastSeenAt || ""))
     );
     const lastCloudDeviceId = cloud?.last_device_id ? String(cloud.last_device_id) : null;
@@ -619,7 +704,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
     const recordsSynced = Number(cloud?.records_synced ?? 0) || 0;
 
     let storageHealthIssue: string | null = null;
-    if (!hasProfile) {
+    if (isActuallyMissingProfile) {
       storageHealthIssue = "Missing public.profiles row for authenticated user.";
     } else if (totalCloudRecordsCalculated > 0 && !cloud) {
       storageHealthIssue =
@@ -633,7 +718,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
     }
 
     let cloudSyncStatus: AdminCloudSyncStatus = "never_synced";
-    if (!hasProfile) {
+    if (isActuallyMissingProfile) {
       cloudSyncStatus = "missing_profile";
     } else if (storageHealthIssue) {
       cloudSyncStatus = "error";
@@ -646,8 +731,8 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       cloudSyncStatus = "never_synced";
     }
 
-    const ocrFromLogs = perUserFeatureCounts.get(uid)?.ocr || 0;
-    const aiFromLogs = perUserFeatureCounts.get(uid)?.ai || 0;
+    const ocrFromLogs = perUserFeatureCounts.get(uidKey)?.ocr || 0;
+    const aiFromLogs = perUserFeatureCounts.get(uidKey)?.ai || 0;
     const ocrUsed = Math.max(Number(usage?.ocr_used ?? 0) || 0, ocrFromLogs);
     const aiRequestsUsed = Math.max(
       Number(usage?.ai_requests_used ?? 0) || 0,
@@ -656,12 +741,12 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
 
     const lastLogin =
       (authEntry?.last_sign_in_at ? String(authEntry.last_sign_in_at) : null) ||
-      (uid === adminUser.id && adminUser.last_sign_in_at
+      (uidKey === adminUidKey && adminUser.last_sign_in_at
         ? String(adminUser.last_sign_in_at)
         : null);
 
     const lastActivityCandidates = [
-      lastFeatureActivityByUser.get(uid),
+      lastFeatureActivityByUser.get(uidKey),
       usage?.updated_at ? String(usage.updated_at) : null,
       lastSyncedAt,
       lastLogin,
@@ -671,12 +756,20 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
 
     const authProvider = String(
       authEntry?.auth_provider ||
-        (uid === adminUser.id ? adminUser.app_metadata?.provider : null) ||
+        (uidKey === adminUidKey ? adminUser.app_metadata?.provider : null) ||
         "email"
     ).toLowerCase();
 
+    const usageResetDate = usage?.usage_reset_date
+      ? String(usage.usage_reset_date)
+      : usage?.reset_date
+      ? String(usage.reset_date)
+      : usage?.reset_at
+      ? String(usage.reset_at)
+      : null;
+
     return {
-      id: uid,
+      id: canonicalUid,
       email,
       displayName,
       role,
@@ -690,7 +783,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       hasProfile,
       ocrUsed,
       aiRequestsUsed,
-      usageResetDate: usage?.usage_reset_date ? String(usage.usage_reset_date) : null,
+      usageResetDate,
       lastFeatureActivityAt,
       currentDeviceCount,
       lastActiveDevice,
@@ -717,11 +810,11 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
     String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
   );
 
-  const userById = new Map(users.map((u) => [u.id, u]));
+  const userById = new Map(users.map((u) => [normalizeUid(u.id), u]));
 
   const upgradeRequests = [...upgradeRequestRows]
     .map((r) => {
-      const target = userById.get(String(r.user_id || ""));
+      const target = userById.get(normalizeUid(r.user_id));
       return {
         id: String(r.id || ""),
         userId: String(r.user_id || ""),
@@ -809,8 +902,12 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
     })
     .slice(0, 25);
 
-  const profilesCreated = users.filter((u) => u.hasProfile).length;
-  const missingProfileUsers = users.filter((u) => !u.hasProfile);
+  const profilesCreated = profilesLoaded
+    ? users.filter((u) => u.hasProfile).length
+    : profileMap.size;
+  const missingProfileUsers = profilesLoaded
+    ? users.filter((u) => !u.hasProfile)
+    : [];
   const totalCloudUsers = users.filter(
     (u) => Boolean(u.lastSyncedAt) || u.storageStats.totalCloudRecordsCalculated > 0
   ).length;
@@ -948,16 +1045,13 @@ export async function updateAdminUserPlan(
 
   if (payload.resetUsage) {
     const nextResetDate = new Date(Date.now() + 30 * DAY_MS).toISOString();
-    await supabase.from("usage_stats").upsert(
-      {
-        user_id: userId,
-        ocr_used: 0,
-        ai_requests_used: 0,
-        usage_reset_date: nextResetDate,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id" }
-    );
+    await upsertUsageStatsResilient(supabase, {
+      user_id: userId,
+      ocr_used: 0,
+      ai_requests_used: 0,
+      usage_reset_date: nextResetDate,
+      updated_at: new Date().toISOString(),
+    });
   }
 
   const note = payload.note ? payload.note.trim().slice(0, 300) : "";
@@ -1108,11 +1202,8 @@ export async function resetAdminUserUsage(
     updated_at: nowIso,
   };
 
-  const { data: updatedUsage, error: upsertError } = await supabase
-    .from("usage_stats")
-    .upsert(upsertPayload, { onConflict: "user_id" })
-    .select("*")
-    .maybeSingle();
+  const { data: updatedUsage, error: upsertError } =
+    await upsertUsageStatsResilient(supabase, upsertPayload);
 
   if (upsertError) {
     throw new Error(upsertError.message);
