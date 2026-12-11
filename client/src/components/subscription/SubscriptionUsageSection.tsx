@@ -201,7 +201,6 @@ export const SubscriptionUsageSection: React.FC = () => {
     t("subscription.features.savingsBudgets"),
     t("subscription.features.calendarReports"),
     t("subscription.features.shoppingChecklist"),
-    t("subscription.features.homeInventory"),
     t("subscription.features.archiveBackupStats"),
   ];
 
@@ -210,8 +209,18 @@ export const SubscriptionUsageSection: React.FC = () => {
     t("subscription.features.ocrMonthlyQuota", { count: ocrCap }),
     t("subscription.features.aiMonthlyQuota", { count: aiCap }),
     t("subscription.features.aiChatAnalysisReview"),
-    t("subscription.features.inventoryInsights"),
-    ...(isPremium ? [t("subscription.features.futureAiPriority")] : []),
+    ...(isPremium
+      ? [
+          t("subscription.features.homeInventory"),
+          t("subscription.features.inventoryTracking"),
+          t("subscription.features.addItemsFromExpenses"),
+          t("subscription.features.inventoryAiFeature"),
+          t("subscription.features.inventoryInsights"),
+          t("subscription.features.inventoryAnalytics"),
+          t("subscription.features.archiveImport"),
+          t("subscription.features.futureAiPriority"),
+        ]
+      : []),
   ];
 
   const plusLimits = limitsMap.PLUS;

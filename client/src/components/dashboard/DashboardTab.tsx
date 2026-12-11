@@ -1150,6 +1150,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
       {/* Home Inventory Overview Section */}
       <HomeInventoryDashboardSection
         onOpenInventory={onOpenInventory}
+        onOpenSubscriptionUsage={onOpenSubscriptionUsage}
         resetRevision={resetRevision}
       />
 

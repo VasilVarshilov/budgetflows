@@ -50,6 +50,7 @@ import {
   StickyNote,
   ShoppingCart,
   Package,
+  Lock,
 } from "lucide-react";
 import {
   ExpenseCategory,
@@ -124,6 +125,7 @@ import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { ScanReceiptModal } from "@/components/monthly/ScanReceiptModal";
 import { ShoppingChecklistModal } from "@/components/monthly/ShoppingChecklistModal";
 import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { PremiumFeatureDialog } from "@/components/subscription/PremiumFeatureDialog";
 import { TrialUpgradeDialog } from "@/components/subscription/TrialUpgradeDialog";
 import { useSubscription } from "@/utils/subscriptionContext";
 import type { FeatureAccessCheckResult } from "@/types/subscription";
@@ -510,7 +512,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   onOpenSubscriptionUsage,
 }) => {
   const { t, language } = useI18n();
-  const { checkOcr } = useSubscription();
+  const { checkOcr, canUse } = useSubscription();
   // Helper to create fixed item (always recurring Monthly by default)
   function createFixedItem(
     name: string,
@@ -776,6 +778,8 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   const [expandedExpenseIds, setExpandedExpenseIds] = useState<Set<string>>(new Set());
   const [inventoryTargetExpense, setInventoryTargetExpense] =
     useState<ExpenseItem | null>(null);
+  const [isInventoryPremiumDialogOpen, setIsInventoryPremiumDialogOpen] =
+    useState(false);
   const [inventoryAddedFeedback, setInventoryAddedFeedback] = useState<{
     expenseId: string;
     count: number;
@@ -4128,9 +4132,18 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                     <div className="pl-0 sm:pl-13 flex flex-wrap items-center justify-between gap-2 pt-0.5">
                       <button
                         type="button"
-                        onClick={() => setInventoryTargetExpense(expense)}
+                        onClick={() => {
+                          if (!canUse("addFromExpense")) {
+                            setIsInventoryPremiumDialogOpen(true);
+                            return;
+                          }
+                          setInventoryTargetExpense(expense);
+                        }}
                         className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50/90 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 border border-emerald-200/80 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
                       >
+                        {!canUse("addFromExpense") && (
+                          <Lock className="w-3 h-3 text-purple-600 dark:text-purple-400 shrink-0" />
+                        )}
                         <Package className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         <span>{t("inventory.addFromExpenseBtn")}</span>
                       </button>
@@ -4192,6 +4205,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       <AddFromExpenseToInventoryModal
         expense={inventoryTargetExpense}
         onClose={() => setInventoryTargetExpense(null)}
+        onOpenSubscriptionUsage={onOpenSubscriptionUsage}
         onAdded={(count) => {
           if (inventoryTargetExpense && count > 0) {
             setInventoryAddedFeedback({
@@ -4205,6 +4219,13 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
             }, 4000);
           }
         }}
+      />
+
+      <PremiumFeatureDialog
+        isOpen={isInventoryPremiumDialogOpen}
+        variant="inventory"
+        onClose={() => setIsInventoryPremiumDialogOpen(false)}
+        onUpgradeToPremium={onOpenSubscriptionUsage}
       />
 
       {/* Delete Confirmation Modals */}

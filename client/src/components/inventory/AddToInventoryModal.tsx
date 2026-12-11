@@ -48,6 +48,8 @@ import {
 import { parseDecimalInput, sanitizeDecimalInput } from "@/utils/formatting";
 import { CategoryPicker } from "@/components/ui/CategoryPicker";
 import { translateCategoryName, useI18n } from "@/i18n";
+import { useSubscription } from "@/utils/subscriptionContext";
+import { PremiumFeatureDialog } from "@/components/subscription/PremiumFeatureDialog";
 
 interface InventoryItemFormModalProps {
   isOpen: boolean;
@@ -519,6 +521,7 @@ interface AddFromExpenseToInventoryModalProps {
   expense: ExpenseItem | null;
   onClose: () => void;
   onAdded?: (count: number) => void;
+  onOpenSubscriptionUsage?: () => void;
 }
 
 function resolveCategoryIdForItem(
@@ -543,8 +546,10 @@ function resolveCategoryIdForItem(
 
 export const AddFromExpenseToInventoryModal: React.FC<
   AddFromExpenseToInventoryModalProps
-> = ({ expense, onClose, onAdded }) => {
+> = ({ expense, onClose, onAdded, onOpenSubscriptionUsage }) => {
   const { language, t } = useI18n();
+  const { canUse } = useSubscription();
+  const hasAddFromExpenseAccess = canUse("addFromExpense");
   const [inventoryCategories, setInventoryCategories] = useState<ExpenseCategory[]>(
     () => loadStoredInventoryCategories()
   );
@@ -704,6 +709,17 @@ export const AddFromExpenseToInventoryModal: React.FC<
   }, [expense, parsed, language]);
 
   if (!expense || typeof document === "undefined") return null;
+
+  if (!hasAddFromExpenseAccess) {
+    return (
+      <PremiumFeatureDialog
+        isOpen={true}
+        variant="inventory"
+        onClose={onClose}
+        onUpgradeToPremium={onOpenSubscriptionUsage}
+      />
+    );
+  }
 
   const selectedRows = rows.filter(
     (r) =>
@@ -868,6 +884,7 @@ export const AddFromExpenseToInventoryModal: React.FC<
 
   const handleConfirm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!hasAddFromExpenseAccess) return;
     const checkedRows = rows.filter((r) => r.selected);
     if (checkedRows.length === 0) {
       setError(t("inventory.fromExpenseModal.noItemsSelectedErr"));

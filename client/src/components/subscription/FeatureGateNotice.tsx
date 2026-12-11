@@ -34,12 +34,16 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
   const [trialError, setTrialError] = useState<string | null>(null);
 
   const isLimitReached = check.reason === "limit_reached";
+  const isPremiumOnlyInventory =
+    !isLimitReached &&
+    check.messageKey === "subscription.errors.inventoryRequiresPremium";
   const isAuthenticated = Boolean(supabaseUser);
   const trialUsed = isAuthenticated
     ? effectivePlanState.trialUsed
     : snapshot.trialUsed;
   const canStartTrial =
     !isLimitReached &&
+    !isPremiumOnlyInventory &&
     (isAuthenticated ? effectivePlanState.canStartTrial : snapshot.canStartTrial);
 
   const message = check.messageKey
@@ -48,13 +52,20 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
     ? t("subscription.errors.monthlyLimitReached")
     : t("subscription.errors.aiRequiresPlus");
 
-  const checklistItems = [
-    t("subscription.trialPrompt.itemOcr"),
-    t("subscription.trialPrompt.itemAiChat"),
-    t("subscription.trialPrompt.itemAiAnalysis"),
-    t("subscription.trialPrompt.itemMonthlyReviews"),
-    t("subscription.trialPrompt.itemInventoryAi"),
-  ];
+  const checklistItems = isPremiumOnlyInventory
+    ? [
+        t("subscription.premiumInventoryGate.itemHomeInventory"),
+        t("subscription.premiumInventoryGate.itemInventoryTracking"),
+        t("subscription.premiumInventoryGate.itemInventoryInsights"),
+        t("subscription.premiumInventoryGate.itemInventoryAi"),
+        t("subscription.premiumInventoryGate.itemInventoryAnalytics"),
+      ]
+    : [
+        t("subscription.trialPrompt.itemOcr"),
+        t("subscription.trialPrompt.itemAiChat"),
+        t("subscription.trialPrompt.itemAiAnalysis"),
+        t("subscription.trialPrompt.itemMonthlyReviews"),
+      ];
 
   const handleStartTrial = async () => {
     setTrialError(null);
@@ -202,11 +213,17 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
           )}
         </span>
         <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-          {!isLimitReached ? t("subscription.trialPrompt.title") : message}
+          {isPremiumOnlyInventory
+            ? t("subscription.premiumInventoryGate.title")
+            : !isLimitReached
+            ? t("subscription.trialPrompt.title")
+            : message}
         </h3>
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
           {isLimitReached
             ? t("subscription.errors.limitReachedHint")
+            : isPremiumOnlyInventory
+            ? t("subscription.premiumInventoryGate.subtitle")
             : canStartTrial && !trialUsed
             ? t("subscription.trialPrompt.subtitle")
             : trialUsed
@@ -266,10 +283,16 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
             className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
               canStartTrial && !trialUsed
                 ? "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                : isPremiumOnlyInventory
+                ? "bg-purple-600 hover:bg-purple-700 text-white shadow-xs"
                 : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
             }`}
           >
-            <span>{t("subscription.openSubscriptionUsageBtn")}</span>
+            <span>
+              {isPremiumOnlyInventory
+                ? t("subscription.upgradeToPremiumBtn")
+                : t("subscription.openSubscriptionUsageBtn")}
+            </span>
             <ArrowUpRight className="w-4 h-4 shrink-0" />
           </button>
         )}

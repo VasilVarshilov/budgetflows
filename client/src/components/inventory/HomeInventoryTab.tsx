@@ -55,6 +55,8 @@ import { InventoryItemFormModal } from "./AddToInventoryModal";
 import { InventoryExportModal } from "./InventoryExportModal";
 import { ReceiveStockModal, RemoveStockModal } from "./StockOperationsModal";
 import { translateCategoryName, useI18n } from "@/i18n";
+import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { useSubscription } from "@/utils/subscriptionContext";
 
 export type InventoryQuickFilter =
   | "all"
@@ -75,6 +77,7 @@ interface HomeInventoryTabProps {
     nonce: number;
   } | null;
   onConsumePendingFilter?: () => void;
+  onOpenSubscriptionUsage?: () => void;
 }
 
 function formatSignedQuantity(delta: number): string {
@@ -88,8 +91,10 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
   actor,
   pendingQuickFilter,
   onConsumePendingFilter,
+  onOpenSubscriptionUsage,
 }) => {
   const { language, t } = useI18n();
+  const { canUse, checkHomeInventory } = useSubscription();
   const [subTab, setSubTab] = useState<InventorySubTab>("inventory");
   const [items, setItems] = useState<HomeInventoryItem[]>(() =>
     loadHomeInventory()
@@ -454,6 +459,17 @@ export const HomeInventoryTab: React.FC<HomeInventoryTabProps> = ({
         );
     }
   };
+
+  if (!canUse("homeInventory")) {
+    return (
+      <div className="animate-in fade-in duration-200">
+        <FeatureGateNotice
+          check={checkHomeInventory()}
+          onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-5 animate-in fade-in duration-300 min-w-0">

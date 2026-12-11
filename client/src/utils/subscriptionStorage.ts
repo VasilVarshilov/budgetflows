@@ -49,7 +49,6 @@ const ALL_BASIC_FEATURES: Record<
     | "calendar"
     | "reports"
     | "shoppingChecklist"
-    | "homeInventory"
     | "archiveBackup"
     | "statistics"
   >,
@@ -62,7 +61,6 @@ const ALL_BASIC_FEATURES: Record<
   calendar: true,
   reports: true,
   shoppingChecklist: true,
-  homeInventory: true,
   archiveBackup: true,
   statistics: true,
 };
@@ -75,11 +73,14 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
     periodKind: "trial_7_days",
     features: {
       ...ALL_BASIC_FEATURES,
+      homeInventory: false,
+      addFromExpense: false,
+      archiveImport: false,
       ocrReceiptScanning: true,
       aiChat: true,
       aiAnalysis: true,
       monthlyReview: true,
-      inventoryAi: true,
+      inventoryAi: false,
       futureAiFeatures: true,
     },
   },
@@ -90,6 +91,9 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
     periodKind: "monthly",
     features: {
       ...ALL_BASIC_FEATURES,
+      homeInventory: false,
+      addFromExpense: false,
+      archiveImport: false,
       ocrReceiptScanning: false,
       aiChat: false,
       aiAnalysis: false,
@@ -105,11 +109,14 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
     periodKind: "monthly",
     features: {
       ...ALL_BASIC_FEATURES,
+      homeInventory: false,
+      addFromExpense: false,
+      archiveImport: false,
       ocrReceiptScanning: true,
       aiChat: true,
       aiAnalysis: true,
       monthlyReview: true,
-      inventoryAi: true,
+      inventoryAi: false,
       futureAiFeatures: true,
     },
   },
@@ -120,6 +127,9 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
     periodKind: "monthly",
     features: {
       ...ALL_BASIC_FEATURES,
+      homeInventory: true,
+      addFromExpense: true,
+      archiveImport: true,
       ocrReceiptScanning: true,
       aiChat: true,
       aiAnalysis: true,
@@ -738,7 +748,10 @@ export function checkAiAccess(
     return {
       allowed: false,
       reason: "plan_restricted",
-      messageKey: "subscription.errors.aiRequiresPlus",
+      messageKey:
+        feature === "inventory_ai"
+          ? "subscription.errors.inventoryRequiresPremium"
+          : "subscription.errors.aiRequiresPlus",
       plan: record.user_plan,
       used: record.ai_requests_used,
       limit: entitlements.aiLimit,
@@ -764,6 +777,64 @@ export function checkAiAccess(
     used: record.ai_requests_used,
     limit: entitlements.aiLimit,
     remaining: Math.max(0, entitlements.aiLimit - record.ai_requests_used),
+  };
+}
+
+export function checkHomeInventoryAccess(
+  specificUid?: string,
+  now: Date = new Date(),
+  enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
+): FeatureAccessCheckResult {
+  const snapshot = getSubscriptionSnapshot(specificUid, now);
+  const { record, entitlements } = snapshot;
+
+  if (!enforceLimits || entitlements.features.homeInventory) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      used: 0,
+      limit: 0,
+      remaining: 0,
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: "plan_restricted",
+    messageKey: "subscription.errors.inventoryRequiresPremium",
+    plan: record.user_plan,
+    used: 0,
+    limit: 0,
+    remaining: 0,
+  };
+}
+
+export function checkArchiveImportAccess(
+  specificUid?: string,
+  now: Date = new Date(),
+  enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
+): FeatureAccessCheckResult {
+  const snapshot = getSubscriptionSnapshot(specificUid, now);
+  const { record, entitlements } = snapshot;
+
+  if (!enforceLimits || entitlements.features.archiveImport) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      used: 0,
+      limit: 0,
+      remaining: 0,
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: "plan_restricted",
+    messageKey: "subscription.errors.archiveImportRequiresPremium",
+    plan: record.user_plan,
+    used: 0,
+    limit: 0,
+    remaining: 0,
   };
 }
 

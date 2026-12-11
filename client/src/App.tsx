@@ -37,11 +37,15 @@ import { NotificationCenter } from "@/components/notifications/NotificationCente
 import { ThemeProvider } from "@/utils/themeContext";
 import { SupabaseAuthProvider, useSupabaseAuth } from "@/utils/supabaseAuthContext";
 import { CloudSyncProvider, useCloudSync } from "@/utils/cloudSyncContext";
-import { SubscriptionProvider } from "@/utils/subscriptionContext";
+import { SubscriptionProvider, useSubscription } from "@/utils/subscriptionContext";
 import { DriveRestoreModal } from "@/components/backup/DriveRestoreModal";
 import { AuthModal, PasswordRecoveryModal } from "@/components/auth/AuthModal";
 import { WelcomeAuthScreen } from "@/components/auth/WelcomeAuthScreen";
 import { ProfileModal } from "@/components/auth/ProfileModal";
+import {
+  PremiumFeatureDialog,
+  type PremiumGateVariant,
+} from "@/components/subscription/PremiumFeatureDialog";
 import {
   BrandHeaderLockup,
   BrandSplashLockup,
@@ -52,7 +56,7 @@ import {
 } from "@/components/brand/BrandLogo";
 import { AboutModal } from "@/components/brand/AboutModal";
 import { SupportModal } from "@/components/brand/SupportModal";
-import { Cloud, Coffee, Crown, DownloadCloud, Info, LogOut, Share2, ShieldCheck, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
+import { Cloud, Coffee, Crown, DownloadCloud, Info, Lock, LogOut, Share2, ShieldCheck, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
 import { AdminPortalTab } from "@/components/admin/AdminPortalTab";
 import { getOrCreateDeviceId } from "@/storage/supabase/SupabaseCloudLayer";
 import { sendDeviceHeartbeat } from "@/utils/adminApi";
@@ -379,17 +383,30 @@ const AppContent: React.FC = () => {
   }, [activeTab]);
 
   const [dashboardResetRevision, setDashboardResetRevision] = useState(0);
+  const { canUse } = useSubscription();
+  const [premiumGateVariant, setPremiumGateVariant] =
+    useState<PremiumGateVariant | null>(null);
+  const hasInventoryAccess = canUse("homeInventory");
+
+  const openPremiumInventoryGate = useCallback(() => {
+    setIsMobileMoreOpen(false);
+    setPremiumGateVariant("inventory");
+  }, []);
 
   const handleSelectTab = useCallback(
     (tabId: Tab) => {
       setIsMobileMoreOpen(false);
+      if (tabId === "inventory" && !hasInventoryAccess) {
+        setPremiumGateVariant("inventory");
+        return;
+      }
       if (tabId === activeTab) {
         smoothScrollToTop(190, mainContentRef.current);
         return;
       }
       setActiveTab(tabId);
     },
-    [activeTab]
+    [activeTab, hasInventoryAccess]
   );
 
   const [monthlyData, setMonthlyData] = useState<
@@ -1131,6 +1148,10 @@ const AppContent: React.FC = () => {
   const handleOpenInventoryFilter = useCallback(
     (filter: InventoryQuickFilter, categoryId?: string) => {
       setIsMobileMoreOpen(false);
+      if (!hasInventoryAccess) {
+        openPremiumInventoryGate();
+        return;
+      }
       setPendingInventoryFilter({
         filter,
         ...(categoryId ? { categoryId } : {}),
@@ -1138,7 +1159,7 @@ const AppContent: React.FC = () => {
       });
       setActiveTab("inventory");
     },
-    []
+    [hasInventoryAccess, openPremiumInventoryGate]
   );
 
   const handleOpenRecordFromCalendar = useCallback((ev: CalendarEvent) => {
@@ -1284,6 +1305,10 @@ const AppContent: React.FC = () => {
         return;
       }
       if (target.kind === "inventory") {
+        if (!hasInventoryAccess) {
+          openPremiumInventoryGate();
+          return;
+        }
         setActiveTab("inventory");
         return;
       }
@@ -2060,6 +2085,12 @@ const AppContent: React.FC = () => {
                       }`}
                     />
                     <span className="whitespace-nowrap">{label}</span>
+                    {tab.id === "inventory" && !hasInventoryAccess && (
+                      <Lock
+                        className="w-3 h-3 text-purple-500 dark:text-purple-400 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -2171,6 +2202,7 @@ const AppContent: React.FC = () => {
             actor={displayUser?.email || displayUser?.displayName || undefined}
             pendingQuickFilter={pendingInventoryFilter}
             onConsumePendingFilter={() => setPendingInventoryFilter(null)}
+            onOpenSubscriptionUsage={() => handleSelectTab("settings")}
           />
         )}
 
@@ -2186,7 +2218,10 @@ const AppContent: React.FC = () => {
         )}
 
         {activeTab === "backup" && (
-          <BackupRestoreSection onDataRestored={handleDataRestored} />
+          <BackupRestoreSection
+            onDataRestored={handleDataRestored}
+            onOpenSubscriptionUsage={() => handleSelectTab("settings")}
+          />
         )}
 
         {activeTab === "settings" && <SubscriptionUsageSection />}
@@ -2305,7 +2340,15 @@ const AppContent: React.FC = () => {
                           <Icon className="w-5 h-5" />
                         </div>
                         <div className="text-left min-w-0 flex-1">
-                          <span className="text-sm font-bold block truncate">{t(tab.labelKey)}</span>
+                          <span className="text-sm font-bold flex items-center gap-1.5 truncate">
+                            <span className="truncate">{t(tab.labelKey)}</span>
+                            {tab.id === "inventory" && !hasInventoryAccess && (
+                              <Lock
+                                className="w-3.5 h-3.5 text-purple-500 dark:text-purple-400 shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
                           <span className="text-xs text-slate-500 dark:text-slate-400 block truncate">
                             {t(tab.descriptionKey)}
                           </span>
@@ -2647,6 +2690,14 @@ const AppContent: React.FC = () => {
         onClose={() => setIsProfileModalOpen(false)}
         onOpenSubscription={() => handleSelectTab("settings")}
         onLogout={handleLogout}
+      />
+
+      {/* Premium Feature Gate Dialog (Home Inventory / Archive Restore) */}
+      <PremiumFeatureDialog
+        isOpen={premiumGateVariant !== null}
+        variant={premiumGateVariant ?? "inventory"}
+        onClose={() => setPremiumGateVariant(null)}
+        onUpgradeToPremium={() => handleSelectTab("settings")}
       />
 
       {/* Supabase Account Auth & Password Recovery Modals */}

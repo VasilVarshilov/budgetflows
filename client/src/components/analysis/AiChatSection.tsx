@@ -39,6 +39,7 @@ import {
 import type { SupportedLanguage } from "@/i18n/types";
 import { AiChatTransactionDetailsModal } from "./AiChatTransactionDetailsModal";
 import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { PremiumFeatureDialog } from "@/components/subscription/PremiumFeatureDialog";
 import { TrialUpgradeDialog } from "@/components/subscription/TrialUpgradeDialog";
 import { useSubscription } from "@/utils/subscriptionContext";
 import type { AiFeatureCategory, FeatureAccessCheckResult } from "@/types/subscription";
@@ -517,6 +518,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
     useState<AiChatOpenRecordTarget | null>(null);
   const [aiGateNotice, setAiGateNotice] = useState<FeatureAccessCheckResult | null>(null);
   const [isTrialDialogOpen, setIsTrialDialogOpen] = useState(false);
+  const [isInventoryPremiumDialogOpen, setIsInventoryPremiumDialogOpen] = useState(false);
   const [pendingMonthlyReviewOnTrial, setPendingMonthlyReviewOnTrial] = useState(false);
 
   const isChatPlanBlocked = !canUse("aiChat");
@@ -720,6 +722,11 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
     if (!access.allowed) {
       if (access.reason === "plan_restricted") {
         setAiGateNotice(null);
+        if (feature === "inventory_ai") {
+          setPendingMonthlyReviewOnTrial(false);
+          setIsInventoryPremiumDialogOpen(true);
+          return;
+        }
         setPendingMonthlyReviewOnTrial(feature === "monthly_review");
         setIsTrialDialogOpen(true);
         return;
@@ -1589,6 +1596,14 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
           }
         }}
         onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+      />
+
+      {/* Premium Feature Gate Dialog for Inventory AI */}
+      <PremiumFeatureDialog
+        isOpen={isInventoryPremiumDialogOpen}
+        variant="inventory"
+        onClose={() => setIsInventoryPremiumDialogOpen(false)}
+        onUpgradeToPremium={onOpenSubscriptionUsage}
       />
 
       {/* In-Place Transaction Details Overlay (preserves exact AI Chat position & context) */}

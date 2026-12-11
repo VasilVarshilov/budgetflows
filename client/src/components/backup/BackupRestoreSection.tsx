@@ -17,6 +17,7 @@ import {
   AlertOctagon,
   FileSpreadsheet,
   FolderArchive,
+  Lock,
 } from "lucide-react";
 import {
   exportBackupFile,
@@ -41,16 +42,23 @@ import {
 } from "@/components/brand/BrandLogo";
 import { useI18n } from "@/i18n";
 import { getIntlLocale } from "@/i18n/helpers";
+import { useSubscription } from "@/utils/subscriptionContext";
+import { PremiumFeatureDialog } from "@/components/subscription/PremiumFeatureDialog";
 
 interface BackupRestoreSectionProps {
   onDataRestored?: () => void;
+  onOpenSubscriptionUsage?: () => void;
 }
 
 export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
   onDataRestored,
+  onOpenSubscriptionUsage,
 }) => {
   const { t, language } = useI18n();
   const { user, accountOwner, activeUid } = useCloudSync();
+  const { checkArchiveImport } = useSubscription();
+  const canImportArchive = checkArchiveImport().allowed;
+  const [isArchiveImportGateOpen, setIsArchiveImportGateOpen] = useState(false);
 
   // Current system snapshot (used inside Import preview comparison table)
   const [currentSnapshot, setCurrentSnapshot] = useState<BackupData | null>(null);
@@ -183,6 +191,11 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
 
   // Process selected JSON or Excel (.xlsx) file
   const processSelectedFile = (file: File, expectedType?: "json" | "xlsx") => {
+    if (!checkArchiveImport().allowed) {
+      resetFileInputs();
+      setIsArchiveImportGateOpen(true);
+      return;
+    }
     setErrorMessage(null);
     setSuccessMessage(null);
     setSelectedFileName(file.name);
@@ -294,6 +307,10 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
   const handleDropzoneDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!checkArchiveImport().allowed) {
+      setIsArchiveImportGateOpen(true);
+      return;
+    }
     const files = e.dataTransfer?.files;
     if (!files || files.length === 0) return;
     processSelectedFile(files[0]);
@@ -301,6 +318,13 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
 
   // Execute Import after user confirmation
   const handleConfirmImport = () => {
+    if (!checkArchiveImport().allowed) {
+      setIsPreviewOpen(false);
+      setPendingBackup(null);
+      resetFileInputs();
+      setIsArchiveImportGateOpen(true);
+      return;
+    }
     if (!pendingBackup) return;
 
     if (importMode === "replace" && !confirmReplaceChecked) {
@@ -443,18 +467,30 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
         {/* Import Backup Card */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm flex flex-col justify-between">
           <div className="space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="p-3 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-xl">
-                <Upload className="w-6 h-6" />
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-3 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-xl">
+                  <Upload className="w-6 h-6" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-800 dark:text-white">
+                    {t("backup.importCardTitle")}
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {t("backup.importCardSub")}
+                  </p>
+                </div>
               </div>
-              <div>
-                <h2 className="text-lg font-bold text-slate-800 dark:text-white">
-                  {t("backup.importCardTitle")}
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {t("backup.importCardSub")}
-                </p>
-              </div>
+              {!canImportArchive && (
+                <button
+                  type="button"
+                  onClick={() => setIsArchiveImportGateOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold bg-purple-100 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-200/70 dark:hover:bg-purple-900/60 transition-colors shrink-0 cursor-pointer"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span>{t("subscription.plans.PREMIUM.name")}</span>
+                </button>
+              )}
             </div>
 
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -486,13 +522,23 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
 
             {/* Drop / Click Box */}
             <div
-              onClick={() => dropzoneInputRef.current?.click()}
+              onClick={() => {
+                if (!checkArchiveImport().allowed) {
+                  setIsArchiveImportGateOpen(true);
+                  return;
+                }
+                dropzoneInputRef.current?.click();
+              }}
               onDragOver={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
               }}
               onDrop={handleDropzoneDrop}
-              className="border-2 border-dashed border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-indigo-50/30 dark:hover:bg-indigo-950/30 rounded-xl p-5 text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-2 group"
+              className={`border-2 border-dashed rounded-xl p-5 text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-2 group ${
+                canImportArchive
+                  ? "border-slate-300 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500 bg-slate-50/70 dark:bg-slate-800/40 hover:bg-indigo-50/30 dark:hover:bg-indigo-950/30"
+                  : "border-purple-200 dark:border-purple-800/70 bg-purple-50/30 dark:bg-purple-950/20 hover:border-purple-400 dark:hover:border-purple-600"
+              }`}
             >
               <div className="p-3 bg-white dark:bg-slate-800 rounded-full shadow-sm group-hover:scale-110 transition-transform text-indigo-600 dark:text-indigo-400">
                 <Upload className="w-5 h-5" />
@@ -517,18 +563,46 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
             <div className="flex flex-col sm:flex-row gap-2.5">
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-medium text-sm shadow-md transition-all cursor-pointer"
+                onClick={() => {
+                  if (!checkArchiveImport().allowed) {
+                    setIsArchiveImportGateOpen(true);
+                    return;
+                  }
+                  fileInputRef.current?.click();
+                }}
+                className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-medium text-sm shadow-md transition-all cursor-pointer ${
+                  canImportArchive
+                    ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                    : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-purple-100 dark:hover:bg-purple-950/50 border border-purple-200 dark:border-purple-800 shadow-none"
+                }`}
               >
-                <Upload className="w-4 h-4 shrink-0" />
+                {canImportArchive ? (
+                  <Upload className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Lock className="w-4 h-4 shrink-0 text-purple-600 dark:text-purple-400" />
+                )}
                 <span>{t("backup.importJsonBtn")}</span>
               </button>
               <button
                 type="button"
-                onClick={() => excelFileInputRef.current?.click()}
-                className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-medium text-sm shadow-md transition-all cursor-pointer"
+                onClick={() => {
+                  if (!checkArchiveImport().allowed) {
+                    setIsArchiveImportGateOpen(true);
+                    return;
+                  }
+                  excelFileInputRef.current?.click();
+                }}
+                className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-medium text-sm shadow-md transition-all cursor-pointer ${
+                  canImportArchive
+                    ? "bg-indigo-600 hover:bg-indigo-700 text-white"
+                    : "bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-purple-100 dark:hover:bg-purple-950/50 border border-purple-200 dark:border-purple-800 shadow-none"
+                }`}
               >
-                <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                {canImportArchive ? (
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Lock className="w-4 h-4 shrink-0 text-purple-600 dark:text-purple-400" />
+                )}
                 <span>{t("backup.importExcelBtn")}</span>
               </button>
             </div>
@@ -843,6 +917,14 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
         isOpen={isDriveRestoreOpen}
         onClose={() => setIsDriveRestoreOpen(false)}
         onSuccess={handleDriveRestoreSuccess}
+      />
+
+      {/* Premium Gate for Archive Restore / Import */}
+      <PremiumFeatureDialog
+        isOpen={isArchiveImportGateOpen}
+        variant="archive_import"
+        onClose={() => setIsArchiveImportGateOpen(false)}
+        onUpgradeToPremium={onOpenSubscriptionUsage}
       />
 
       {/* About Budget Force 365 Section */}

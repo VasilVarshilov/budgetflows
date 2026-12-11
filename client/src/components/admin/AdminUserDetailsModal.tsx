@@ -18,6 +18,7 @@ import type { AdminUserRecord } from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
 import type { SubscriptionStatus } from "@/types/supabase";
 import type { UserRole } from "@shared/adminAccess";
+import { PLAN_DEFINITIONS } from "@/utils/subscriptionStorage";
 
 interface AdminUserDetailsModalProps {
   user: AdminUserRecord | null;
@@ -113,6 +114,9 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
 
   const isSelf = Boolean(currentAdminUserId && user.id === currentAdminUserId);
   const isActionBusy = busyAction !== null;
+  const effectiveEntitlements = (
+    PLAN_DEFINITIONS[user.plan] || PLAN_DEFINITIONS.BASIC
+  ).features;
 
   const hasChanges =
     selectedPlan !== user.plan ||
@@ -529,6 +533,64 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                 </button>
               </div>
             </form>
+
+            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Effective Feature Entitlements ({user.plan})
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                {[
+                  {
+                    label: "Home Inventory & Tracking",
+                    allowed: effectiveEntitlements.homeInventory,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Add From Expense",
+                    allowed: effectiveEntitlements.addFromExpense,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Inventory AI & Analytics",
+                    allowed: effectiveEntitlements.inventoryAi,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Archive Import (JSON/XLSX)",
+                    allowed: effectiveEntitlements.archiveImport,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Archive Export (JSON/XLSX)",
+                    allowed: effectiveEntitlements.archiveBackup,
+                    gateLabel: "Restricted",
+                  },
+                  {
+                    label: "OCR & General AI",
+                    allowed: effectiveEntitlements.ocrReceiptScanning && effectiveEntitlements.aiChat,
+                    gateLabel: "Restricted",
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800"
+                  >
+                    <span className="text-slate-700 dark:text-slate-300 truncate">
+                      {item.label}
+                    </span>
+                    <span
+                      className={`font-semibold shrink-0 ${
+                        item.allowed
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {item.allowed ? "Allowed" : item.gateLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
           </section>
 
           {/* Admin Role Management (Independent from Subscription Plan) */}

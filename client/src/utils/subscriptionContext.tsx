@@ -9,6 +9,8 @@ import {
 import {
   activateLocalTrial,
   checkAiAccess,
+  checkArchiveImportAccess,
+  checkHomeInventoryAccess,
   checkOcrAccess,
   consumeAiUsage,
   consumeOcrUsage,
@@ -28,6 +30,8 @@ interface SubscriptionContextValue {
   consumeOcr: () => ReturnType<typeof consumeOcrUsage>;
   checkAi: (feature?: AiFeatureCategory) => FeatureAccessCheckResult;
   consumeAi: (feature?: AiFeatureCategory) => ReturnType<typeof consumeAiUsage>;
+  checkHomeInventory: () => FeatureAccessCheckResult;
+  checkArchiveImport: () => FeatureAccessCheckResult;
   startLocalTrial: () => ReturnType<typeof activateLocalTrial>;
 }
 
@@ -110,6 +114,10 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     [refreshSubscription]
   );
 
+  const checkHomeInventory = useCallback(() => checkHomeInventoryAccess(), []);
+
+  const checkArchiveImport = useCallback(() => checkArchiveImportAccess(), []);
+
   const startLocalTrial = useCallback(() => {
     const res = activateLocalTrial();
     refreshSubscription();
@@ -127,6 +135,8 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
         consumeOcr,
         checkAi,
         consumeAi,
+        checkHomeInventory,
+        checkArchiveImport,
         startLocalTrial,
       }}
     >
@@ -152,6 +162,8 @@ export function useSubscription(): SubscriptionContextValue {
     consumeOcr: () => consumeOcrUsage(),
     checkAi: (feature = "ai_chat") => checkAiAccess(feature),
     consumeAi: (feature = "ai_chat") => consumeAiUsage(feature),
+    checkHomeInventory: () => checkHomeInventoryAccess(),
+    checkArchiveImport: () => checkArchiveImportAccess(),
     startLocalTrial: () => activateLocalTrial(),
   };
 }

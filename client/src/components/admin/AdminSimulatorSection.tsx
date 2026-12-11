@@ -11,6 +11,7 @@ import {
 import type { AdminUserRecord } from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
 import type { SubscriptionStatus } from "@/types/supabase";
+import { PLAN_DEFINITIONS } from "@/utils/subscriptionStorage";
 
 interface AdminSimulatorSectionProps {
   users: AdminUserRecord[];
@@ -65,6 +66,9 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
   );
 
   const targetLimits = targetUser ? PLAN_LIMIT_HINTS[targetUser.plan] : PLAN_LIMIT_HINTS.BASIC;
+  const targetEntitlements = targetUser
+    ? PLAN_DEFINITIONS[targetUser.plan].features
+    : PLAN_DEFINITIONS.BASIC.features;
 
   const runAction = async (
     actionKey: string,
@@ -137,30 +141,90 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
 
         {/* Live status overview */}
         {targetUser && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500 dark:text-slate-400 block">Effective Plan</span>
-              <span className="mt-1 inline-block font-bold text-sm text-slate-900 dark:text-white">
-                {targetUser.plan}
-              </span>
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500 dark:text-slate-400 block">Effective Plan</span>
+                <span className="mt-1 inline-block font-bold text-sm text-slate-900 dark:text-white">
+                  {targetUser.plan}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500 dark:text-slate-400 block">Status</span>
+                <span className="mt-1 inline-block font-bold text-sm text-slate-900 dark:text-white">
+                  {targetUser.subscriptionStatus}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500 dark:text-slate-400 block">OCR Usage</span>
+                <span className="mt-1 inline-block font-bold text-sm tabular-nums text-slate-900 dark:text-white">
+                  {targetUser.ocrUsed} / {targetLimits.ocr}
+                </span>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                <span className="text-slate-500 dark:text-slate-400 block">AI Requests</span>
+                <span className="mt-1 inline-block font-bold text-sm tabular-nums text-slate-900 dark:text-white">
+                  {targetUser.aiRequestsUsed} / {targetLimits.ai}
+                </span>
+              </div>
             </div>
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500 dark:text-slate-400 block">Status</span>
-              <span className="mt-1 inline-block font-bold text-sm text-slate-900 dark:text-white">
-                {targetUser.subscriptionStatus}
-              </span>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500 dark:text-slate-400 block">OCR Usage</span>
-              <span className="mt-1 inline-block font-bold text-sm tabular-nums text-slate-900 dark:text-white">
-                {targetUser.ocrUsed} / {targetLimits.ocr}
-              </span>
-            </div>
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500 dark:text-slate-400 block">AI Requests</span>
-              <span className="mt-1 inline-block font-bold text-sm tabular-nums text-slate-900 dark:text-white">
-                {targetUser.aiRequestsUsed} / {targetLimits.ai}
-              </span>
+
+            <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Effective Feature Entitlements
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                {[
+                  {
+                    label: "Home Inventory & Tracking",
+                    allowed: targetEntitlements.homeInventory,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Add From Expense",
+                    allowed: targetEntitlements.addFromExpense,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Inventory AI & Analytics",
+                    allowed: targetEntitlements.inventoryAi,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Archive Import (JSON/XLSX)",
+                    allowed: targetEntitlements.archiveImport,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Archive Export (JSON/XLSX)",
+                    allowed: targetEntitlements.archiveBackup,
+                    gateLabel: "Restricted",
+                  },
+                  {
+                    label: "OCR & General AI",
+                    allowed: targetEntitlements.ocrReceiptScanning && targetEntitlements.aiChat,
+                    gateLabel: "Restricted",
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800"
+                  >
+                    <span className="text-slate-700 dark:text-slate-300 truncate">
+                      {item.label}
+                    </span>
+                    <span
+                      className={`font-semibold shrink-0 ${
+                        item.allowed
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {item.allowed ? "Allowed" : item.gateLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         )}
@@ -191,7 +255,7 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
               onClick={() =>
                 runAction(
                   "trial",
-                  `Simulated active 7-day TRIAL for ${targetUser.email}.`,
+                  `Simulated active 7-day TRIAL (10 OCR / 25 AI; Inventory & Archive Import Premium-only) for ${targetUser.email}.`,
                   () =>
                     onForcePlan(targetUser.id, {
                       plan: "TRIAL",
@@ -213,7 +277,7 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
               onClick={() =>
                 runAction(
                   "basic",
-                  `Simulated BASIC plan (OCR/AI restricted) for ${targetUser.email}.`,
+                  `Simulated BASIC plan (OCR/AI, Home Inventory & Archive Import restricted; Archive Export allowed) for ${targetUser.email}.`,
                   () =>
                     onForcePlan(targetUser.id, {
                       plan: "BASIC",
@@ -235,7 +299,7 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
               onClick={() =>
                 runAction(
                   "plus",
-                  `Simulated PLUS plan (15 OCR / 50 AI) for ${targetUser.email}.`,
+                  `Simulated PLUS plan (15 OCR / 50 AI; Inventory & Archive Import Premium-only) for ${targetUser.email}.`,
                   () =>
                     onForcePlan(targetUser.id, {
                       plan: "PLUS",
@@ -257,7 +321,7 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
               onClick={() =>
                 runAction(
                   "premium",
-                  `Simulated PREMIUM plan (100 OCR / 250 AI) for ${targetUser.email}.`,
+                  `Simulated PREMIUM plan (100 OCR / 250 AI; Home Inventory, Add From Expense, Inventory AI & Archive Import unlocked) for ${targetUser.email}.`,
                   () =>
                     onForcePlan(targetUser.id, {
                       plan: "PREMIUM",

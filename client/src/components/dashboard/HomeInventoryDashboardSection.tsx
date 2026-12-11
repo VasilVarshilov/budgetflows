@@ -2,8 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
+  Check,
   CheckCircle2,
   ChevronRight,
+  Crown,
+  Lock,
   Package,
   Plus,
   TrendingDown,
@@ -28,10 +32,13 @@ import {
 } from "@/utils/categoryStorage";
 import { getCategoryColor } from "@/utils/colors";
 import { translateCategoryName, useI18n } from "@/i18n";
+import { useSubscription } from "@/utils/subscriptionContext";
+import { PremiumFeatureDialog } from "@/components/subscription/PremiumFeatureDialog";
 import type { InventoryQuickFilter } from "@/components/inventory/HomeInventoryTab";
 
 interface HomeInventoryDashboardSectionProps {
   onOpenInventory?: (filter: InventoryQuickFilter, categoryId?: string) => void;
+  onOpenSubscriptionUsage?: () => void;
   resetRevision?: number;
 }
 
@@ -116,8 +123,11 @@ const HealthDonutTooltip: React.FC<HealthTooltipProps> = ({
 
 export const HomeInventoryDashboardSection: React.FC<
   HomeInventoryDashboardSectionProps
-> = ({ onOpenInventory, resetRevision = 0 }) => {
+> = ({ onOpenInventory, onOpenSubscriptionUsage, resetRevision = 0 }) => {
   const { t, language } = useI18n();
+  const { canUse } = useSubscription();
+  const hasInventoryAccess = canUse("homeInventory");
+  const [isPremiumDialogOpen, setIsPremiumDialogOpen] = useState(false);
   const [items, setItems] = useState<HomeInventoryItem[]>(() =>
     loadHomeInventory()
   );
@@ -421,16 +431,90 @@ export const HomeInventoryDashboardSection: React.FC<
 
         <button
           type="button"
-          onClick={() => onOpenInventory?.("all")}
+          onClick={() =>
+            hasInventoryAccess
+              ? onOpenInventory?.("all")
+              : setIsPremiumDialogOpen(true)
+          }
           className="self-start sm:self-auto min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-[#16181d] hover:bg-slate-50 dark:hover:bg-slate-800 text-teal-700 dark:text-teal-300 font-semibold border border-slate-200 dark:border-slate-800 text-xs inline-flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer whitespace-nowrap shrink-0"
         >
+          {!hasInventoryAccess && (
+            <Lock className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
+          )}
           <span>{t("dashboard.inventoryOverview.openInventoryBtn")}</span>
           <ArrowRight className="w-3.5 h-3.5 shrink-0" />
         </button>
       </div>
 
-      {/* Empty State vs Overview Content */}
-      {overview.totalProducts === 0 ? (
+      {/* Empty State / Premium Gate / Overview Content */}
+      {!hasInventoryAccess ? (
+        <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-purple-200/80 dark:border-purple-900/50 p-5 sm:p-6 shadow-2xs space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-2xl bg-purple-50 dark:bg-purple-950/60 border border-purple-200/70 dark:border-purple-800/60 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-purple-600 dark:text-purple-400">
+                  <Crown className="w-3 h-3 shrink-0" />
+                  <span>{t("subscription.plans.PREMIUM.name")}</span>
+                </span>
+                <h4 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white mt-0.5">
+                  {t("subscription.premiumInventoryGate.title")}
+                </h4>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {t("subscription.premiumInventoryGate.subtitle")}{" "}
+                  {t("subscription.premiumInventoryGate.itemHomeInventory")} ·{" "}
+                  {t("subscription.premiumInventoryGate.itemInventoryTracking")} ·{" "}
+                  {t("subscription.premiumInventoryGate.itemInventoryAnalytics")}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsPremiumDialogOpen(true)}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Crown className="w-3.5 h-3.5 shrink-0" />
+              <span>{t("subscription.upgradeToPremiumBtn")}</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+            {[
+              {
+                label: t("subscription.premiumInventoryGate.itemHomeInventory"),
+                icon: Package,
+              },
+              {
+                label: t("subscription.premiumInventoryGate.itemInventoryInsights"),
+                icon: Check,
+              },
+              {
+                label: t("subscription.premiumInventoryGate.itemInventoryAnalytics"),
+                icon: BarChart3,
+              },
+            ].map((entry) => {
+              const IconComp = entry.icon;
+              return (
+                <button
+                  key={entry.label}
+                  type="button"
+                  onClick={() => setIsPremiumDialogOpen(true)}
+                  className="min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-slate-50/90 dark:bg-slate-800/40 hover:bg-purple-50/60 dark:hover:bg-purple-950/30 border border-slate-200/80 dark:border-slate-700/70 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 min-w-0 text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <IconComp className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
+                    <span className="truncate">{entry.label}</span>
+                  </span>
+                  <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : overview.totalProducts === 0 ? (
         <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-6 sm:p-8 text-center space-y-3 shadow-2xs">
           <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/50 border border-teal-200/70 dark:border-teal-800/60 text-teal-600 dark:text-teal-400 flex items-center justify-center mx-auto">
             <Package className="w-5 h-5" />
@@ -764,6 +848,13 @@ export const HomeInventoryDashboardSection: React.FC<
           </div>
         </div>
       )}
+
+      <PremiumFeatureDialog
+        isOpen={isPremiumDialogOpen}
+        variant="inventory"
+        onClose={() => setIsPremiumDialogOpen(false)}
+        onUpgradeToPremium={onOpenSubscriptionUsage}
+      />
     </section>
   );
 };
