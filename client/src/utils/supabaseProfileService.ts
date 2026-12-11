@@ -20,16 +20,17 @@ export const DEFAULT_SUPABASE_LIMITS: Record<
 > = {
   TRIAL: { ocr_limit: 10, ai_limit: 25 },
   BASIC: { ocr_limit: 0, ai_limit: 0 },
-  PRO: { ocr_limit: 15, ai_limit: 50 },
+  PLUS: { ocr_limit: 15, ai_limit: 50 },
   PREMIUM: { ocr_limit: 100, ai_limit: 250 },
 };
 
 export function normalizePlanCode(raw: unknown): UserPlan {
   const upper = String(raw || "").trim().toUpperCase();
-  if (upper === "TRIAL" || upper === "BASIC" || upper === "PRO" || upper === "PREMIUM") {
+  if (upper === "PRO" || upper === "PLUS") return "PLUS";
+  if (upper === "TRIAL" || upper === "BASIC" || upper === "PREMIUM") {
     return upper;
   }
-  return "TRIAL";
+  return "BASIC";
 }
 
 function addDays(base: Date, days: number): Date {
@@ -53,14 +54,16 @@ export function computeEffectivePlanState(
 ): EffectivePlanState {
   if (!profile) {
     return {
-      storedPlan: "TRIAL",
-      effectivePlan: "TRIAL",
+      storedPlan: "BASIC",
+      effectivePlan: "BASIC",
       subscriptionStatus: "ACTIVE",
-      isTrialActive: true,
+      trialUsed: false,
+      canStartTrial: false,
+      isTrialActive: false,
       isTrialExpired: false,
-      trialDaysRemaining: TRIAL_DURATION_DAYS,
-      trialStartDate: now.toISOString(),
-      trialEndDate: addDays(now, TRIAL_DURATION_DAYS).toISOString(),
+      trialDaysRemaining: 0,
+      trialStartDate: null,
+      trialEndDate: null,
     };
   }
 
@@ -69,6 +72,15 @@ export function computeEffectivePlanState(
   const trialEnd = profile.trial_end || null;
   const trialEndMs = trialEnd ? Date.parse(trialEnd) : NaN;
   const nowMs = now.getTime();
+  const statusUpper = String(profile.subscription_status || "").trim().toUpperCase();
+
+  const trialUsed = Boolean(
+    profile.trial_used ||
+      storedPlan === "TRIAL" ||
+      Boolean(trialStart) ||
+      Boolean(trialEnd) ||
+      statusUpper === "EXPIRED"
+  );
 
   const trialExpired =
     storedPlan === "TRIAL" && Number.isFinite(trialEndMs) && nowMs >= trialEndMs;
@@ -81,6 +93,8 @@ export function computeEffectivePlanState(
         profile.subscription_status === "ACTIVE"
           ? "EXPIRED"
           : profile.subscription_status || "EXPIRED",
+      trialUsed: true,
+      canStartTrial: false,
       isTrialActive: false,
       isTrialExpired: true,
       trialDaysRemaining: 0,
@@ -98,8 +112,14 @@ export function computeEffectivePlanState(
     storedPlan,
     effectivePlan: storedPlan,
     subscriptionStatus: profile.subscription_status || "ACTIVE",
+    trialUsed,
+    canStartTrial: storedPlan === "BASIC" && !trialUsed,
     isTrialActive: storedPlan === "TRIAL" && trialDaysRemaining > 0,
-    isTrialExpired: storedPlan === "BASIC" && Number.isFinite(trialEndMs) && nowMs >= trialEndMs,
+    isTrialExpired:
+      storedPlan === "BASIC" &&
+      trialUsed &&
+      Number.isFinite(trialEndMs) &&
+      nowMs >= trialEndMs,
     trialDaysRemaining,
     trialStartDate: trialStart,
     trialEndDate: trialEnd,
@@ -112,33 +132,35 @@ export function normalizeSubscriptionLimitsRows(
   const result: Record<UserPlan, SupabaseSubscriptionLimitRow> = {
     TRIAL: { plan: "TRIAL", ...DEFAULT_SUPABASE_LIMITS.TRIAL },
     BASIC: { plan: "BASIC", ...DEFAULT_SUPABASE_LIMITS.BASIC },
-    PRO: { plan: "PRO", ...DEFAULT_SUPABASE_LIMITS.PRO },
+    PLUS: { plan: "PLUS", ...DEFAULT_SUPABASE_LIMITS.PLUS },
     PREMIUM: { plan: "PREMIUM", ...DEFAULT_SUPABASE_LIMITS.PREMIUM },
   };
 
   if (!Array.isArray(rows)) return result;
 
   for (const row of rows) {
-    const rawPlan = String(row?.plan || row?.plan_name || row?.tier || "").trim().toUpperCase();
-    if (
-      rawPlan === "TRIAL" ||
-      rawPlan === "BASIC" ||
-      rawPlan === "PRO" ||
-      rawPlan === "PREMIUM"
-    ) {
+    const rawCode = String(row?.plan || row?.plan_name || row?.tier || "").trim().toUpperCase();
+    const mappedPlan: UserPlan | null =
+      rawCode === "PRO" || rawCode === "PLUS"
+        ? "PLUS"
+        : rawCode === "TRIAL" || rawCode === "BASIC" || rawCode === "PREMIUM"
+        ? rawCode
+        : null;
+
+    if (mappedPlan) {
       const ocrVal = Number(
-        row?.ocr_limit ?? row?.monthly_ocr_limit ?? row?.ocr_scans_limit ?? result[rawPlan].ocr_limit
+        row?.ocr_limit ?? row?.monthly_ocr_limit ?? row?.ocr_scans_limit ?? result[mappedPlan].ocr_limit
       );
       const aiVal = Number(
         row?.ai_limit ??
           row?.ai_requests_limit ??
           row?.monthly_ai_limit ??
-          result[rawPlan].ai_limit
+          result[mappedPlan].ai_limit
       );
-      result[rawPlan] = {
-        plan: rawPlan,
-        ocr_limit: Number.isFinite(ocrVal) && ocrVal >= 0 ? ocrVal : result[rawPlan].ocr_limit,
-        ai_limit: Number.isFinite(aiVal) && aiVal >= 0 ? aiVal : result[rawPlan].ai_limit,
+      result[mappedPlan] = {
+        plan: mappedPlan,
+        ocr_limit: Number.isFinite(ocrVal) && ocrVal >= 0 ? ocrVal : result[mappedPlan].ocr_limit,
+        ai_limit: Number.isFinite(aiVal) && aiVal >= 0 ? aiVal : result[mappedPlan].ai_limit,
       };
     }
   }
@@ -257,11 +279,9 @@ export async function ensureProfileAndTrialForUser(
     existing = (fetchedRow as SupabaseProfileRow | null) ?? null;
   }
 
-  // Automatic recovery when profile is missing (new signup without trigger, or existing auth.users account)
+  // Automatic recovery when profile is missing (new signup starts on BASIC with opt-in trial)
   if (!existing) {
-    const trialStart = now.toISOString();
-    const trialEnd = addDays(now, TRIAL_DURATION_DAYS).toISOString();
-    const createdAt = (user as { created_at?: string })?.created_at || trialStart;
+    const createdAt = (user as { created_at?: string })?.created_at || now.toISOString();
 
     const isBootstrapAdmin = isAdminEmail(user.email);
     const newProfilePayload: SupabaseProfileRow = {
@@ -269,19 +289,32 @@ export async function ensureProfileAndTrialForUser(
       display_name: displayName,
       email: user.email || null,
       role: isBootstrapAdmin ? "ADMIN" : "USER",
-      plan: (isBootstrapAdmin ? "PREMIUM" : "TRIAL") as UserPlan,
+      plan: (isBootstrapAdmin ? "PREMIUM" : "BASIC") as UserPlan,
       subscription_status: "ACTIVE",
-      trial_start: trialStart,
-      trial_end: trialEnd,
+      trial_used: false,
+      trial_start: null,
+      trial_end: null,
       created_at: createdAt,
     };
 
     if (!fetchErrorMessage) {
-      const { data: inserted, error: insertError } = await client
+      let { data: inserted, error: insertError } = await client
         .from("profiles")
         .insert(newProfilePayload)
         .select("*")
         .maybeSingle();
+
+      // Forward/backward compatibility if SQL migration 009 hasn't added profiles.trial_used yet
+      if (insertError && /trial_used/i.test(insertError.message || "")) {
+        const { trial_used: _omitted, ...legacyPayload } = newProfilePayload;
+        const retryRes = await client
+          .from("profiles")
+          .insert(legacyPayload)
+          .select("*")
+          .maybeSingle();
+        inserted = retryRes.data;
+        insertError = retryRes.error;
+      }
 
       if (!insertError && inserted) {
         existing = inserted as SupabaseProfileRow;
@@ -366,15 +399,29 @@ export async function ensureProfileAndTrialForUser(
 
   // Sync expired trial safely to BASIC without touching any user data
   if (state.isTrialExpired && normalizePlanCode(profileRow.plan) === "TRIAL") {
-    const { data: updated } = await client
+    let { data: updated, error: expireUpdateErr } = await client
       .from("profiles")
       .update({
         plan: "BASIC",
         subscription_status: "EXPIRED",
+        trial_used: true,
       })
       .eq("id", user.id)
       .select("*")
       .maybeSingle();
+
+    if (expireUpdateErr && /trial_used/i.test(expireUpdateErr.message || "")) {
+      const retryExpire = await client
+        .from("profiles")
+        .update({
+          plan: "BASIC",
+          subscription_status: "EXPIRED",
+        })
+        .eq("id", user.id)
+        .select("*")
+        .maybeSingle();
+      updated = retryExpire.data;
+    }
 
     if (updated) {
       return updated as SupabaseProfileRow;
@@ -383,10 +430,145 @@ export async function ensureProfileAndTrialForUser(
       ...profileRow,
       plan: "BASIC",
       subscription_status: "EXPIRED",
+      trial_used: true,
     };
   }
 
   return profileRow;
+}
+
+export async function activateTrialForUser(
+  client: SupabaseClient,
+  user: User,
+  now: Date = new Date()
+): Promise<{
+  success: boolean;
+  profile?: SupabaseProfileRow;
+  usageStats?: SupabaseUsageStatsRow;
+  error?: string;
+}> {
+  const nowIso = now.toISOString();
+  const trialEndIso = addDays(now, TRIAL_DURATION_DAYS).toISOString();
+
+  // Primary atomic path: database RPC enforces one-time trial_used = false constraint
+  try {
+    if (typeof (client as any).rpc === "function") {
+      const { data, error } = await client.rpc("activate_current_user_trial");
+      if (!error && data) {
+        const row = (Array.isArray(data) ? data[0] : data) as SupabaseProfileRow;
+        if (row?.id) {
+          const stats = await ensureUsageStatsForUser(client, user.id, now);
+          return { success: true, profile: row, usageStats: stats };
+        }
+      } else if (error) {
+        const msg = String(error.message || "");
+        if (/already been used|already active|paid plan/i.test(msg)) {
+          return { success: false, error: msg };
+        }
+      }
+    }
+  } catch {
+    // RPC not deployed yet — continue with resilient RLS conditional update fallback
+  }
+
+  const currentProfile = await ensureProfileAndTrialForUser(client, user, undefined, now);
+  const currentState = computeEffectivePlanState(currentProfile, now);
+
+  if (currentState.effectivePlan !== "BASIC") {
+    return {
+      success: false,
+      error:
+        currentState.effectivePlan === "TRIAL"
+          ? "Free 7-day trial is already active for this account."
+          : "Your account already has an active paid plan.",
+    };
+  }
+
+  if (currentState.trialUsed) {
+    return {
+      success: false,
+      error: "Free 7-day trial has already been used for this account.",
+    };
+  }
+
+  let { data: updatedProfile, error: updateError } = await client
+    .from("profiles")
+    .update({
+      plan: "TRIAL",
+      subscription_status: "ACTIVE",
+      trial_used: true,
+      trial_start: nowIso,
+      trial_end: trialEndIso,
+    })
+    .eq("id", user.id)
+    .eq("trial_used", false)
+    .select("*")
+    .maybeSingle();
+
+  if (updateError && /trial_used/i.test(updateError.message || "")) {
+    const retryRes = await client
+      .from("profiles")
+      .update({
+        plan: "TRIAL",
+        subscription_status: "ACTIVE",
+        trial_start: nowIso,
+        trial_end: trialEndIso,
+      })
+      .eq("id", user.id)
+      .is("trial_start", null)
+      .select("*")
+      .maybeSingle();
+    updatedProfile = retryRes.data;
+    updateError = retryRes.error;
+  }
+
+  if (updateError || !updatedProfile) {
+    return {
+      success: false,
+      error:
+        updateError?.message ||
+        "Unable to activate free 7-day trial. It may have already been used.",
+    };
+  }
+
+  // Reset trial usage counters cleanly (resilient if usage_reset_date column differs)
+  let nextStats: SupabaseUsageStatsRow = {
+    user_id: user.id,
+    ocr_used: 0,
+    ai_requests_used: 0,
+    usage_reset_date: trialEndIso,
+  };
+  try {
+    let { data: resetData, error: resetErr } = await client
+      .from("usage_stats")
+      .upsert(nextStats, { onConflict: "user_id" })
+      .select("*")
+      .maybeSingle();
+
+    if (resetErr && /usage_reset_date/i.test(resetErr.message || "")) {
+      const retryStats = await client
+        .from("usage_stats")
+        .upsert({ user_id: user.id, ocr_used: 0, ai_requests_used: 0 }, { onConflict: "user_id" })
+        .select("*")
+        .maybeSingle();
+      resetData = retryStats.data;
+    }
+
+    if (resetData) {
+      nextStats = resetData as SupabaseUsageStatsRow;
+    }
+  } catch {
+    // Non-fatal usage stats reset fallback
+  }
+
+  return {
+    success: true,
+    profile: {
+      ...(updatedProfile as SupabaseProfileRow),
+      trial_used: true,
+    },
+    usageStats: nextStats,
+  };
 }
 
 export async function ensureUsageStatsForUser(
@@ -489,16 +671,19 @@ export async function loadUserUpgradeRequests(
 export async function submitUpgradeRequest(
   client: SupabaseClient,
   userId: string,
-  requestedPlan: Extract<UserPlan, "PRO" | "PREMIUM">
+  requestedPlan: Extract<UserPlan, "PLUS" | "PREMIUM">
 ): Promise<{
   success: boolean;
   request?: SupabaseUpgradeRequestRow;
   error?: string;
 }> {
+  const normalizedTarget: Extract<UserPlan, "PLUS" | "PREMIUM"> =
+    String(requestedPlan).toUpperCase() === "PREMIUM" ? "PREMIUM" : "PLUS";
   const existing = await loadUserUpgradeRequests(client, userId);
   const existingPending = existing.find(
     (r) =>
-      String(r.requested_plan).toUpperCase() === requestedPlan &&
+      (String(r.requested_plan).toUpperCase() === normalizedTarget ||
+        (normalizedTarget === "PLUS" && String(r.requested_plan).toUpperCase() === "PRO")) &&
       String(r.status).toUpperCase() === "PENDING"
   );
   if (existingPending) {
@@ -507,7 +692,7 @@ export async function submitUpgradeRequest(
 
   const payload = {
     user_id: userId,
-    requested_plan: requestedPlan,
+    requested_plan: normalizedTarget,
     status: "PENDING",
   };
 

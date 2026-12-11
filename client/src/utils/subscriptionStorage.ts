@@ -98,8 +98,8 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
       futureAiFeatures: false,
     },
   },
-  PRO: {
-    plan: "PRO",
+  PLUS: {
+    plan: "PLUS",
     ocrLimit: 15,
     aiLimit: 50,
     periodKind: "monthly",
@@ -155,7 +155,7 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     const nextOverrides: Partial<
       Record<UserPlan, { ocrLimit: number; aiLimit: number }>
     > = {};
-    (["TRIAL", "BASIC", "PRO", "PREMIUM"] as UserPlan[]).forEach((planKey) => {
+    (["TRIAL", "BASIC", "PLUS", "PREMIUM"] as UserPlan[]).forEach((planKey) => {
       const row = params.limitsMap?.[planKey];
       if (row) {
         nextOverrides[planKey] = {
@@ -177,27 +177,28 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     null,
     targetUid
   );
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const nowIso = now.toISOString();
 
-  const nextPlan = params.effectivePlanState.effectivePlan;
+  const nextPlan = normalizePlanValue(params.effectivePlanState.effectivePlan);
   const nextOcrUsed = params.usageStats
     ? Math.max(0, Math.floor(Number(params.usageStats.ocr_used) || 0))
     : Math.max(0, Math.floor(Number(existing?.ocr_used) || 0));
   const nextAiUsed = params.usageStats
     ? Math.max(0, Math.floor(Number(params.usageStats.ai_requests_used) || 0))
     : Math.max(0, Math.floor(Number(existing?.ai_requests_used) || 0));
+  const nextTrialUsed = Boolean(params.effectivePlanState.trialUsed);
   const nextTrialStart =
     params.effectivePlanState.trialStartDate ||
-    existing?.trial_start_date ||
-    nowIso;
+    (nextTrialUsed ? existing?.trial_start_date || "" : "");
   const nextTrialEnd =
     params.effectivePlanState.trialEndDate ||
-    existing?.trial_end_date ||
-    nowIso;
+    (nextTrialUsed ? existing?.trial_end_date || "" : "");
   const nextResetDate =
     params.usageStats?.usage_reset_date ||
     existing?.usage_reset_date ||
-    nextTrialEnd;
+    nextTrialEnd ||
+    addOneMonthClamped(now).toISOString();
 
   const baseRecord = ensureAndSyncSubscription(targetUid);
   const nextRecord: SubscriptionRecord = {
@@ -205,6 +206,7 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     user_plan: nextPlan,
     ocr_used: nextOcrUsed,
     ai_requests_used: nextAiUsed,
+    trial_used: nextTrialUsed,
     trial_start_date: nextTrialStart,
     trial_end_date: nextTrialEnd,
     usage_reset_date: nextResetDate,
@@ -216,6 +218,7 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     existing.user_plan !== nextRecord.user_plan ||
     existing.ocr_used !== nextRecord.ocr_used ||
     existing.ai_requests_used !== nextRecord.ai_requests_used ||
+    Boolean(existing.trial_used) !== Boolean(nextRecord.trial_used) ||
     existing.trial_start_date !== nextRecord.trial_start_date ||
     existing.trial_end_date !== nextRecord.trial_end_date ||
     existing.usage_reset_date !== nextRecord.usage_reset_date;
@@ -229,15 +232,15 @@ export function syncSupabaseSubscriptionSnapshot(params: {
 }
 
 export const BILLING_PRODUCT_CATALOG: Record<
-  Extract<UserPlan, "PRO" | "PREMIUM">,
+  Extract<UserPlan, "PLUS" | "PREMIUM">,
   BillingProductSkuMap
 > = {
-  PRO: {
-    plan: "PRO",
+  PLUS: {
+    plan: "PLUS",
     interval: "monthly",
-    stripePriceId: "price_budgetforce365_pro_monthly",
-    googlePlayProductId: "budgetforce365_pro_monthly",
-    appleProductId: "com.budgetforce365.pro.monthly",
+    stripePriceId: "price_budgetforce365_plus_monthly",
+    googlePlayProductId: "budgetforce365_plus_monthly",
+    appleProductId: "com.budgetforce365.plus.monthly",
   },
   PREMIUM: {
     plan: "PREMIUM",
@@ -308,13 +311,11 @@ function parseDateSafe(value: unknown, fallback: Date): Date {
   return Number.isNaN(parsed.getTime()) ? fallback : parsed;
 }
 
-function isValidPlan(value: unknown): value is UserPlan {
-  return (
-    value === "TRIAL" ||
-    value === "BASIC" ||
-    value === "PRO" ||
-    value === "PREMIUM"
-  );
+function normalizePlanValue(value: unknown): UserPlan {
+  const upper = String(value || "").trim().toUpperCase();
+  if (upper === "PRO" || upper === "PLUS") return "PLUS";
+  if (upper === "TRIAL" || upper === "BASIC" || upper === "PREMIUM") return upper;
+  return "BASIC";
 }
 
 function isValidBillingProvider(value: unknown): value is BillingProvider {
@@ -382,30 +383,32 @@ function dispatchFeatureUsageEvent(
   );
 }
 
-export function createInitialTrialSubscription(now: Date = new Date()): SubscriptionRecord {
-  const trialStartIso = now.toISOString();
-  const trialEndIso = addDays(now, TRIAL_DURATION_DAYS).toISOString();
+export function createInitialBasicSubscription(now: Date = new Date()): SubscriptionRecord {
+  const nowIso = now.toISOString();
+  const nextResetIso = addOneMonthClamped(now).toISOString();
   return {
-    user_plan: "TRIAL",
+    user_plan: "BASIC",
     ocr_used: 0,
     ai_requests_used: 0,
-    usage_reset_date: trialEndIso,
-    trial_start_date: trialStartIso,
-    trial_end_date: trialEndIso,
+    usage_reset_date: nextResetIso,
+    trial_used: false,
+    trial_start_date: "",
+    trial_end_date: "",
     billing_provider: "none",
     billing_customer_id: null,
     billing_subscription_id: null,
     billing_product_id: null,
     billing_auto_renew: false,
     upgraded_at: null,
-    updated_at: trialStartIso,
+    updated_at: nowIso,
   };
 }
 
 /**
  * Pure lifecycle transition engine:
- * - Normalizes partial/legacy records safely
- * - Automatically downgrades expired 7-day TRIAL to BASIC (unless upgraded to PRO/PREMIUM)
+ * - Normalizes partial/legacy records safely (including legacy "PRO" -> "PLUS")
+ * - Defaults new accounts to BASIC with `trial_used = false`
+ * - Automatically downgrades expired 7-day TRIAL to BASIC (preserving `trial_used = true`)
  * - Automatically resets monthly counters (ocr_used = 0, ai_requests_used = 0) when usage_reset_date is reached
  */
 export function reconcileSubscriptionLifecycle(
@@ -414,24 +417,41 @@ export function reconcileSubscriptionLifecycle(
 ): { record: SubscriptionRecord; changed: boolean } {
   if (!raw || typeof raw !== "object") {
     return {
-      record: createInitialTrialSubscription(now),
+      record: createInitialBasicSubscription(now),
       changed: true,
     };
   }
 
   let changed = false;
 
-  const user_plan: UserPlan = isValidPlan(raw.user_plan) ? raw.user_plan : "TRIAL";
+  const user_plan: UserPlan = normalizePlanValue(raw.user_plan);
   if (user_plan !== raw.user_plan) changed = true;
 
-  const trialStartDate = parseDateSafe(raw.trial_start_date, now);
-  const trial_start_date = trialStartDate.toISOString();
-  if (trial_start_date !== raw.trial_start_date) changed = true;
+  let trial_used = Boolean(
+    raw.trial_used ||
+      user_plan === "TRIAL" ||
+      (typeof raw.trial_start_date === "string" && raw.trial_start_date.trim() !== "") ||
+      (typeof raw.trial_end_date === "string" && raw.trial_end_date.trim() !== "")
+  );
+  if (trial_used !== Boolean(raw.trial_used)) changed = true;
 
-  const defaultTrialEnd = addDays(trialStartDate, TRIAL_DURATION_DAYS);
-  const trialEndDate = parseDateSafe(raw.trial_end_date, defaultTrialEnd);
-  const trial_end_date = trialEndDate.toISOString();
-  if (trial_end_date !== raw.trial_end_date) changed = true;
+  let trial_start_date = "";
+  let trial_end_date = "";
+  let trialEndDate: Date | null = null;
+
+  if (trial_used || user_plan === "TRIAL") {
+    const trialStartDate = parseDateSafe(raw.trial_start_date, now);
+    trial_start_date = trialStartDate.toISOString();
+    if (trial_start_date !== raw.trial_start_date) changed = true;
+
+    const defaultTrialEnd = addDays(trialStartDate, TRIAL_DURATION_DAYS);
+    trialEndDate = parseDateSafe(raw.trial_end_date, defaultTrialEnd);
+    trial_end_date = trialEndDate.toISOString();
+    if (trial_end_date !== raw.trial_end_date) changed = true;
+  } else {
+    if (raw.trial_start_date !== "") changed = true;
+    if (raw.trial_end_date !== "") changed = true;
+  }
 
   let ocr_used =
     typeof raw.ocr_used === "number" && Number.isFinite(raw.ocr_used) && raw.ocr_used >= 0
@@ -448,15 +468,16 @@ export function reconcileSubscriptionLifecycle(
   if (ai_requests_used !== raw.ai_requests_used) changed = true;
 
   const defaultResetDate =
-    user_plan === "TRIAL" ? trialEndDate : addOneMonthClamped(now);
+    user_plan === "TRIAL" && trialEndDate ? trialEndDate : addOneMonthClamped(now);
   let resetDate = parseDateSafe(raw.usage_reset_date, defaultResetDate);
   if (resetDate.toISOString() !== raw.usage_reset_date) changed = true;
 
   let nextPlan: UserPlan = user_plan;
 
   // 1. Check 7-day Trial expiration (downgrades to BASIC automatically unless upgraded)
-  if (nextPlan === "TRIAL" && now.getTime() >= trialEndDate.getTime()) {
+  if (nextPlan === "TRIAL" && trialEndDate && now.getTime() >= trialEndDate.getTime()) {
     nextPlan = "BASIC";
+    trial_used = true;
     ocr_used = 0;
     ai_requests_used = 0;
     resetDate = addOneMonthClamped(trialEndDate);
@@ -483,6 +504,7 @@ export function reconcileSubscriptionLifecycle(
     ocr_used,
     ai_requests_used,
     usage_reset_date: resetDate.toISOString(),
+    trial_used,
     trial_start_date,
     trial_end_date,
     billing_provider,
@@ -502,9 +524,9 @@ export function reconcileSubscriptionLifecycle(
 }
 
 /**
- * Ensures subscription state exists for the active or specified user, automatically
- * activating the 7-day Trial for new users, enforcing expiration -> Basic, and
- * resetting monthly usage counters when usage_reset_date is reached.
+ * Ensures subscription state exists for the active or specified user, defaulting
+ * new users to BASIC with opt-in trial eligibility, enforcing expiration -> BASIC,
+ * and resetting monthly usage counters when usage_reset_date is reached.
  */
 export function ensureAndSyncSubscription(
   specificUid?: string,
@@ -521,6 +543,48 @@ export function ensureAndSyncSubscription(
     userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, record, targetUid);
   }
   return record;
+}
+
+export function activateLocalTrial(
+  specificUid?: string,
+  now: Date = new Date()
+): { success: boolean; record: SubscriptionRecord; error?: string } {
+  const targetUid = resolveTargetUid(specificUid);
+  const current = ensureAndSyncSubscription(targetUid, now);
+
+  if (current.user_plan !== "BASIC") {
+    return {
+      success: false,
+      record: current,
+      error: "Free trial can only be started from the Basic plan.",
+    };
+  }
+
+  if (Boolean(current.trial_used || current.trial_end_date)) {
+    return {
+      success: false,
+      record: current,
+      error: "Free 7-day trial has already been used for this account.",
+    };
+  }
+
+  const trialStartIso = now.toISOString();
+  const trialEndIso = addDays(now, TRIAL_DURATION_DAYS).toISOString();
+  const nextRecord: SubscriptionRecord = {
+    ...current,
+    user_plan: "TRIAL",
+    trial_used: true,
+    trial_start_date: trialStartIso,
+    trial_end_date: trialEndIso,
+    usage_reset_date: trialEndIso,
+    ocr_used: 0,
+    ai_requests_used: 0,
+    updated_at: trialStartIso,
+  };
+
+  userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
+  dispatchSubscriptionUpdated(targetUid, nextRecord);
+  return { success: true, record: nextRecord };
 }
 
 export function getTrialDaysRemaining(
@@ -541,15 +605,26 @@ export function getSubscriptionSnapshot(
   const record = ensureAndSyncSubscription(specificUid, now);
   const entitlements = getEffectivePlanEntitlements(record.user_plan);
   const trialDaysRemaining = getTrialDaysRemaining(record, now);
+  const trialUsed = Boolean(
+    record.trial_used ||
+      record.user_plan === "TRIAL" ||
+      (typeof record.trial_end_date === "string" && record.trial_end_date.trim() !== "")
+  );
   const isTrialActive = record.user_plan === "TRIAL" && trialDaysRemaining > 0;
   const isTrialExpired =
     record.user_plan === "BASIC" &&
+    trialUsed &&
+    typeof record.trial_end_date === "string" &&
+    record.trial_end_date.trim() !== "" &&
     now.getTime() >= parseDateSafe(record.trial_end_date, now).getTime();
+  const canStartTrial = record.user_plan === "BASIC" && !trialUsed;
 
   return {
     record,
     entitlements,
     trialDaysRemaining,
+    trialUsed,
+    canStartTrial,
     isTrialActive,
     isTrialExpired,
     ocrLimit: entitlements.ocrLimit,
@@ -610,7 +685,7 @@ export function checkOcrAccess(
     return {
       allowed: false,
       reason: "plan_restricted",
-      messageKey: "subscription.errors.ocrRequiresPro",
+      messageKey: "subscription.errors.ocrRequiresPlus",
       plan: record.user_plan,
       used: record.ocr_used,
       limit: entitlements.ocrLimit,
@@ -663,7 +738,7 @@ export function checkAiAccess(
     return {
       allowed: false,
       reason: "plan_restricted",
-      messageKey: "subscription.errors.aiRequiresPro",
+      messageKey: "subscription.errors.aiRequiresPlus",
       plan: record.user_plan,
       used: record.ai_requests_used,
       limit: entitlements.aiLimit,
@@ -822,7 +897,7 @@ export function consumeAiUsage(
 
 /**
  * Future billing webhook / receipt-verification hook.
- * Transitions user_plan cleanly across TRIAL / BASIC / PRO / PREMIUM while preserving
+ * Transitions user_plan cleanly across TRIAL / BASIC / PLUS / PREMIUM while preserving
  * billing provider linkage and scheduling the monthly reset boundary.
  */
 export function applyExternalPlanTransition(
@@ -835,22 +910,23 @@ export function applyExternalPlanTransition(
   }
 ): SubscriptionRecord {
   const now = options?.now ?? new Date();
+  const normalizedTarget = normalizePlanValue(targetPlan);
   const targetUid = resolveTargetUid(options?.uid);
   const current = ensureAndSyncSubscription(targetUid, now);
-  const shouldResetCounters = options?.resetCounters ?? targetPlan !== current.user_plan;
+  const shouldResetCounters = options?.resetCounters ?? normalizedTarget !== current.user_plan;
   const payload = options?.billingPayload;
 
   const nextResetDate =
     payload?.currentPeriodEnd &&
     !Number.isNaN(new Date(payload.currentPeriodEnd).getTime())
       ? new Date(payload.currentPeriodEnd).toISOString()
-      : targetPlan === "TRIAL"
-      ? current.trial_end_date
+      : normalizedTarget === "TRIAL"
+      ? current.trial_end_date || addDays(now, TRIAL_DURATION_DAYS).toISOString()
       : addOneMonthClamped(now).toISOString();
 
   const nextRecord: SubscriptionRecord = {
     ...current,
-    user_plan: targetPlan,
+    user_plan: normalizedTarget,
     ocr_used: shouldResetCounters ? 0 : current.ocr_used,
     ai_requests_used: shouldResetCounters ? 0 : current.ai_requests_used,
     usage_reset_date: nextResetDate,
@@ -866,15 +942,15 @@ export function applyExternalPlanTransition(
     billing_product_id:
       payload?.productId !== undefined
         ? payload.productId
-        : targetPlan === "PRO" || targetPlan === "PREMIUM"
-        ? BILLING_PRODUCT_CATALOG[targetPlan].stripePriceId
+        : normalizedTarget === "PLUS" || normalizedTarget === "PREMIUM"
+        ? BILLING_PRODUCT_CATALOG[normalizedTarget].stripePriceId
         : null,
     billing_auto_renew:
       payload?.autoRenew !== undefined
         ? payload.autoRenew
-        : targetPlan === "PRO" || targetPlan === "PREMIUM",
+        : normalizedTarget === "PLUS" || normalizedTarget === "PREMIUM",
     upgraded_at:
-      targetPlan === "PRO" || targetPlan === "PREMIUM"
+      normalizedTarget === "PLUS" || normalizedTarget === "PREMIUM"
         ? now.toISOString()
         : current.upgraded_at ?? null,
     updated_at: now.toISOString(),

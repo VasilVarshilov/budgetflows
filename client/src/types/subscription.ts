@@ -1,4 +1,4 @@
-export type UserPlan = "TRIAL" | "BASIC" | "PRO" | "PREMIUM";
+export type UserPlan = "TRIAL" | "BASIC" | "PLUS" | "PREMIUM";
 
 export type SubscriptionFeatureKey =
   | "expenses"
@@ -40,6 +40,7 @@ export interface SubscriptionRecord {
   ocr_used: number;
   ai_requests_used: number;
   usage_reset_date: string;
+  trial_used?: boolean;
   trial_start_date: string;
   trial_end_date: string;
   billing_provider: BillingProvider;
@@ -103,7 +104,7 @@ export interface AdminUsageAnalyticsReport {
 }
 
 export interface BillingProductSkuMap {
-  plan: Extract<UserPlan, "PRO" | "PREMIUM">;
+  plan: Extract<UserPlan, "PLUS" | "PREMIUM">;
   interval: "monthly";
   stripePriceId: string;
   googlePlayProductId: string;
@@ -115,7 +116,7 @@ export interface BillingEntitlementPayload {
   externalCustomerId: string;
   externalSubscriptionId: string;
   productId: string;
-  targetPlan: Extract<UserPlan, "PRO" | "PREMIUM">;
+  targetPlan: Extract<UserPlan, "PLUS" | "PREMIUM">;
   currentPeriodStart: string;
   currentPeriodEnd: string;
   autoRenew: boolean;
@@ -125,14 +126,14 @@ export interface BillingEntitlementPayload {
 export interface BillingCheckoutResult {
   status: "coming_soon" | "ready" | "error";
   provider: BillingProvider;
-  targetPlan: Extract<UserPlan, "PRO" | "PREMIUM">;
+  targetPlan: Extract<UserPlan, "PLUS" | "PREMIUM">;
   messageKey: string;
 }
 
 export interface BillingProviderAdapter {
   provider: Exclude<BillingProvider, "none">;
   isConfigured: () => boolean;
-  startCheckout: (targetPlan: Extract<UserPlan, "PRO" | "PREMIUM">) => BillingCheckoutResult;
+  startCheckout: (targetPlan: Extract<UserPlan, "PLUS" | "PREMIUM">) => BillingCheckoutResult;
   restorePurchases: () => Promise<{ restored: boolean; status: "coming_soon" | "ok" }>;
 }
 
@@ -140,6 +141,8 @@ export interface SubscriptionSnapshot {
   record: SubscriptionRecord;
   entitlements: PlanEntitlements;
   trialDaysRemaining: number;
+  trialUsed: boolean;
+  canStartTrial: boolean;
   isTrialActive: boolean;
   isTrialExpired: boolean;
   ocrLimit: number;

@@ -391,8 +391,7 @@ export async function registerRoutes(
       }
 
       const now = new Date();
-      const trialStartIso = now.toISOString();
-      const trialEndIso = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      const nowIso = now.toISOString();
       const assignedRole = bootstrapAdmin ? "ADMIN" : "USER";
 
       const insertPayload: Record<string, unknown> = {
@@ -400,11 +399,12 @@ export async function registerRoutes(
         email: authUser.email || null,
         display_name: resolvedDisplayName,
         role: assignedRole,
-        plan: bootstrapAdmin ? "PREMIUM" : "TRIAL",
+        plan: bootstrapAdmin ? "PREMIUM" : "BASIC",
         subscription_status: "ACTIVE",
-        trial_start: trialStartIso,
-        trial_end: trialEndIso,
-        created_at: authUser.created_at || trialStartIso,
+        trial_used: false,
+        trial_start: null,
+        trial_end: null,
+        created_at: authUser.created_at || nowIso,
       };
 
       let { data: inserted, error: insertError } = await adminClient
@@ -413,9 +413,15 @@ export async function registerRoutes(
         .select("*")
         .maybeSingle();
 
-      // Forward/backward compatibility if SQL migration 006 hasn't added profiles.role yet
-      if (insertError && /role/i.test(insertError.message || "")) {
-        const { role: _omitted, ...legacyInsertPayload } = insertPayload;
+      // Forward/backward compatibility if SQL migrations 006/009 haven't added role or trial_used yet
+      if (insertError && (/role/i.test(insertError.message || "") || /trial_used/i.test(insertError.message || ""))) {
+        const legacyInsertPayload = { ...insertPayload };
+        if (/role/i.test(insertError.message || "")) {
+          delete legacyInsertPayload.role;
+        }
+        if (/trial_used/i.test(insertError.message || "")) {
+          delete legacyInsertPayload.trial_used;
+        }
         const retryInsert = await adminClient
           .from("profiles")
           .insert(legacyInsertPayload)

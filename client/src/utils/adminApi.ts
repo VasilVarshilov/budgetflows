@@ -27,15 +27,17 @@ interface AuthDirectoryEntry {
 
 function normalizePlan(raw: unknown): UserPlan {
   const upper = String(raw || "").trim().toUpperCase();
+  if (upper === "PRO" || upper === "PLUS") {
+    return "PLUS";
+  }
   if (
     upper === "BASIC" ||
-    upper === "PRO" ||
     upper === "PREMIUM" ||
     upper === "TRIAL"
   ) {
     return upper;
   }
-  return "TRIAL";
+  return "BASIC";
 }
 
 function getExtraAdminAllowlist(): string {
@@ -596,7 +598,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
 
   let trialUsers = 0;
   let basicUsers = 0;
-  let proUsers = 0;
+  let plusUsers = 0;
   let premiumUsers = 0;
   let registeredToday = 0;
   let registeredThisMonth = 0;
@@ -641,6 +643,13 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
         ? "EXPIRED"
         : String(prof?.subscription_status || "ACTIVE").toUpperCase()
     ) as SubscriptionStatus;
+    const trialUsed = Boolean(
+      prof?.trial_used ||
+        rawPlan === "TRIAL" ||
+        prof?.trial_start ||
+        trialEndIso ||
+        subscriptionStatus === "EXPIRED"
+    );
     const createdAt =
       (authEntry?.created_at ? String(authEntry.created_at) : null) ||
       (prof?.created_at ? String(prof.created_at) : null);
@@ -648,7 +657,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
     if (prof) {
       if (plan === "TRIAL") trialUsers += 1;
       else if (plan === "BASIC") basicUsers += 1;
-      else if (plan === "PRO") proUsers += 1;
+      else if (plan === "PLUS") plusUsers += 1;
       else if (plan === "PREMIUM") premiumUsers += 1;
     }
 
@@ -775,6 +784,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       role,
       plan,
       subscriptionStatus,
+      trialUsed,
       createdAt,
       trialStart: prof?.trial_start ? String(prof.trial_start) : null,
       trialEnd: trialEndIso,
@@ -820,11 +830,11 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
         userId: String(r.user_id || ""),
         email: target?.email || "(unknown user)",
         displayName: target?.displayName || "User",
-        currentPlan: target?.plan || "TRIAL",
+        currentPlan: target?.plan || "BASIC",
         requestedPlan:
           String(r.requested_plan || "").toUpperCase() === "PREMIUM"
             ? ("PREMIUM" as const)
-            : ("PRO" as const),
+            : ("PLUS" as const),
         status: String(r.status || "PENDING").toUpperCase() as
           | "PENDING"
           | "APPROVED"
@@ -961,7 +971,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       totalUsers: users.length,
       trialUsers,
       basicUsers,
-      proUsers,
+      plusUsers,
       premiumUsers,
       registeredToday,
       registeredThisMonth,
@@ -1028,16 +1038,29 @@ export async function updateAdminUserPlan(
 
   if (nextPlan === "TRIAL") {
     const now = new Date();
+    updatePayload.trial_used = true;
     updatePayload.trial_start = now.toISOString();
     updatePayload.trial_end = new Date(now.getTime() + 7 * DAY_MS).toISOString();
   }
 
-  const { data: updatedProfile, error: updateError } = await supabase
+  let { data: updatedProfile, error: updateError } = await supabase
     .from("profiles")
     .update(updatePayload)
     .eq("id", userId)
     .select("*")
     .maybeSingle();
+
+  if (updateError && isMissingColumnError(updateError) && "trial_used" in updatePayload) {
+    const { trial_used: _omittedTrialUsed, ...fallbackPayload } = updatePayload;
+    const retryRes = await supabase
+      .from("profiles")
+      .update(fallbackPayload)
+      .eq("id", userId)
+      .select("*")
+      .maybeSingle();
+    updatedProfile = retryRes.data;
+    updateError = retryRes.error;
+  }
 
   if (updateError) {
     throw new Error(updateError.message);
@@ -1123,16 +1146,29 @@ export async function expireAdminUserTrial(
   const updatePayload = {
     plan: "BASIC",
     subscription_status: "EXPIRED",
+    trial_used: true,
     trial_start: safeTrialStartIso,
     trial_end: yesterdayIso,
   };
 
-  const { data: updatedProfile, error: updateError } = await supabase
+  let { data: updatedProfile, error: updateError } = await supabase
     .from("profiles")
     .update(updatePayload)
     .eq("id", userId)
     .select("*")
     .maybeSingle();
+
+  if (updateError && isMissingColumnError(updateError)) {
+    const { trial_used: _omittedTrialUsed, ...fallbackPayload } = updatePayload;
+    const retryRes = await supabase
+      .from("profiles")
+      .update(fallbackPayload)
+      .eq("id", userId)
+      .select("*")
+      .maybeSingle();
+    updatedProfile = retryRes.data;
+    updateError = retryRes.error;
+  }
 
   if (updateError) {
     throw new Error(updateError.message);

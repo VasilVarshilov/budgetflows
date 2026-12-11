@@ -17,6 +17,7 @@ export interface SupabaseProfileRow {
   role?: UserRole;
   plan: UserPlan;
   subscription_status: SubscriptionStatus;
+  trial_used?: boolean;
   trial_start: string | null;
   trial_end: string | null;
   created_at?: string;
@@ -40,7 +41,7 @@ export interface SupabaseSubscriptionLimitRow {
 export interface SupabaseUpgradeRequestRow {
   id?: string;
   user_id: string;
-  requested_plan: Extract<UserPlan, "PRO" | "PREMIUM">;
+  requested_plan: Extract<UserPlan, "PLUS" | "PREMIUM">;
   status: "PENDING" | "APPROVED" | "REJECTED" | string;
   created_at?: string;
 }
@@ -57,6 +58,8 @@ export interface EffectivePlanState {
   storedPlan: UserPlan;
   effectivePlan: UserPlan;
   subscriptionStatus: SubscriptionStatus;
+  trialUsed: boolean;
+  canStartTrial: boolean;
   isTrialActive: boolean;
   isTrialExpired: boolean;
   trialDaysRemaining: number;

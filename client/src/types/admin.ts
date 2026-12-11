@@ -52,6 +52,7 @@ export interface AdminUserRecord {
   plan: UserPlan;
   subscriptionStatus: SubscriptionStatus;
   createdAt: string | null;
+  trialUsed: boolean;
   trialStart: string | null;
   trialEnd: string | null;
   lastLogin: string | null;
@@ -76,7 +77,7 @@ export interface AdminDashboardSummary {
   totalUsers: number;
   trialUsers: number;
   basicUsers: number;
-  proUsers: number;
+  plusUsers: number;
   premiumUsers: number;
   registeredToday: number;
   registeredThisMonth: number;
@@ -89,7 +90,7 @@ export interface AdminUpgradeRequestItem {
   email: string;
   displayName: string;
   currentPlan: UserPlan;
-  requestedPlan: Extract<UserPlan, "PRO" | "PREMIUM">;
+  requestedPlan: Extract<UserPlan, "PLUS" | "PREMIUM">;
   status: "PENDING" | "APPROVED" | "REJECTED" | string;
   createdAt: string;
 }

@@ -124,6 +124,7 @@ import { ConfirmDeleteDialog } from "@/components/ui/ConfirmDeleteDialog";
 import { ScanReceiptModal } from "@/components/monthly/ScanReceiptModal";
 import { ShoppingChecklistModal } from "@/components/monthly/ShoppingChecklistModal";
 import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { TrialUpgradeDialog } from "@/components/subscription/TrialUpgradeDialog";
 import { useSubscription } from "@/utils/subscriptionContext";
 import type { FeatureAccessCheckResult } from "@/types/subscription";
 import { MonthPickerControl } from "@/components/ui/MonthPickerControl";
@@ -872,15 +873,22 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   // Receipt Scan & Shopping Checklist & Notification State & Delete Confirmation State
   const [isScanModalOpen, setIsScanModalOpen] = useState(false);
   const [ocrGateNotice, setOcrGateNotice] = useState<FeatureAccessCheckResult | null>(null);
+  const [isOcrTrialDialogOpen, setIsOcrTrialDialogOpen] = useState(false);
   const [isChecklistModalOpen, setIsChecklistModalOpen] = useState(false);
 
   const handleRequestOpenScanModal = () => {
     const access = checkOcr();
     if (!access.allowed) {
+      if (access.reason === "plan_restricted") {
+        setOcrGateNotice(null);
+        setIsOcrTrialDialogOpen(true);
+        return;
+      }
       setOcrGateNotice(access);
       return;
     }
     setOcrGateNotice(null);
+    setIsOcrTrialDialogOpen(false);
     setIsScanModalOpen(true);
   };
   const [importNotification, setImportNotification] = useState<{
@@ -4243,6 +4251,16 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
           setIsScanModalOpen(false);
           onOpenSubscriptionUsage?.();
         }}
+      />
+
+      <TrialUpgradeDialog
+        isOpen={isOcrTrialDialogOpen}
+        onClose={() => setIsOcrTrialDialogOpen(false)}
+        onTrialStarted={() => {
+          setIsOcrTrialDialogOpen(false);
+          setIsScanModalOpen(true);
+        }}
+        onOpenSubscriptionUsage={onOpenSubscriptionUsage}
       />
 
       {ocrGateNotice && (

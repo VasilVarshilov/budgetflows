@@ -324,10 +324,10 @@ export const AdminPortalTab: React.FC = () => {
 
                 <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4">
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Pro Users
+                    Plus Users
                   </p>
                   <p className="mt-2 text-2xl sm:text-3xl font-bold tabular-nums text-indigo-600 dark:text-indigo-400">
-                    {overview.summary.proUsers}
+                    {overview.summary.plusUsers}
                   </p>
                 </div>
 

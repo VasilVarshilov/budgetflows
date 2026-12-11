@@ -44,7 +44,7 @@ function getProgressBarColor(used: number, limit: number, defaultColor: string):
 
 export const SubscriptionUsageSection: React.FC = () => {
   const { t, language } = useI18n();
-  const { snapshot, analytics } = useSubscription();
+  const { snapshot, analytics, startLocalTrial, refreshSubscription } = useSubscription();
   const {
     user: supabaseUser,
     usageStats,
@@ -52,15 +52,17 @@ export const SubscriptionUsageSection: React.FC = () => {
     effectivePlanState,
     upgradeRequests,
     requestPlanUpgrade,
+    startFreeTrial,
   } = useSupabaseAuth();
 
   const [submittingUpgradePlan, setSubmittingUpgradePlan] = useState<
-    "PRO" | "PREMIUM" | null
+    "PLUS" | "PREMIUM" | null
   >(null);
+  const [startingTrial, setStartingTrial] = useState(false);
   const [upgradeBanner, setUpgradeBanner] = useState<{
     type: "success" | "error";
     message: string;
-    plan?: "PRO" | "PREMIUM";
+    plan?: "PLUS" | "PREMIUM";
   } | null>(null);
 
   const locale = getIntlLocale(language);
@@ -86,6 +88,12 @@ export const SubscriptionUsageSection: React.FC = () => {
   const trialDaysRemaining = isAuthenticated
     ? effectivePlanState.trialDaysRemaining
     : snapshot.trialDaysRemaining;
+  const trialUsed = isAuthenticated
+    ? effectivePlanState.trialUsed
+    : snapshot.trialUsed;
+  const canStartTrial = isAuthenticated
+    ? effectivePlanState.canStartTrial
+    : snapshot.canStartTrial;
   const isTrialActive = isAuthenticated
     ? effectivePlanState.isTrialActive
     : snapshot.isTrialActive;
@@ -106,14 +114,17 @@ export const SubscriptionUsageSection: React.FC = () => {
   const ocrPercent = getProgressPercent(ocrUsed, ocrLimit);
   const aiPercent = getProgressPercent(aiUsed, aiLimit);
 
-  const pendingProRequest = upgradeRequests.some(
-    (req) => req.requested_plan === "PRO" && req.status === "PENDING"
+  const pendingPlusRequest = upgradeRequests.some(
+    (req) =>
+      (String(req.requested_plan).toUpperCase() === "PLUS" ||
+        String(req.requested_plan).toUpperCase() === "PRO") &&
+      req.status === "PENDING"
   );
   const pendingPremiumRequest = upgradeRequests.some(
-    (req) => req.requested_plan === "PREMIUM" && req.status === "PENDING"
+    (req) => String(req.requested_plan).toUpperCase() === "PREMIUM" && req.status === "PENDING"
   );
 
-  const handleRequestUpgrade = async (targetPlan: "PRO" | "PREMIUM") => {
+  const handleRequestUpgrade = async (targetPlan: "PLUS" | "PREMIUM") => {
     setUpgradeBanner(null);
     setSubmittingUpgradePlan(targetPlan);
     try {
@@ -137,12 +148,49 @@ export const SubscriptionUsageSection: React.FC = () => {
     }
   };
 
+  const handleActivateTrial = async () => {
+    setUpgradeBanner(null);
+    setStartingTrial(true);
+    try {
+      if (isAuthenticated) {
+        const res = await startFreeTrial();
+        if (res.success) {
+          refreshSubscription();
+          setUpgradeBanner({
+            type: "success",
+            message: t("subscription.trialActiveTitle"),
+          });
+        } else if (res.error !== "AUTH_REQUIRED") {
+          setUpgradeBanner({
+            type: "error",
+            message: res.error || t("subscription.trialPrompt.alreadyUsedNotice"),
+          });
+        }
+      } else {
+        const res = startLocalTrial();
+        if (res.success) {
+          setUpgradeBanner({
+            type: "success",
+            message: t("subscription.trialActiveTitle"),
+          });
+        } else {
+          setUpgradeBanner({
+            type: "error",
+            message: res.error || t("subscription.trialPrompt.alreadyUsedNotice"),
+          });
+        }
+      }
+    } finally {
+      setStartingTrial(false);
+    }
+  };
+
   const planBadgeStyles: Record<UserPlan, string> = {
     TRIAL:
       "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800/70",
     BASIC:
       "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700",
-    PRO:
+    PLUS:
       "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200 border-indigo-200 dark:border-indigo-800/70",
     PREMIUM:
       "bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-200 border-purple-200 dark:border-purple-800/70",
@@ -166,7 +214,7 @@ export const SubscriptionUsageSection: React.FC = () => {
     ...(isPremium ? [t("subscription.features.futureAiPriority")] : []),
   ];
 
-  const proLimits = limitsMap.PRO;
+  const plusLimits = limitsMap.PLUS;
   const premiumLimits = limitsMap.PREMIUM;
 
   return (
@@ -194,7 +242,7 @@ export const SubscriptionUsageSection: React.FC = () => {
           <div
             className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap ${planBadgeStyles[currentPlan]}`}
           >
-            {currentPlan === "PREMIUM" || currentPlan === "PRO" ? (
+            {currentPlan === "PREMIUM" || currentPlan === "PLUS" ? (
               <Crown className="w-4 h-4 shrink-0" />
             ) : currentPlan === "TRIAL" ? (
               <Clock className="w-4 h-4 shrink-0" />
@@ -207,7 +255,7 @@ export const SubscriptionUsageSection: React.FC = () => {
           </div>
         </div>
 
-        {/* Active Trial / Expired Trial Notice */}
+        {/* Active Trial / Opt-In Trial CTA / Expired Trial Notice */}
         {isTrialActive && (
           <div className="mt-4 rounded-2xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/90 dark:border-amber-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-start gap-2.5 min-w-0">
@@ -230,7 +278,41 @@ export const SubscriptionUsageSection: React.FC = () => {
           </div>
         )}
 
-        {!isTrialActive && currentPlan === "BASIC" && isTrialExpired && (
+        {!isTrialActive && currentPlan === "BASIC" && canStartTrial && !trialUsed && (
+          <div className="mt-4 rounded-2xl bg-indigo-50/90 dark:bg-indigo-950/35 border border-indigo-200/90 dark:border-indigo-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-indigo-950 dark:text-indigo-100">
+                  {t("subscription.trialPrompt.subtitle")}
+                </p>
+                <p className="text-xs text-indigo-800/90 dark:text-indigo-300 mt-0.5">
+                  {t("subscription.trialPrompt.itemOcr")} · {t("subscription.trialPrompt.itemAiChat")} ·{" "}
+                  {t("subscription.trialPrompt.itemAiAnalysis")}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={startingTrial}
+              onClick={handleActivateTrial}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60"
+            >
+              {startingTrial ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {startingTrial
+                  ? t("subscription.trialPrompt.activatingBtn")
+                  : t("subscription.trialPrompt.startTrialBtn")}
+              </span>
+            </button>
+          </div>
+        )}
+
+        {!isTrialActive && currentPlan === "BASIC" && (isTrialExpired || trialUsed) && (
           <div className="mt-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 sm:p-4 flex items-start gap-2.5">
             <Clock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -445,10 +527,10 @@ export const SubscriptionUsageSection: React.FC = () => {
             </div>
           </div>
 
-          {/* PRO */}
+          {/* PLUS */}
           <div
             className={`rounded-3xl bg-white dark:bg-[#16181d] border p-5 shadow-xs flex flex-col justify-between space-y-5 ${
-              currentPlan === "PRO"
+              currentPlan === "PLUS"
                 ? "border-indigo-600 dark:border-indigo-400 ring-1 ring-indigo-600/20"
                 : "border-indigo-200/90 dark:border-indigo-900/60"
             }`}
@@ -458,17 +540,17 @@ export const SubscriptionUsageSection: React.FC = () => {
                 <div>
                   <h4 className="text-base font-extrabold text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
                     <Zap className="w-4 h-4 shrink-0" />
-                    <span>{t("subscription.plans.PRO.name")}</span>
+                    <span>{t("subscription.plans.PLUS.name")}</span>
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {t("subscription.plans.PRO.tagline")}
+                    {t("subscription.plans.PLUS.tagline")}
                   </p>
                 </div>
-                {currentPlan === "PRO" ? (
+                {currentPlan === "PLUS" ? (
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-600 text-white shrink-0">
                     {t("subscription.activeBadge")}
                   </span>
-                ) : pendingProRequest ? (
+                ) : pendingPlusRequest ? (
                   <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 shrink-0">
                     {t("subscription.pendingRequestBadge")}
                   </span>
@@ -476,11 +558,11 @@ export const SubscriptionUsageSection: React.FC = () => {
               </div>
 
               <div className="text-xs font-bold text-indigo-800 dark:text-indigo-200 px-3 py-2 rounded-xl bg-indigo-50/90 dark:bg-indigo-950/40 tabular-nums">
-                {proLimits.ocr_limit} OCR · {proLimits.ai_limit} AI / {t("subscription.perMonthShort")}
+                {plusLimits.ocr_limit} OCR · {plusLimits.ai_limit} AI / {t("subscription.perMonthShort")}
               </div>
 
               <ul className="space-y-2 text-xs">
-                {paidFeatureList(proLimits.ocr_limit, proLimits.ai_limit, false).map(
+                {paidFeatureList(plusLimits.ocr_limit, plusLimits.ai_limit, false).map(
                   (feat) => (
                     <li
                       key={feat}
@@ -496,31 +578,31 @@ export const SubscriptionUsageSection: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => handleRequestUpgrade("PRO")}
+              onClick={() => handleRequestUpgrade("PLUS")}
               disabled={
-                currentPlan === "PRO" ||
-                pendingProRequest ||
-                submittingUpgradePlan === "PRO"
+                currentPlan === "PLUS" ||
+                pendingPlusRequest ||
+                submittingUpgradePlan === "PLUS"
               }
               className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 whitespace-nowrap ${
-                currentPlan === "PRO" || pendingProRequest
+                currentPlan === "PLUS" || pendingPlusRequest
                   ? "bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 cursor-default"
                   : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs cursor-pointer"
               }`}
             >
-              {submittingUpgradePlan === "PRO" ? (
+              {submittingUpgradePlan === "PLUS" ? (
                 <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              ) : pendingProRequest ? (
+              ) : pendingPlusRequest ? (
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
               ) : (
                 <Zap className="w-4 h-4 shrink-0" />
               )}
               <span>
-                {currentPlan === "PRO"
+                {currentPlan === "PLUS"
                   ? t("subscription.currentPlanBadge")
-                  : pendingProRequest
+                  : pendingPlusRequest
                   ? t("subscription.requestSubmittedTitle")
-                  : t("subscription.upgradeToProBtn")}
+                  : t("subscription.upgradeToPlusBtn")}
               </span>
             </button>
           </div>

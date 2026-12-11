@@ -39,6 +39,7 @@ import {
 import type { SupportedLanguage } from "@/i18n/types";
 import { AiChatTransactionDetailsModal } from "./AiChatTransactionDetailsModal";
 import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { TrialUpgradeDialog } from "@/components/subscription/TrialUpgradeDialog";
 import { useSubscription } from "@/utils/subscriptionContext";
 import type { AiFeatureCategory, FeatureAccessCheckResult } from "@/types/subscription";
 
@@ -515,6 +516,8 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   const [inspectingTarget, setInspectingTarget] =
     useState<AiChatOpenRecordTarget | null>(null);
   const [aiGateNotice, setAiGateNotice] = useState<FeatureAccessCheckResult | null>(null);
+  const [isTrialDialogOpen, setIsTrialDialogOpen] = useState(false);
+  const [pendingMonthlyReviewOnTrial, setPendingMonthlyReviewOnTrial] = useState(false);
 
   const isChatPlanBlocked = !canUse("aiChat");
   const currentChatAccess = checkAi("ai_chat");
@@ -715,6 +718,12 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
 
     const access = checkAi(feature);
     if (!access.allowed) {
+      if (access.reason === "plan_restricted") {
+        setAiGateNotice(null);
+        setPendingMonthlyReviewOnTrial(feature === "monthly_review");
+        setIsTrialDialogOpen(true);
+        return;
+      }
       setAiGateNotice(access);
       return;
     }
@@ -1005,8 +1014,15 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            disabled={!currentReviewAccess.allowed}
-            onClick={() => handleSubmitChat(t("ai.monthlyReviewPrompt"), "monthly_review")}
+            disabled={currentReviewAccess.reason === "limit_reached"}
+            onClick={() => {
+              if (currentReviewAccess.reason === "plan_restricted") {
+                setPendingMonthlyReviewOnTrial(true);
+                setIsTrialDialogOpen(true);
+                return;
+              }
+              handleSubmitChat(t("ai.monthlyReviewPrompt"), "monthly_review");
+            }}
             className="min-h-[36px] px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer whitespace-nowrap"
           >
             <span>{t("ai.monthlyReviewBtn")}</span>
@@ -1500,7 +1516,15 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
           </div>
         )}
         <div className="max-w-3xl mx-auto">
-          <div className="flex items-end gap-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 dark:focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/15 rounded-2xl p-1.5 sm:p-2 transition-all">
+          <div
+            onClick={() => {
+              if (isChatPlanBlocked) {
+                setPendingMonthlyReviewOnTrial(false);
+                setIsTrialDialogOpen(true);
+              }
+            }}
+            className="flex items-end gap-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 focus-within:border-indigo-500 dark:focus-within:border-indigo-400 focus-within:ring-2 focus-within:ring-indigo-500/15 rounded-2xl p-1.5 sm:p-2 transition-all"
+          >
             <textarea
               ref={textareaRef}
               rows={1}
@@ -1515,7 +1539,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
               }}
               placeholder={
                 isChatPlanBlocked
-                  ? t("subscription.errors.aiRequiresPro")
+                  ? t("subscription.errors.aiRequiresPlus")
                   : !currentChatAccess.allowed
                   ? t("subscription.errors.monthlyLimitReached")
                   : t("ai.chat.inputPlaceholder")
@@ -1525,7 +1549,14 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
             />
             <button
               type="submit"
-              disabled={!input.trim() || !currentChatAccess.allowed}
+              disabled={!isChatPlanBlocked && (!input.trim() || !currentChatAccess.allowed)}
+              onClick={(e) => {
+                if (isChatPlanBlocked) {
+                  e.preventDefault();
+                  setPendingMonthlyReviewOnTrial(false);
+                  setIsTrialDialogOpen(true);
+                }
+              }}
               aria-label={t("ai.chat.sendAria")}
               className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 dark:disabled:bg-slate-700 disabled:text-slate-400 dark:disabled:text-slate-500 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:cursor-not-allowed"
             >
@@ -1542,6 +1573,23 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
           </div>
         </div>
       </form>
+
+      {/* Trial Opt-In Dialog */}
+      <TrialUpgradeDialog
+        isOpen={isTrialDialogOpen}
+        onClose={() => {
+          setIsTrialDialogOpen(false);
+          setPendingMonthlyReviewOnTrial(false);
+        }}
+        onTrialStarted={() => {
+          setIsTrialDialogOpen(false);
+          if (pendingMonthlyReviewOnTrial) {
+            setPendingMonthlyReviewOnTrial(false);
+            handleSubmitChat(t("ai.monthlyReviewPrompt"), "monthly_review");
+          }
+        }}
+        onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+      />
 
       {/* In-Place Transaction Details Overlay (preserves exact AI Chat position & context) */}
       <AiChatTransactionDetailsModal

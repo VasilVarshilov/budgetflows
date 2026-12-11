@@ -25,6 +25,7 @@ import {
   isSupabaseConfigured,
 } from "./supabaseClient";
 import {
+  activateTrialForUser,
   computeEffectivePlanState,
   DEFAULT_SUPABASE_LIMITS,
   ensureProfileAndTrialForUser,
@@ -111,8 +112,9 @@ interface SupabaseAuthContextValue {
   sendForgotPasswordEmail: (email: string) => Promise<AuthActionResult>;
   updateRecoveredPassword: (newPassword: string) => Promise<AuthActionResult>;
   requestPlanUpgrade: (
-    plan: Extract<UserPlan, "PRO" | "PREMIUM">
+    plan: Extract<UserPlan, "PLUS" | "PREMIUM">
   ) => Promise<UpgradeActionResult>;
+  startFreeTrial: () => Promise<{ success: boolean; error?: string }>;
   trackFeatureUsage: (
     featureName: FeatureUsageName,
     metadata?: Record<string, unknown> | null
@@ -694,7 +696,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const requestPlanUpgrade = useCallback(
     async (
-      requestedPlan: Extract<UserPlan, "PRO" | "PREMIUM">
+      requestedPlan: Extract<UserPlan, "PLUS" | "PREMIUM">
     ): Promise<UpgradeActionResult> => {
       const activeClient = clientRef.current;
       const activeUser = userRef.current;
@@ -713,6 +715,40 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     },
     []
   );
+
+  const startFreeTrial = useCallback(async (): Promise<{
+    success: boolean;
+    error?: string;
+  }> => {
+    const activeClient = clientRef.current;
+    const activeUser = userRef.current;
+    if (!activeClient || !activeUser) {
+      setAuthModalInitialTab("login");
+      setIsAuthModalOpen(true);
+      return { success: false, error: "AUTH_REQUIRED" };
+    }
+
+    const res = await activateTrialForUser(activeClient, activeUser);
+    if (!res.success || !res.profile) {
+      return { success: false, error: res.error || "Unable to activate trial." };
+    }
+
+    if (userRef.current?.id === activeUser.id) {
+      setProfile(res.profile);
+      if (res.usageStats) {
+        setUsageStats(res.usageStats);
+      }
+      const nextPlanState = computeEffectivePlanState(res.profile);
+      syncSupabaseSubscriptionSnapshot({
+        uid: activeUser.id,
+        effectivePlanState: nextPlanState,
+        usageStats: res.usageStats || usageStats,
+        limitsMap: limitsMap || normalizeSubscriptionLimitsRows(null),
+      });
+    }
+
+    return { success: true };
+  }, [limitsMap, usageStats]);
 
   const trackFeatureUsage = useCallback(
     async (
@@ -757,10 +793,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       id: user.id,
       display_name: user.user_metadata?.display_name || user.email || null,
       email: user.email || null,
-      plan: "TRIAL",
+      plan: "BASIC",
       subscription_status: "ACTIVE",
-      trial_start: new Date().toISOString(),
-      trial_end: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
+      trial_used: false,
+      trial_start: null,
+      trial_end: null,
     });
   }, [user, profile]);
 
@@ -835,6 +872,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         sendForgotPasswordEmail,
         updateRecoveredPassword,
         requestPlanUpgrade,
+        startFreeTrial,
         trackFeatureUsage,
         refreshAccountState,
       }}
@@ -870,7 +908,7 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     limitsMap: {
       TRIAL: { plan: "TRIAL", ...DEFAULT_SUPABASE_LIMITS.TRIAL },
       BASIC: { plan: "BASIC", ...DEFAULT_SUPABASE_LIMITS.BASIC },
-      PRO: { plan: "PRO", ...DEFAULT_SUPABASE_LIMITS.PRO },
+      PLUS: { plan: "PLUS", ...DEFAULT_SUPABASE_LIMITS.PLUS },
       PREMIUM: { plan: "PREMIUM", ...DEFAULT_SUPABASE_LIMITS.PREMIUM },
     },
     effectivePlanState: computeEffectivePlanState(null),
@@ -882,6 +920,7 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     sendForgotPasswordEmail: async () => ({ success: false }),
     updateRecoveredPassword: async () => ({ success: false }),
     requestPlanUpgrade: async () => ({ success: false }),
+    startFreeTrial: async () => ({ success: false }),
     trackFeatureUsage: async () => {},
     refreshAccountState: async () => {},
   };

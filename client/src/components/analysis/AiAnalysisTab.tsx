@@ -41,6 +41,7 @@ import { SAVINGS_GOALS_UPDATED_EVENT } from "@/utils/savingsGoalsStorage";
 import { ELECTRICITY_UPDATED_EVENT } from "@/utils/electricityStorage";
 import { RefreshCw } from "lucide-react";
 import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
+import { TrialUpgradeDialog } from "@/components/subscription/TrialUpgradeDialog";
 import { useSubscription } from "@/utils/subscriptionContext";
 import type { FullAnalysisResult } from "@/utils/aiAnalysisEngine";
 import type { FeatureAccessCheckResult } from "@/types/subscription";
@@ -105,6 +106,7 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
   const [selectedMetricId, setSelectedMetricId] = useState<AiMetricId | null>(null);
   const [showFormula, setShowFormula] = useState(false);
   const [aiGateNotice, setAiGateNotice] = useState<FeatureAccessCheckResult | null>(null);
+  const [isTrialDialogOpen, setIsTrialDialogOpen] = useState(false);
   const [monthlyReviewRequest, setMonthlyReviewRequest] = useState<{
     text: string;
     nonce: number;
@@ -215,6 +217,10 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
   const handleRefreshAnalysis = () => {
     const access = checkAi("ai_analysis");
     if (!access.allowed) {
+      if (access.reason === "plan_restricted") {
+        setIsTrialDialogOpen(true);
+        return;
+      }
       setAiGateNotice(access);
       return;
     }
@@ -230,6 +236,10 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
   const handleRequestMonthlyReview = () => {
     const access = checkAi("monthly_review");
     if (!access.allowed) {
+      if (access.reason === "plan_restricted") {
+        setIsTrialDialogOpen(true);
+        return;
+      }
       setAiGateNotice(access);
       return;
     }
@@ -245,6 +255,13 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
       <div className="space-y-6 animate-in fade-in duration-300">
         <FeatureGateNotice
           check={aiAnalysisAccess}
+          onTrialStarted={() => setAnalysisRevision((v) => v + 1)}
+          onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+        />
+        <TrialUpgradeDialog
+          isOpen={isTrialDialogOpen}
+          onClose={() => setIsTrialDialogOpen(false)}
+          onTrialStarted={() => setAnalysisRevision((v) => v + 1)}
           onOpenSubscriptionUsage={onOpenSubscriptionUsage}
         />
       </div>

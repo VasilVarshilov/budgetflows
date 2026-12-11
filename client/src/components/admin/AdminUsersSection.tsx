@@ -32,7 +32,7 @@ type SyncFilter = "ALL" | AdminCloudSyncStatus;
 const PLAN_ORDER: Record<UserPlan, number> = {
   TRIAL: 1,
   BASIC: 2,
-  PRO: 3,
+  PLUS: 3,
   PREMIUM: 4,
 };
 
@@ -65,7 +65,7 @@ function renderPlanBadge(plan: UserPlan) {
       "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800",
     BASIC:
       "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
-    PRO:
+    PLUS:
       "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800",
     PREMIUM:
       "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800",
@@ -258,7 +258,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
               <option value="ALL">All Plans</option>
               <option value="TRIAL">TRIAL</option>
               <option value="BASIC">BASIC</option>
-              <option value="PRO">PRO</option>
+              <option value="PLUS">PLUS</option>
               <option value="PREMIUM">PREMIUM</option>
             </select>
           </div>

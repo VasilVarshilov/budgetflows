@@ -7,6 +7,7 @@ import {
   UserAnalyticsSummary,
 } from "@/types/subscription";
 import {
+  activateLocalTrial,
   checkAiAccess,
   checkOcrAccess,
   consumeAiUsage,
@@ -27,6 +28,7 @@ interface SubscriptionContextValue {
   consumeOcr: () => ReturnType<typeof consumeOcrUsage>;
   checkAi: (feature?: AiFeatureCategory) => FeatureAccessCheckResult;
   consumeAi: (feature?: AiFeatureCategory) => ReturnType<typeof consumeAiUsage>;
+  startLocalTrial: () => ReturnType<typeof activateLocalTrial>;
 }
 
 const SubscriptionContext = createContext<SubscriptionContextValue | null>(null);
@@ -108,6 +110,12 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     [refreshSubscription]
   );
 
+  const startLocalTrial = useCallback(() => {
+    const res = activateLocalTrial();
+    refreshSubscription();
+    return res;
+  }, [refreshSubscription]);
+
   return (
     <SubscriptionContext.Provider
       value={{
@@ -119,6 +127,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
         consumeOcr,
         checkAi,
         consumeAi,
+        startLocalTrial,
       }}
     >
       {children}
@@ -143,5 +152,6 @@ export function useSubscription(): SubscriptionContextValue {
     consumeOcr: () => consumeOcrUsage(),
     checkAi: (feature = "ai_chat") => checkAiAccess(feature),
     consumeAi: (feature = "ai_chat") => consumeAiUsage(feature),
+    startLocalTrial: () => activateLocalTrial(),
   };
 }

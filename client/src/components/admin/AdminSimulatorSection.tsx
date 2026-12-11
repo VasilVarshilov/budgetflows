@@ -31,7 +31,7 @@ interface AdminSimulatorSectionProps {
 const PLAN_LIMIT_HINTS: Record<UserPlan, { ocr: number; ai: number }> = {
   TRIAL: { ocr: 10, ai: 25 },
   BASIC: { ocr: 0, ai: 0 },
-  PRO: { ocr: 15, ai: 50 },
+  PLUS: { ocr: 15, ai: 50 },
   PREMIUM: { ocr: 100, ai: 250 },
 };
 
@@ -64,7 +64,7 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
     [users, activeTargetId]
   );
 
-  const targetLimits = targetUser ? PLAN_LIMIT_HINTS[targetUser.plan] : PLAN_LIMIT_HINTS.TRIAL;
+  const targetLimits = targetUser ? PLAN_LIMIT_HINTS[targetUser.plan] : PLAN_LIMIT_HINTS.BASIC;
 
   const runAction = async (
     actionKey: string,
@@ -234,21 +234,21 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
               disabled={busyAction !== null}
               onClick={() =>
                 runAction(
-                  "pro",
-                  `Simulated PRO plan (15 OCR / 50 AI) for ${targetUser.email}.`,
+                  "plus",
+                  `Simulated PLUS plan (15 OCR / 50 AI) for ${targetUser.email}.`,
                   () =>
                     onForcePlan(targetUser.id, {
-                      plan: "PRO",
+                      plan: "PLUS",
                       subscriptionStatus: "ACTIVE",
-                      note: "Subscription Simulator: Set User To Pro",
-                      actionVariant: "simulator_set_pro",
+                      note: "Subscription Simulator: Set User To Plus",
+                      actionVariant: "simulator_set_plus",
                     })
                 )
               }
               className="min-h-[42px] px-4 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
             >
-              {busyAction === "pro" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>Set User To Pro</span>
+              {busyAction === "plus" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>Set User To Plus</span>
             </button>
 
             <button

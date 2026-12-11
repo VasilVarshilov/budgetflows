@@ -7,9 +7,9 @@ import {
   type UserRole,
 } from "../shared/adminAccess";
 
-type UserPlan = "TRIAL" | "BASIC" | "PRO" | "PREMIUM";
+type UserPlan = "TRIAL" | "BASIC" | "PLUS" | "PREMIUM";
 
-const VALID_PLANS = new Set<UserPlan>(["TRIAL", "BASIC", "PRO", "PREMIUM"]);
+const VALID_PLANS = new Set<UserPlan>(["TRIAL", "BASIC", "PLUS", "PREMIUM"]);
 const VALID_ROLES = new Set<UserRole>(["USER", "ADMIN"]);
 const VALID_SUBSCRIPTION_STATUSES = new Set(["ACTIVE", "EXPIRED", "CANCELED", "PAST_DUE"]);
 
@@ -17,10 +17,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function normalizePlan(raw: unknown): UserPlan {
   const upper = String(raw || "").trim().toUpperCase();
-  if (upper === "BASIC" || upper === "PRO" || upper === "PREMIUM" || upper === "TRIAL") {
+  if (upper === "PRO" || upper === "PLUS") return "PLUS";
+  if (upper === "BASIC" || upper === "PREMIUM" || upper === "TRIAL") {
     return upper;
   }
-  return "TRIAL";
+  return "BASIC";
 }
 
 function resolveSupabaseServerEnv(): { url: string; secretKey: string } | null {
@@ -152,7 +153,7 @@ async function authenticateAdminRequest(
     return null;
   }
 
-  // Admin role is strictly independent from Subscription Plan (TRIAL/BASIC/PRO/PREMIUM).
+  // Admin role is strictly independent from Subscription Plan (TRIAL/BASIC/PLUS/PREMIUM).
   const extraAdminEmails = process.env.ADMIN_EMAILS || process.env.VITE_ADMIN_EMAILS || "";
   let profileRole: unknown = null;
   const { data: roleRow, error: roleErr } = await adminClient
@@ -374,8 +375,7 @@ async function ensureProfileRowForTargetUser(
 
   const authUser = authData.user;
   const now = new Date();
-  const trialStart = now.toISOString();
-  const trialEnd = new Date(now.getTime() + 7 * DAY_MS).toISOString();
+  const createdIso = now.toISOString();
   const extraAdminEmails = process.env.ADMIN_EMAILS || process.env.VITE_ADMIN_EMAILS || "";
   const bootstrapAdmin = isAdminEmail(authUser.email, extraAdminEmails);
 
@@ -384,11 +384,12 @@ async function ensureProfileRowForTargetUser(
     email: authUser.email || null,
     display_name: resolveDisplayNameFromAuthUser(authUser),
     role: bootstrapAdmin ? "ADMIN" : "USER",
-    plan: bootstrapAdmin ? "PREMIUM" : "TRIAL",
+    plan: bootstrapAdmin ? "PREMIUM" : "BASIC",
     subscription_status: "ACTIVE",
-    trial_start: trialStart,
-    trial_end: trialEnd,
-    created_at: authUser.created_at || trialStart,
+    trial_used: false,
+    trial_start: null,
+    trial_end: null,
+    created_at: authUser.created_at || createdIso,
   };
 
   let { data: inserted, error: insertErr } = await adminClient
@@ -397,15 +398,32 @@ async function ensureProfileRowForTargetUser(
     .select("*")
     .maybeSingle();
 
-  if (insertErr && /role/i.test(insertErr.message || "")) {
-    const { role: _omitted, ...legacyPayload } = insertPayload;
+  if (insertErr && isMissingColumnError(insertErr)) {
+    const fallbackPayload: Record<string, unknown> = { ...insertPayload };
+    if (/role/i.test(insertErr.message || "")) {
+      delete fallbackPayload.role;
+    }
+    if (/trial_used/i.test(insertErr.message || "")) {
+      delete fallbackPayload.trial_used;
+    }
     const retryRes = await adminClient
       .from("profiles")
-      .insert(legacyPayload)
+      .insert(fallbackPayload)
       .select("*")
       .maybeSingle();
     inserted = retryRes.data;
     insertErr = retryRes.error;
+    if (insertErr && isMissingColumnError(insertErr)) {
+      const { role: _omittedRole, trial_used: _omittedTrialUsed, ...minimalPayload } =
+        insertPayload;
+      const minimalRes = await adminClient
+        .from("profiles")
+        .insert(minimalPayload)
+        .select("*")
+        .maybeSingle();
+      inserted = minimalRes.data;
+      insertErr = minimalRes.error;
+    }
   }
 
   if (insertErr && insertErr.code !== "23505") {
@@ -717,7 +735,7 @@ export function registerAdminRoutes(app: Express): void {
 
       let trialUsers = 0;
       let basicUsers = 0;
-      let proUsers = 0;
+      let plusUsers = 0;
       let premiumUsers = 0;
       let registeredToday = 0;
       let registeredThisMonth = 0;
@@ -753,6 +771,13 @@ export function registerAdminRoutes(app: Express): void {
         const subscriptionStatus = isExpiredTrial
           ? "EXPIRED"
           : String(prof?.subscription_status || "ACTIVE").toUpperCase();
+        const trialUsed = Boolean(
+          prof?.trial_used ||
+            rawPlan === "TRIAL" ||
+            prof?.trial_start ||
+            trialEndIso ||
+            subscriptionStatus === "EXPIRED"
+        );
         const createdAt =
           (authUser?.created_at ? String(authUser.created_at) : null) ||
           (prof?.created_at ? String(prof.created_at) : null);
@@ -760,7 +785,7 @@ export function registerAdminRoutes(app: Express): void {
         if (prof) {
           if (plan === "TRIAL") trialUsers += 1;
           else if (plan === "BASIC") basicUsers += 1;
-          else if (plan === "PRO") proUsers += 1;
+          else if (plan === "PLUS") plusUsers += 1;
           else if (plan === "PREMIUM") premiumUsers += 1;
         }
 
@@ -880,6 +905,7 @@ export function registerAdminRoutes(app: Express): void {
           role,
           plan,
           subscriptionStatus,
+          trialUsed,
           createdAt,
           trialStart: prof?.trial_start ? String(prof.trial_start) : null,
           trialEnd: prof?.trial_end ? String(prof.trial_end) : null,
@@ -927,11 +953,11 @@ export function registerAdminRoutes(app: Express): void {
             userId: String(r.user_id || ""),
             email: target?.email || "(unknown user)",
             displayName: target?.displayName || "User",
-            currentPlan: target?.plan || "TRIAL",
+            currentPlan: target?.plan || "BASIC",
             requestedPlan:
               String(r.requested_plan || "").toUpperCase() === "PREMIUM"
                 ? ("PREMIUM" as const)
-                : ("PRO" as const),
+                : ("PLUS" as const),
             status: String(r.status || "PENDING").toUpperCase(),
             createdAt: String(r.created_at || new Date().toISOString()),
           };
@@ -1069,7 +1095,7 @@ export function registerAdminRoutes(app: Express): void {
           totalUsers: users.length,
           trialUsers,
           basicUsers,
-          proUsers,
+          plusUsers,
           premiumUsers,
           registeredToday,
           registeredThisMonth,
@@ -1126,11 +1152,12 @@ export function registerAdminRoutes(app: Express): void {
       return res.status(400).json({ ok: false, message: "Target user ID is required." });
     }
 
-    const nextPlan = String(req.body?.plan || "").trim().toUpperCase() as UserPlan;
+    const rawReqPlan = String(req.body?.plan || "").trim().toUpperCase();
+    const nextPlan = (rawReqPlan === "PRO" ? "PLUS" : rawReqPlan) as UserPlan;
     if (!VALID_PLANS.has(nextPlan)) {
       return res.status(400).json({
         ok: false,
-        message: "Invalid plan. Allowed plans: TRIAL, BASIC, PRO, PREMIUM.",
+        message: "Invalid plan. Allowed plans: TRIAL, BASIC, PLUS, PREMIUM.",
       });
     }
 
@@ -1171,16 +1198,29 @@ export function registerAdminRoutes(app: Express): void {
       // Whenever assigning TRIAL (including via Simulator "Set User To Trial"), ensure a fresh active 7-day trial window
       if (nextPlan === "TRIAL") {
         const now = new Date();
+        updatePayload.trial_used = true;
         updatePayload.trial_start = now.toISOString();
         updatePayload.trial_end = new Date(now.getTime() + 7 * DAY_MS).toISOString();
       }
 
-      const { data: updatedProfile, error: updateError } = await adminClient
+      let { data: updatedProfile, error: updateError } = await adminClient
         .from("profiles")
         .update(updatePayload)
         .eq("id", targetUserId)
         .select("*")
         .maybeSingle();
+
+      if (updateError && isMissingColumnError(updateError) && "trial_used" in updatePayload) {
+        const { trial_used: _omittedTrialUsed, ...fallbackPayload } = updatePayload;
+        const retryRes = await adminClient
+          .from("profiles")
+          .update(fallbackPayload)
+          .eq("id", targetUserId)
+          .select("*")
+          .maybeSingle();
+        updatedProfile = retryRes.data;
+        updateError = retryRes.error;
+      }
 
       if (updateError) {
         return res.status(500).json({
@@ -1281,16 +1321,29 @@ export function registerAdminRoutes(app: Express): void {
       const updatePayload = {
         plan: "BASIC",
         subscription_status: "EXPIRED",
+        trial_used: true,
         trial_start: safeTrialStartIso,
         trial_end: yesterdayIso,
       };
 
-      const { data: updatedProfile, error: updateError } = await adminClient
+      let { data: updatedProfile, error: updateError } = await adminClient
         .from("profiles")
         .update(updatePayload)
         .eq("id", targetUserId)
         .select("*")
         .maybeSingle();
+
+      if (updateError && isMissingColumnError(updateError)) {
+        const { trial_used: _omittedTrialUsed, ...fallbackPayload } = updatePayload;
+        const retryRes = await adminClient
+          .from("profiles")
+          .update(fallbackPayload)
+          .eq("id", targetUserId)
+          .select("*")
+          .maybeSingle();
+        updatedProfile = retryRes.data;
+        updateError = retryRes.error;
+      }
 
       if (updateError) {
         return res.status(500).json({

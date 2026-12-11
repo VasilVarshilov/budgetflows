@@ -38,7 +38,7 @@ interface AdminUserDetailsModalProps {
   onRecoverProfile: (userId: string) => Promise<void>;
 }
 
-const PLAN_OPTIONS: UserPlan[] = ["TRIAL", "BASIC", "PRO", "PREMIUM"];
+const PLAN_OPTIONS: UserPlan[] = ["TRIAL", "BASIC", "PLUS", "PREMIUM"];
 const STATUS_OPTIONS: SubscriptionStatus[] = ["ACTIVE", "EXPIRED", "CANCELED", "PAST_DUE"];
 
 function formatDateTime(iso: string | null): string {
@@ -92,7 +92,7 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
   onUpdateRole,
   onRecoverProfile,
 }) => {
-  const [selectedPlan, setSelectedPlan] = useState<UserPlan>("TRIAL");
+  const [selectedPlan, setSelectedPlan] = useState<UserPlan>("BASIC");
   const [selectedStatus, setSelectedStatus] = useState<SubscriptionStatus>("ACTIVE");
   const [note, setNote] = useState("");
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -321,9 +321,10 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                 </p>
               </div>
               <div>
-                <p className="text-slate-500 dark:text-slate-400">Trial End</p>
+                <p className="text-slate-500 dark:text-slate-400">Trial Used / End</p>
                 <p className="font-medium tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">
-                  {formatDateTime(user.trialEnd)}
+                  {user.trialUsed ? "Yes" : "No"}
+                  {user.trialEnd ? ` · ${formatDateTime(user.trialEnd)}` : ""}
                 </p>
               </div>
               <div>
@@ -411,11 +412,11 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                   type="button"
                   disabled={isActionBusy}
                   onClick={() =>
-                    handleQuickPlan("PRO", "ACTIVE", "Admin granted PRO plan", "grant_pro")
+                    handleQuickPlan("PLUS", "ACTIVE", "Admin granted PLUS plan", "grant_plus")
                   }
                   className="min-h-[36px] px-3 py-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  Grant Pro
+                  Grant Plus
                 </button>
                 <button
                   type="button"
@@ -436,11 +437,11 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                   type="button"
                   disabled={isActionBusy}
                   onClick={() =>
-                    handleQuickPlan("BASIC", "ACTIVE", "Admin revoked PRO plan", "revoke_pro")
+                    handleQuickPlan("BASIC", "ACTIVE", "Admin revoked PLUS plan", "revoke_plus")
                   }
                   className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold cursor-pointer disabled:opacity-50"
                 >
-                  Revoke Pro
+                  Revoke Plus
                 </button>
                 <button
                   type="button"

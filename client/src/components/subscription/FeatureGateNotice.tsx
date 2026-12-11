@@ -1,12 +1,15 @@
-import React from "react";
-import { AlertCircle, ArrowUpRight, Lock, Sparkles } from "lucide-react";
+import React, { useState } from "react";
+import { AlertCircle, ArrowUpRight, Check, Loader2, Lock, Sparkles } from "lucide-react";
 import { FeatureAccessCheckResult } from "@/types/subscription";
 import { useI18n } from "@/i18n";
+import { useSubscription } from "@/utils/subscriptionContext";
+import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
 
 interface FeatureGateNoticeProps {
   check: FeatureAccessCheckResult;
   onOpenSubscriptionUsage?: () => void;
   onDismiss?: () => void;
+  onTrialStarted?: () => void;
   compact?: boolean;
   className?: string;
 }
@@ -15,17 +18,67 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
   check,
   onOpenSubscriptionUsage,
   onDismiss,
+  onTrialStarted,
   compact = false,
   className = "",
 }) => {
   const { t } = useI18n();
+  const { snapshot, startLocalTrial, refreshSubscription } = useSubscription();
+  const {
+    user: supabaseUser,
+    effectivePlanState,
+    startFreeTrial,
+  } = useSupabaseAuth();
+
+  const [activatingTrial, setActivatingTrial] = useState(false);
+  const [trialError, setTrialError] = useState<string | null>(null);
+
   const isLimitReached = check.reason === "limit_reached";
+  const isAuthenticated = Boolean(supabaseUser);
+  const trialUsed = isAuthenticated
+    ? effectivePlanState.trialUsed
+    : snapshot.trialUsed;
+  const canStartTrial =
+    !isLimitReached &&
+    (isAuthenticated ? effectivePlanState.canStartTrial : snapshot.canStartTrial);
 
   const message = check.messageKey
     ? t(check.messageKey)
     : isLimitReached
     ? t("subscription.errors.monthlyLimitReached")
-    : t("subscription.errors.aiRequiresPro");
+    : t("subscription.errors.aiRequiresPlus");
+
+  const checklistItems = [
+    t("subscription.trialPrompt.itemOcr"),
+    t("subscription.trialPrompt.itemAiChat"),
+    t("subscription.trialPrompt.itemAiAnalysis"),
+    t("subscription.trialPrompt.itemMonthlyReviews"),
+    t("subscription.trialPrompt.itemInventoryAi"),
+  ];
+
+  const handleStartTrial = async () => {
+    setTrialError(null);
+    setActivatingTrial(true);
+    try {
+      if (isAuthenticated) {
+        const res = await startFreeTrial();
+        if (!res.success) {
+          setTrialError(res.error || t("subscription.trialPrompt.alreadyUsedNotice"));
+          return;
+        }
+        refreshSubscription();
+      } else {
+        const res = startLocalTrial();
+        if (!res.success) {
+          setTrialError(res.error || t("subscription.trialPrompt.alreadyUsedNotice"));
+          return;
+        }
+      }
+      onTrialStarted?.();
+    } finally {
+      setActivatingTrial(false);
+    }
+  };
 
   if (compact) {
     return (
@@ -62,15 +115,43 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
               </span>
               {check.limit > 0 && ` · ${check.used} / ${check.limit}`}
             </p>
+            {trialError && (
+              <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-300 mt-1">
+                {trialError}
+              </p>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
+          {canStartTrial && !trialUsed && (
+            <button
+              type="button"
+              disabled={activatingTrial}
+              onClick={handleStartTrial}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap disabled:opacity-60"
+            >
+              {activatingTrial ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {activatingTrial
+                  ? t("subscription.trialPrompt.activatingBtn")
+                  : t("subscription.trialPrompt.startTrialBtn")}
+              </span>
+            </button>
+          )}
           {onOpenSubscriptionUsage && (
             <button
               type="button"
               onClick={onOpenSubscriptionUsage}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                canStartTrial && !trialUsed
+                  ? "bg-white/85 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 text-indigo-700 dark:text-indigo-200 border border-indigo-200/80 dark:border-indigo-700"
+                  : "bg-indigo-600 hover:bg-indigo-700 text-white"
+              }`}
             >
               <span>{t("subscription.managePlanBtn")}</span>
               <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
@@ -94,7 +175,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
     <div
       role="region"
       aria-label={message}
-      className={`rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-6 sm:p-8 text-center shadow-xs space-y-4 ${className}`}
+      className={`rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-6 sm:p-8 text-center shadow-xs space-y-5 ${className}`}
     >
       <div
         className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center border ${
@@ -121,21 +202,72 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
           )}
         </span>
         <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-          {message}
+          {!isLimitReached ? t("subscription.trialPrompt.title") : message}
         </h3>
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
           {isLimitReached
             ? t("subscription.errors.limitReachedHint")
+            : canStartTrial && !trialUsed
+            ? t("subscription.trialPrompt.subtitle")
+            : trialUsed
+            ? t("subscription.trialPrompt.alreadyUsedNotice")
             : t("subscription.errors.upgradeHint")}
         </p>
       </div>
 
+      {!isLimitReached && (
+        <div className="max-w-sm mx-auto rounded-2xl bg-slate-50/90 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-4 text-left">
+          <ul className="space-y-2">
+            {checklistItems.map((item) => (
+              <li
+                key={item}
+                className="flex items-center gap-2.5 text-xs sm:text-sm font-medium text-slate-700 dark:text-slate-200"
+              >
+                <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                  <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
+                </span>
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {trialError && (
+        <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+          {trialError}
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+        {canStartTrial && !trialUsed && (
+          <button
+            type="button"
+            disabled={activatingTrial}
+            onClick={handleStartTrial}
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 shadow-xs transition-colors cursor-pointer disabled:opacity-60"
+          >
+            {activatingTrial ? (
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+            ) : (
+              <Sparkles className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {activatingTrial
+                ? t("subscription.trialPrompt.activatingBtn")
+                : t("subscription.trialPrompt.startTrialBtn")}
+            </span>
+          </button>
+        )}
         {onOpenSubscriptionUsage && (
           <button
             type="button"
             onClick={onOpenSubscriptionUsage}
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+            className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+              canStartTrial && !trialUsed
+                ? "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
+                : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
+            }`}
           >
             <span>{t("subscription.openSubscriptionUsageBtn")}</span>
             <ArrowUpRight className="w-4 h-4 shrink-0" />
@@ -145,9 +277,9 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
           <button
             type="button"
             onClick={onDismiss}
-            className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
           >
-            {t("common.close")}
+            {t("subscription.trialPrompt.notNowBtn")}
           </button>
         )}
       </div>
