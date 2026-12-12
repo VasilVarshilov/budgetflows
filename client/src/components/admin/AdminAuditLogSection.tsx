@@ -20,6 +20,7 @@ const ACTION_FILTERS = [
   "UPGRADE_REJECTED",
   "SUBSCRIPTION_STATUS_UPDATED",
   "PROFILE_RECOVERED",
+  "GOOGLE_DRIVE_UNBOUND",
   "MANUAL_MODIFICATION",
 ];
 
@@ -50,10 +51,19 @@ function summarizeChange(entry: AdminAuditLogEntry): string {
   const nextOcr = entry.newValue?.ocr_used;
   const prevAi = entry.previousValue?.ai_requests_used;
   const nextAi = entry.newValue?.ai_requests_used;
+  const prevDrive = entry.previousValue?.google_drive_account_identifier
+    ? String(entry.previousValue.google_drive_account_identifier)
+    : null;
+  const supportNote = entry.details?.support_note
+    ? String(entry.details.support_note)
+    : null;
   const note = entry.details?.note ? String(entry.details.note) : null;
   const variant = entry.details?.action_variant ? String(entry.details.action_variant) : null;
 
   const parts: string[] = [];
+  if (prevDrive) {
+    parts.push(`Unbound Drive ID: ${prevDrive}`);
+  }
   if (prevRole && nextRole && prevRole !== nextRole) {
     parts.push(`Role: ${prevRole} → ${nextRole}`);
   } else if (nextRole && entry.action.includes("ADMIN")) {
@@ -78,8 +88,8 @@ function summarizeChange(entry: AdminAuditLogEntry): string {
   if (variant) {
     parts.push(`Action: ${variant}`);
   }
-  if (note) {
-    parts.push(`Note: ${note}`);
+  if (supportNote || note) {
+    parts.push(`Note: ${supportNote || note}`);
   }
   return parts.length > 0 ? parts.join(" · ") : "Recorded";
 }

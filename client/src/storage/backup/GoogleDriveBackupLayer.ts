@@ -21,17 +21,19 @@ export class GoogleDriveBackupLayerImpl implements IGoogleDriveBackupLayer {
     hasDriveAccessToken: boolean;
     driveSessionStatus: "disconnected" | "restoring" | "connected" | "standby" | "needs_reauth";
     legacyFirebaseUserPresent?: boolean;
+    isPlanEntitled?: boolean;
   }): GoogleDriveBackupCapabilities {
     const isGoogleAvailable =
       params.authMethod === "google" || Boolean(params.legacyFirebaseUserPresent);
+    const isEntitled = params.isPlanEntitled !== false;
 
-    if (!isGoogleAvailable) {
+    if (!isGoogleAvailable || !isEntitled) {
       return {
         provider: OPTIONAL_BACKUP_LAYER,
         role: "optional_backup",
-        available: false,
-        canBackup: false,
-        canRestore: false,
+        available: isGoogleAvailable && isEntitled,
+        canBackup: isGoogleAvailable && isEntitled,
+        canRestore: isGoogleAvailable && isEntitled,
         status: "not_connected",
       };
     }

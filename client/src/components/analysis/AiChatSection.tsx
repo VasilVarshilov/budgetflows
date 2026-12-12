@@ -508,7 +508,14 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   onOpenSubscriptionUsage,
 }) => {
   const { t, language } = useI18n();
-  const { snapshot, canUse, checkAi, consumeAi } = useSubscription();
+  const {
+    snapshot,
+    canUse,
+    checkAi,
+    consumeAi,
+    isEntitlementLoading,
+    entitlementError,
+  } = useSubscription();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -521,7 +528,8 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
   const [isInventoryPremiumDialogOpen, setIsInventoryPremiumDialogOpen] = useState(false);
   const [pendingMonthlyReviewOnTrial, setPendingMonthlyReviewOnTrial] = useState(false);
 
-  const isChatPlanBlocked = !canUse("aiChat");
+  const isChatPlanBlocked =
+    !canUse("aiChat") && !isEntitlementLoading && !entitlementError;
   const currentChatAccess = checkAi("ai_chat");
   const currentReviewAccess = checkAi("monthly_review");
 
@@ -1572,7 +1580,11 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
           </div>
           <div className="hidden sm:flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500 mt-1.5 px-2">
             <span>{t("ai.chat.enterHint")}</span>
-            {snapshot.aiLimit > 0 && (
+            {snapshot.isAdminUnrestricted ? (
+              <span className="tabular-nums font-medium text-violet-600 dark:text-violet-400">
+                {t("subscription.aiRequestsLabel")}: {t("subscription.unlimitedAccess")}
+              </span>
+            ) : snapshot.aiLimit > 0 && Number.isFinite(snapshot.aiLimit) && (
               <span className="tabular-nums">
                 {t("subscription.aiRequestsLabel")}: {snapshot.record.ai_requests_used} / {snapshot.aiLimit}
               </span>

@@ -1,9 +1,9 @@
 import React, { useEffect } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUpRight, Check, Crown, FolderArchive, Package, X } from "lucide-react";
+import { ArrowUpRight, Check, Crown, FolderArchive, HardDrive, Package, X } from "lucide-react";
 import { useI18n } from "@/i18n";
 
-export type PremiumGateVariant = "inventory" | "archive_import";
+export type PremiumGateVariant = "inventory" | "archive_import" | "google_drive";
 
 interface PremiumFeatureDialogProps {
   isOpen: boolean;
@@ -34,13 +34,18 @@ export const PremiumFeatureDialog: React.FC<PremiumFeatureDialogProps> = ({
   if (!isOpen || typeof document === "undefined") return null;
 
   const isArchive = variant === "archive_import";
+  const isGoogleDrive = variant === "google_drive";
 
   const title = isArchive
     ? t("subscription.premiumArchiveGate.title")
+    : isGoogleDrive
+    ? t("subscription.premiumGoogleDriveGate.title")
     : t("subscription.premiumInventoryGate.title");
 
   const subtitle = isArchive
     ? t("subscription.premiumArchiveGate.subtitle")
+    : isGoogleDrive
+    ? t("subscription.premiumGoogleDriveGate.subtitle")
     : t("subscription.premiumInventoryGate.subtitle");
 
   const items = isArchive
@@ -49,12 +54,20 @@ export const PremiumFeatureDialog: React.FC<PremiumFeatureDialogProps> = ({
         t("subscription.premiumArchiveGate.itemMigrateAccounts"),
         t("subscription.premiumArchiveGate.itemRecoverArchived"),
       ]
+    : isGoogleDrive
+    ? [
+        t("subscription.premiumGoogleDriveGate.itemGoogleDriveBackup"),
+        t("subscription.premiumGoogleDriveGate.itemGoogleDriveRestore"),
+        t("subscription.premiumGoogleDriveGate.itemBackupRecovery"),
+        t("subscription.premiumGoogleDriveGate.itemExtraProtection"),
+      ]
     : [
         t("subscription.premiumInventoryGate.itemHomeInventory"),
         t("subscription.premiumInventoryGate.itemInventoryTracking"),
         t("subscription.premiumInventoryGate.itemInventoryInsights"),
         t("subscription.premiumInventoryGate.itemInventoryAi"),
         t("subscription.premiumInventoryGate.itemInventoryAnalytics"),
+        t("subscription.premiumInventoryGate.itemAddFromExpenses"),
       ];
 
   return createPortal(
@@ -74,6 +87,8 @@ export const PremiumFeatureDialog: React.FC<PremiumFeatureDialogProps> = ({
             <div className="w-11 h-11 rounded-2xl bg-purple-50 dark:bg-purple-950/60 border border-purple-200/80 dark:border-purple-800/70 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
               {isArchive ? (
                 <FolderArchive className="w-5 h-5" />
+              ) : isGoogleDrive ? (
+                <HardDrive className="w-5 h-5" />
               ) : (
                 <Package className="w-5 h-5" />
               )}

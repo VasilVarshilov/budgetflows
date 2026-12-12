@@ -23,6 +23,7 @@ import { gatherApplicationData } from "@/utils/backupRestore";
 import { dispatchManualBackupNotification } from "@/utils/notificationsEngine";
 import { useI18n } from "@/i18n";
 import { getIntlLocale } from "@/i18n/helpers";
+import { useSubscription } from "@/utils/subscriptionContext";
 
 interface DriveRestoreModalProps {
   isOpen: boolean;
@@ -36,6 +37,7 @@ export const DriveRestoreModal: React.FC<DriveRestoreModalProps> = ({
   onSuccess,
 }) => {
   const { t, language } = useI18n();
+  const { checkGoogleDrive } = useSubscription();
   const {
     user,
     localUpdatedAt,
@@ -57,6 +59,21 @@ export const DriveRestoreModal: React.FC<DriveRestoreModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+
+    const access = checkGoogleDrive("restore");
+    if (!access.allowed) {
+      setIsLoading(false);
+      setBackup(null);
+      setFileInfo(null);
+      setError(
+        access.reason === "entitlement_loading"
+          ? t("subscription.loadingEntitlementDesc")
+          : access.reason === "entitlement_error"
+          ? access.error || t("subscription.errorEntitlementDesc")
+          : t("subscription.errors.googleDriveRequiresPremium")
+      );
+      return;
+    }
 
     setCurrentSnapshot(
       gatherApplicationData(user ? { uid: user.uid, email: user.email } : undefined)
@@ -84,12 +101,16 @@ export const DriveRestoreModal: React.FC<DriveRestoreModalProps> = ({
       .finally(() => {
         setIsLoading(false);
       });
-  }, [isOpen, downloadAndParseCloudBackup]);
+  }, [isOpen, checkGoogleDrive, downloadAndParseCloudBackup]);
 
   if (!isOpen) return null;
 
   const handleConfirmRestore = () => {
     if (!backup) return;
+    if (!checkGoogleDrive("restore").allowed) {
+      setError(t("subscription.errors.googleDriveRequiresPremium"));
+      return;
+    }
     if (importMode === "replace" && !confirmReplaceChecked) return;
 
     setIsRestoring(true);

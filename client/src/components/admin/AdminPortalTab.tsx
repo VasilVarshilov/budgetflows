@@ -16,6 +16,7 @@ import {
 import type { UserRole } from "@shared/adminAccess";
 import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
 import {
+  adminUnbindGoogleDriveAccount,
   decideAdminUpgradeRequest,
   expireAdminUserTrial,
   fetchAdminOverview,
@@ -48,6 +49,11 @@ export const AdminPortalTab: React.FC = () => {
     isAdmin: isAuthorizedAdmin,
     userRole,
     effectivePlanState,
+    effectiveEntitlement,
+    isSimulationActive,
+    simulatedPlan,
+    startPlanSimulation,
+    exitPlanSimulation,
     refreshAccountState,
   } = useSupabaseAuth();
 
@@ -139,6 +145,11 @@ export const AdminPortalTab: React.FC = () => {
     await Promise.all([loadOverview({ silent: true }), syncSelfIfNeeded(userId)]);
   };
 
+  const handleUnbindGoogleDrive = async (userId: string, note?: string) => {
+    await adminUnbindGoogleDriveAccount(userId, note);
+    await Promise.all([loadOverview({ silent: true }), syncSelfIfNeeded(userId)]);
+  };
+
   const handleUpgradeDecision = async (
     requestId: string,
     decision: "APPROVE" | "REJECT"
@@ -210,7 +221,12 @@ export const AdminPortalTab: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Signed in as {user?.email} · Role: {userRole} · Plan: {effectivePlanState.effectivePlan}
+            Signed in as {user?.email} · Role: {userRole} · Stored Plan: {effectivePlanState.storedPlan} · Effective:{" "}
+            {isSimulationActive && simulatedPlan
+              ? `Simulating ${simulatedPlan}`
+              : effectiveEntitlement === "ADMIN_UNRESTRICTED"
+              ? "ADMIN_UNRESTRICTED (Unlimited Access)"
+              : effectivePlanState.effectivePlan}
             {overview?.generatedAt
               ? ` · Last refreshed ${new Date(overview.generatedAt).toLocaleTimeString()}`
               : ""}
@@ -497,6 +513,10 @@ export const AdminPortalTab: React.FC = () => {
             <AdminSimulatorSection
               users={overview.users}
               currentAdminUserId={user?.id || null}
+              simulatedPlan={simulatedPlan}
+              isSimulationActive={isSimulationActive}
+              onStartSimulation={startPlanSimulation}
+              onExitSimulation={exitPlanSimulation}
               onForcePlan={handleUpdateUserPlan}
               onExpireTrial={handleExpireUserTrial}
               onResetUsage={handleResetUserUsage}
@@ -528,6 +548,7 @@ export const AdminPortalTab: React.FC = () => {
         onResetUsage={handleResetUserUsage}
         onUpdateRole={handleUpdateUserRole}
         onRecoverProfile={handleRecoverUserProfile}
+        onUnbindGoogleDrive={handleUnbindGoogleDrive}
       />
     </div>
   );

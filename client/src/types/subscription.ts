@@ -1,5 +1,7 @@
 export type UserPlan = "TRIAL" | "BASIC" | "PLUS" | "PREMIUM";
 
+export type EffectiveEntitlement = UserPlan | "ADMIN_UNRESTRICTED";
+
 export type SubscriptionFeatureKey =
   | "expenses"
   | "income"
@@ -12,6 +14,8 @@ export type SubscriptionFeatureKey =
   | "addFromExpense"
   | "archiveBackup"
   | "archiveImport"
+  | "googleDriveBackup"
+  | "googleDriveRestore"
   | "statistics"
   | "ocrReceiptScanning"
   | "aiChat"
@@ -31,9 +35,11 @@ export type BillingProvider = "none" | "stripe" | "google_play" | "apple_iap";
 
 export interface PlanEntitlements {
   plan: UserPlan;
+  effectiveEntitlement?: EffectiveEntitlement;
+  isAdminUnrestricted?: boolean;
   ocrLimit: number;
   aiLimit: number;
-  periodKind: "trial_7_days" | "monthly" | "none";
+  periodKind: "trial_7_days" | "monthly" | "none" | "unlimited";
   features: Record<SubscriptionFeatureKey, boolean>;
 }
 
@@ -54,13 +60,21 @@ export interface SubscriptionRecord {
   updated_at: string;
 }
 
-export type AccessDeniedReason = "plan_restricted" | "limit_reached";
+export type AccessDeniedReason =
+  | "plan_restricted"
+  | "limit_reached"
+  | "entitlement_loading"
+  | "entitlement_error";
 
 export interface FeatureAccessCheckResult {
   allowed: boolean;
   reason?: AccessDeniedReason;
   messageKey?: string;
   plan: UserPlan;
+  effectiveEntitlement: EffectiveEntitlement;
+  isAdminUnrestricted: boolean;
+  isLoading?: boolean;
+  error?: string | null;
   used: number;
   limit: number;
   remaining: number;
@@ -142,6 +156,14 @@ export interface BillingProviderAdapter {
 export interface SubscriptionSnapshot {
   record: SubscriptionRecord;
   entitlements: PlanEntitlements;
+  role: "USER" | "ADMIN";
+  effectiveEntitlement: EffectiveEntitlement;
+  isAdminUnrestricted: boolean;
+  isUnlimited: boolean;
+  isSimulated: boolean;
+  simulatedPlan: UserPlan | null;
+  isEntitlementLoading: boolean;
+  entitlementError: string | null;
   trialDaysRemaining: number;
   trialUsed: boolean;
   canStartTrial: boolean;

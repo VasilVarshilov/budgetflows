@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   FlaskConical,
   Loader2,
+  LogOut,
   RotateCcw,
   ShieldCheck,
   TimerOff,
@@ -11,11 +12,18 @@ import {
 import type { AdminUserRecord } from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
 import type { SubscriptionStatus } from "@/types/supabase";
-import { PLAN_DEFINITIONS } from "@/utils/subscriptionStorage";
+import {
+  ADMIN_UNRESTRICTED_ENTITLEMENTS,
+  PLAN_DEFINITIONS,
+} from "@/utils/subscriptionStorage";
 
 interface AdminSimulatorSectionProps {
   users: AdminUserRecord[];
   currentAdminUserId: string | null;
+  simulatedPlan: UserPlan | null;
+  isSimulationActive: boolean;
+  onStartSimulation: (plan: UserPlan) => void;
+  onExitSimulation: () => void;
   onForcePlan: (
     userId: string,
     payload: {
@@ -39,6 +47,10 @@ const PLAN_LIMIT_HINTS: Record<UserPlan, { ocr: number; ai: number }> = {
 export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
   users,
   currentAdminUserId,
+  simulatedPlan,
+  isSimulationActive,
+  onStartSimulation,
+  onExitSimulation,
   onForcePlan,
   onExpireTrial,
   onResetUsage,
@@ -65,10 +77,30 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
     [users, activeTargetId]
   );
 
-  const targetLimits = targetUser ? PLAN_LIMIT_HINTS[targetUser.plan] : PLAN_LIMIT_HINTS.BASIC;
-  const targetEntitlements = targetUser
-    ? PLAN_DEFINITIONS[targetUser.plan].features
-    : PLAN_DEFINITIONS.BASIC.features;
+  const isTargetCurrentAdminSession = Boolean(
+    targetUser && currentAdminUserId && targetUser.id === currentAdminUserId
+  );
+
+  const effectivePreviewPlan: UserPlan | "ADMIN_UNRESTRICTED" = useMemo(() => {
+    if (!targetUser) return "BASIC";
+    if (isTargetCurrentAdminSession) {
+      return isSimulationActive && simulatedPlan ? simulatedPlan : "ADMIN_UNRESTRICTED";
+    }
+    if (targetUser.role === "ADMIN") {
+      return "ADMIN_UNRESTRICTED";
+    }
+    return targetUser.plan;
+  }, [isSimulationActive, isTargetCurrentAdminSession, simulatedPlan, targetUser]);
+
+  const targetLimits =
+    effectivePreviewPlan === "ADMIN_UNRESTRICTED"
+      ? null
+      : PLAN_LIMIT_HINTS[effectivePreviewPlan];
+
+  const targetEntitlements =
+    effectivePreviewPlan === "ADMIN_UNRESTRICTED"
+      ? ADMIN_UNRESTRICTED_ENTITLEMENTS.features
+      : PLAN_DEFINITIONS[effectivePreviewPlan].features;
 
   const runAction = async (
     actionKey: string,
@@ -90,6 +122,30 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
     }
   };
 
+  const handlePlanButtonClick = (
+    plan: UserPlan,
+    actionKey: string,
+    sessionSuccessText: string,
+    dbSuccessText: string,
+    note: string,
+    actionVariant: string
+  ) => {
+    if (!targetUser) return;
+    if (isTargetCurrentAdminSession) {
+      onStartSimulation(plan);
+      setFeedback({ type: "success", text: sessionSuccessText });
+      return;
+    }
+    void runAction(actionKey, dbSuccessText, () =>
+      onForcePlan(targetUser.id, {
+        plan,
+        subscriptionStatus: "ACTIVE",
+        note,
+        actionVariant,
+      })
+    );
+  };
+
   return (
     <div className="space-y-4">
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
@@ -101,17 +157,60 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
                 Subscription Simulator
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Test plan entitlements, trial expiration, and monthly limits in real time. Admin Role remains active regardless of simulated plan.
+                Current Admin Session simulations run strictly in-memory/session without modifying your stored Supabase plan. Admin Portal access remains unlocked at all times.
               </p>
             </div>
           </div>
           {targetUser && (
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-violet-200 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/40 text-xs font-semibold text-violet-800 dark:text-violet-300 shrink-0">
               <ShieldCheck className="w-4 h-4 shrink-0" />
-              <span>Role: {targetUser.role}</span>
+              <span>
+                Role: {targetUser.role}
+                {effectivePreviewPlan === "ADMIN_UNRESTRICTED" ? " · Unrestricted" : ""}
+              </span>
             </div>
           )}
         </div>
+
+        {/* Active Session Simulation Banner inside Simulator */}
+        {isTargetCurrentAdminSession && (
+          <div
+            className={`p-3.5 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              isSimulationActive && simulatedPlan
+                ? "border-amber-200 dark:border-amber-800 bg-amber-50/90 dark:bg-amber-950/40 text-amber-900 dark:text-amber-100"
+                : "border-violet-200 dark:border-violet-800 bg-violet-50/70 dark:bg-violet-950/30 text-violet-900 dark:text-violet-100"
+            }`}
+          >
+            <div className="space-y-0.5">
+              <p className="font-bold">
+                {isSimulationActive && simulatedPlan
+                  ? `In-Session Simulation Active: ${simulatedPlan}`
+                  : "Normal Admin Session: ADMIN_UNRESTRICTED Active"}
+              </p>
+              <p className="opacity-85">
+                {isSimulationActive && simulatedPlan
+                  ? `Your stored Supabase plan (${targetUser?.plan}) is untouched. Exiting simulation immediately restores Unlimited Access.`
+                  : "OCR, AI Chat, Home Inventory, Add From Expense, Archive Import, and Google Drive are unrestricted."}
+              </p>
+            </div>
+            {isSimulationActive && simulatedPlan && (
+              <button
+                type="button"
+                onClick={() => {
+                  onExitSimulation();
+                  setFeedback({
+                    type: "success",
+                    text: "Exited Simulation Mode. ADMIN_UNRESTRICTED (Unlimited Access) restored immediately.",
+                  });
+                }}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Exit Simulation</span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Target account selector */}
         <div className="space-y-1.5">
@@ -132,8 +231,8 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
           >
             {users.map((u) => (
               <option key={u.id} value={u.id}>
-                {u.email} ({u.role} · {u.plan} · {u.subscriptionStatus})
-                {u.id === currentAdminUserId ? " [Current Admin Session]" : ""}
+                {u.email} ({u.role} · Stored {u.plan} · {u.subscriptionStatus})
+                {u.id === currentAdminUserId ? " [Current Admin Session - Isolated]" : ""}
               </option>
             ))}
           </select>
@@ -144,37 +243,50 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
           <div className="space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400 block">Effective Plan</span>
+                <span className="text-slate-500 dark:text-slate-400 block">
+                  Effective Entitlement
+                </span>
                 <span className="mt-1 inline-block font-bold text-sm text-slate-900 dark:text-white">
-                  {targetUser.plan}
+                  {effectivePreviewPlan}
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400 block">Status</span>
+                <span className="text-slate-500 dark:text-slate-400 block">
+                  Stored Plan / Status
+                </span>
                 <span className="mt-1 inline-block font-bold text-sm text-slate-900 dark:text-white">
-                  {targetUser.subscriptionStatus}
+                  {targetUser.plan} · {targetUser.subscriptionStatus}
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
                 <span className="text-slate-500 dark:text-slate-400 block">OCR Usage</span>
                 <span className="mt-1 inline-block font-bold text-sm tabular-nums text-slate-900 dark:text-white">
-                  {targetUser.ocrUsed} / {targetLimits.ocr}
+                  {targetLimits === null
+                    ? `${targetUser.ocrUsed} · Unlimited Access`
+                    : `${targetUser.ocrUsed} / ${targetLimits.ocr}`}
                 </span>
               </div>
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
                 <span className="text-slate-500 dark:text-slate-400 block">AI Requests</span>
                 <span className="mt-1 inline-block font-bold text-sm tabular-nums text-slate-900 dark:text-white">
-                  {targetUser.aiRequestsUsed} / {targetLimits.ai}
+                  {targetLimits === null
+                    ? `${targetUser.aiRequestsUsed} · Unlimited Access`
+                    : `${targetUser.aiRequestsUsed} / ${targetLimits.ai}`}
                 </span>
               </div>
             </div>
 
             <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 space-y-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Effective Feature Entitlements
+                Effective Feature Entitlements ({effectivePreviewPlan})
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
                 {[
+                  {
+                    label: "Supabase Cloud Storage & Sync",
+                    allowed: true,
+                    gateLabel: "All Plans",
+                  },
                   {
                     label: "Home Inventory & Tracking",
                     allowed: targetEntitlements.homeInventory,
@@ -188,6 +300,13 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
                   {
                     label: "Inventory AI & Analytics",
                     allowed: targetEntitlements.inventoryAi,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Google Drive Backup / Restore",
+                    allowed:
+                      targetEntitlements.googleDriveBackup &&
+                      targetEntitlements.googleDriveRestore,
                     gateLabel: "Premium Only",
                   },
                   {
@@ -248,146 +367,182 @@ export const AdminSimulatorSection: React.FC<AdminSimulatorSectionProps> = ({
 
         {/* Simulator Action Buttons */}
         {targetUser && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() =>
-                runAction(
-                  "trial",
-                  `Simulated active 7-day TRIAL (10 OCR / 25 AI; Inventory & Archive Import Premium-only) for ${targetUser.email}.`,
-                  () =>
-                    onForcePlan(targetUser.id, {
-                      plan: "TRIAL",
-                      subscriptionStatus: "ACTIVE",
-                      note: "Subscription Simulator: Set User To Trial",
-                      actionVariant: "simulator_set_trial",
-                    })
-                )
-              }
-              className="min-h-[42px] px-4 py-2 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
-            >
-              {busyAction === "trial" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>Set User To Trial</span>
-            </button>
+          <div className="space-y-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  handlePlanButtonClick(
+                    "TRIAL",
+                    "trial",
+                    "In-session simulation switched to TRIAL (10 OCR / 25 AI; stored Supabase profile unchanged).",
+                    `Updated ${targetUser.email} to active 7-day TRIAL.`,
+                    "Subscription Simulator: Set User To Trial",
+                    "simulator_set_trial"
+                  )
+                }
+                className={`min-h-[42px] px-4 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors ${
+                  isTargetCurrentAdminSession && isSimulationActive && simulatedPlan === "TRIAL"
+                    ? "border-amber-500 bg-amber-100 dark:bg-amber-900/60 text-amber-950 dark:text-amber-100 ring-2 ring-amber-400/50"
+                    : "border-amber-200 dark:border-amber-800 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 text-amber-900 dark:text-amber-200"
+                }`}
+              >
+                {busyAction === "trial" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {isTargetCurrentAdminSession ? "Simulate Trial" : "Set User To Trial"}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() =>
-                runAction(
-                  "basic",
-                  `Simulated BASIC plan (OCR/AI, Home Inventory & Archive Import restricted; Archive Export allowed) for ${targetUser.email}.`,
-                  () =>
-                    onForcePlan(targetUser.id, {
-                      plan: "BASIC",
-                      subscriptionStatus: "ACTIVE",
-                      note: "Subscription Simulator: Set User To Basic",
-                      actionVariant: "simulator_set_basic",
-                    })
-                )
-              }
-              className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
-            >
-              {busyAction === "basic" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>Set User To Basic</span>
-            </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  handlePlanButtonClick(
+                    "BASIC",
+                    "basic",
+                    "In-session simulation switched to BASIC (OCR/AI, Home Inventory, Archive Import & Google Drive locked; stored Supabase profile unchanged).",
+                    `Updated ${targetUser.email} to BASIC plan.`,
+                    "Subscription Simulator: Set User To Basic",
+                    "simulator_set_basic"
+                  )
+                }
+                className={`min-h-[42px] px-4 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors ${
+                  isTargetCurrentAdminSession && isSimulationActive && simulatedPlan === "BASIC"
+                    ? "border-slate-500 bg-slate-200 dark:bg-slate-700 text-slate-950 dark:text-white ring-2 ring-slate-400/50"
+                    : "border-slate-200 dark:border-slate-700 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-slate-100"
+                }`}
+              >
+                {busyAction === "basic" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {isTargetCurrentAdminSession ? "Simulate Basic" : "Set User To Basic"}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() =>
-                runAction(
-                  "plus",
-                  `Simulated PLUS plan (15 OCR / 50 AI; Inventory & Archive Import Premium-only) for ${targetUser.email}.`,
-                  () =>
-                    onForcePlan(targetUser.id, {
-                      plan: "PLUS",
-                      subscriptionStatus: "ACTIVE",
-                      note: "Subscription Simulator: Set User To Plus",
-                      actionVariant: "simulator_set_plus",
-                    })
-                )
-              }
-              className="min-h-[42px] px-4 py-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
-            >
-              {busyAction === "plus" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>Set User To Plus</span>
-            </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  handlePlanButtonClick(
+                    "PLUS",
+                    "plus",
+                    "In-session simulation switched to PLUS (15 OCR / 50 AI; Inventory, Archive Import & Google Drive locked; stored Supabase profile unchanged).",
+                    `Updated ${targetUser.email} to PLUS plan.`,
+                    "Subscription Simulator: Set User To Plus",
+                    "simulator_set_plus"
+                  )
+                }
+                className={`min-h-[42px] px-4 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors ${
+                  isTargetCurrentAdminSession && isSimulationActive && simulatedPlan === "PLUS"
+                    ? "border-indigo-500 bg-indigo-100 dark:bg-indigo-900/60 text-indigo-950 dark:text-indigo-100 ring-2 ring-indigo-400/50"
+                    : "border-indigo-200 dark:border-indigo-800 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-800 dark:text-indigo-200"
+                }`}
+              >
+                {busyAction === "plus" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {isTargetCurrentAdminSession ? "Simulate Plus" : "Set User To Plus"}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() =>
-                runAction(
-                  "premium",
-                  `Simulated PREMIUM plan (100 OCR / 250 AI; Home Inventory, Add From Expense, Inventory AI & Archive Import unlocked) for ${targetUser.email}.`,
-                  () =>
-                    onForcePlan(targetUser.id, {
-                      plan: "PREMIUM",
-                      subscriptionStatus: "ACTIVE",
-                      note: "Subscription Simulator: Set User To Premium",
-                      actionVariant: "simulator_set_premium",
-                    })
-                )
-              }
-              className="min-h-[42px] px-4 py-2 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
-            >
-              {busyAction === "premium" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-              <span>Set User To Premium</span>
-            </button>
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  handlePlanButtonClick(
+                    "PREMIUM",
+                    "premium",
+                    "In-session simulation switched to PREMIUM (100 OCR / 250 AI; all Premium features unlocked; stored Supabase profile unchanged).",
+                    `Updated ${targetUser.email} to PREMIUM plan.`,
+                    "Subscription Simulator: Set User To Premium",
+                    "simulator_set_premium"
+                  )
+                }
+                className={`min-h-[42px] px-4 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors ${
+                  isTargetCurrentAdminSession && isSimulationActive && simulatedPlan === "PREMIUM"
+                    ? "border-emerald-500 bg-emerald-100 dark:bg-emerald-900/60 text-emerald-950 dark:text-emerald-100 ring-2 ring-emerald-400/50"
+                    : "border-emerald-200 dark:border-emerald-800 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 text-emerald-800 dark:text-emerald-200"
+                }`}
+              >
+                {busyAction === "premium" && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {isTargetCurrentAdminSession ? "Simulate Premium" : "Set User To Premium"}
+                </span>
+              </button>
+            </div>
 
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() =>
-                runAction(
-                  "expire",
-                  `Expired trial for ${targetUser.email} (trial_end = yesterday, BASIC enforced).`,
-                  () =>
-                    onExpireTrial(
-                      targetUser.id,
-                      "Subscription Simulator: Expire Trial"
-                    )
-                )
-              }
-              className="min-h-[42px] px-4 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-800 dark:text-rose-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
-            >
-              {busyAction === "expire" ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <TimerOff className="w-3.5 h-3.5" />
+            <div className="flex flex-wrap items-center gap-2.5">
+              {isSimulationActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onExitSimulation();
+                    setFeedback({
+                      type: "success",
+                      text: "Exited Simulation Mode. ADMIN_UNRESTRICTED (Unlimited Access) restored immediately.",
+                    });
+                  }}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Exit Simulation (Restore Admin Unrestricted)</span>
+                </button>
               )}
-              <span>Expire Trial</span>
-            </button>
 
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() =>
-                runAction(
-                  "reset",
-                  `Reset OCR & AI monthly usage counters to 0 for ${targetUser.email}.`,
-                  () =>
-                    onResetUsage(
-                      targetUser.id,
-                      "all",
-                      "Subscription Simulator: Reset Usage"
+              {!isTargetCurrentAdminSession && (
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() =>
+                    runAction(
+                      "expire",
+                      `Expired trial for ${targetUser.email} (trial_end = yesterday, BASIC enforced).`,
+                      () =>
+                        onExpireTrial(
+                          targetUser.id,
+                          "Subscription Simulator: Expire Trial"
+                        )
                     )
-                )
-              }
-              className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
-            >
-              {busyAction === "reset" ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <RotateCcw className="w-3.5 h-3.5" />
+                  }
+                  className="min-h-[40px] px-4 py-2 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-800 dark:text-rose-200 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
+                >
+                  {busyAction === "expire" ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <TimerOff className="w-3.5 h-3.5" />
+                  )}
+                  <span>Expire Trial (DB)</span>
+                </button>
               )}
-              <span>Reset Usage</span>
-            </button>
+
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() =>
+                  runAction(
+                    "reset",
+                    `Reset OCR & AI monthly usage counters to 0 for ${targetUser.email}.`,
+                    () =>
+                      onResetUsage(
+                        targetUser.id,
+                        "all",
+                        "Subscription Simulator: Reset Usage"
+                      )
+                  )
+                }
+                className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 transition-colors"
+              >
+                {busyAction === "reset" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                )}
+                <span>Reset Usage</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
     </div>
   );
 };
+

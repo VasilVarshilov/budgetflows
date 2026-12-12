@@ -44,7 +44,18 @@ function getProgressBarColor(used: number, limit: number, defaultColor: string):
 
 export const SubscriptionUsageSection: React.FC = () => {
   const { t, language } = useI18n();
-  const { snapshot, analytics, startLocalTrial, refreshSubscription } = useSubscription();
+  const {
+    snapshot,
+    analytics,
+    isAdminUnrestricted,
+    isEntitlementLoading,
+    entitlementError,
+    isSimulationActive,
+    simulatedPlan,
+    exitSimulation,
+    startLocalTrial,
+    refreshSubscription,
+  } = useSubscription();
   const {
     user: supabaseUser,
     usageStats,
@@ -53,6 +64,7 @@ export const SubscriptionUsageSection: React.FC = () => {
     upgradeRequests,
     requestPlanUpgrade,
     startFreeTrial,
+    refreshAccountState,
   } = useSupabaseAuth();
 
   const [submittingUpgradePlan, setSubmittingUpgradePlan] = useState<
@@ -67,39 +79,30 @@ export const SubscriptionUsageSection: React.FC = () => {
 
   const locale = getIntlLocale(language);
 
-  // Use authenticated Supabase profile + usage_stats + subscription_limits when logged in,
-  // seamlessly falling back to local preview counters when guest.
+  // Use authoritative snapshot plan/entitlements (which reflects live Supabase + Admin Simulation cleanly)
   const isAuthenticated = Boolean(supabaseUser);
-  const currentPlan: UserPlan = isAuthenticated
-    ? effectivePlanState.effectivePlan
-    : snapshot.record.user_plan;
+  const currentPlan: UserPlan = snapshot.record.user_plan;
 
   const activeLimitRow = limitsMap[currentPlan];
-  const ocrLimit = activeLimitRow?.ocr_limit ?? snapshot.ocrLimit;
-  const aiLimit = activeLimitRow?.ai_limit ?? snapshot.aiLimit;
+  const ocrLimit = isAdminUnrestricted
+    ? Number.POSITIVE_INFINITY
+    : activeLimitRow?.ocr_limit ?? snapshot.ocrLimit;
+  const aiLimit = isAdminUnrestricted
+    ? Number.POSITIVE_INFINITY
+    : activeLimitRow?.ai_limit ?? snapshot.aiLimit;
 
   const ocrUsed = isAuthenticated
-    ? usageStats?.ocr_used ?? 0
+    ? usageStats?.ocr_used ?? snapshot.record.ocr_used
     : snapshot.record.ocr_used;
   const aiUsed = isAuthenticated
-    ? usageStats?.ai_requests_used ?? 0
+    ? usageStats?.ai_requests_used ?? snapshot.record.ai_requests_used
     : snapshot.record.ai_requests_used;
 
-  const trialDaysRemaining = isAuthenticated
-    ? effectivePlanState.trialDaysRemaining
-    : snapshot.trialDaysRemaining;
-  const trialUsed = isAuthenticated
-    ? effectivePlanState.trialUsed
-    : snapshot.trialUsed;
-  const canStartTrial = isAuthenticated
-    ? effectivePlanState.canStartTrial
-    : snapshot.canStartTrial;
-  const isTrialActive = isAuthenticated
-    ? effectivePlanState.isTrialActive
-    : snapshot.isTrialActive;
-  const isTrialExpired = isAuthenticated
-    ? effectivePlanState.isTrialExpired
-    : snapshot.isTrialExpired;
+  const trialDaysRemaining = snapshot.trialDaysRemaining;
+  const trialUsed = snapshot.trialUsed;
+  const canStartTrial = !isAdminUnrestricted && snapshot.canStartTrial;
+  const isTrialActive = !isAdminUnrestricted && snapshot.isTrialActive;
+  const isTrialExpired = !isAdminUnrestricted && snapshot.isTrialExpired;
 
   const trialEndDateIso = isAuthenticated
     ? effectivePlanState.trialEndDate
@@ -111,8 +114,8 @@ export const SubscriptionUsageSection: React.FC = () => {
   const formattedResetDate = formatShortLocaleDate(usageResetDateIso, locale);
   const formattedTrialEndDate = formatShortLocaleDate(trialEndDateIso, locale);
 
-  const ocrPercent = getProgressPercent(ocrUsed, ocrLimit);
-  const aiPercent = getProgressPercent(aiUsed, aiLimit);
+  const ocrPercent = isAdminUnrestricted ? 100 : getProgressPercent(ocrUsed, ocrLimit);
+  const aiPercent = isAdminUnrestricted ? 100 : getProgressPercent(aiUsed, aiLimit);
 
   const pendingPlusRequest = upgradeRequests.some(
     (req) =>
@@ -201,6 +204,7 @@ export const SubscriptionUsageSection: React.FC = () => {
     t("subscription.features.savingsBudgets"),
     t("subscription.features.calendarReports"),
     t("subscription.features.shoppingChecklist"),
+    t("subscription.features.supabaseCloudSync"),
     t("subscription.features.archiveBackupStats"),
   ];
 
@@ -217,6 +221,8 @@ export const SubscriptionUsageSection: React.FC = () => {
           t("subscription.features.inventoryAiFeature"),
           t("subscription.features.inventoryInsights"),
           t("subscription.features.inventoryAnalytics"),
+          t("subscription.features.googleDriveBackupRestore"),
+          t("subscription.features.backupRecovery"),
           t("subscription.features.archiveImport"),
           t("subscription.features.futureAiPriority"),
         ]
@@ -248,21 +254,102 @@ export const SubscriptionUsageSection: React.FC = () => {
             </div>
           </div>
 
-          <div
-            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap ${planBadgeStyles[currentPlan]}`}
-          >
-            {currentPlan === "PREMIUM" || currentPlan === "PLUS" ? (
-              <Crown className="w-4 h-4 shrink-0" />
-            ) : currentPlan === "TRIAL" ? (
-              <Clock className="w-4 h-4 shrink-0" />
-            ) : (
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-            )}
-            <span>
-              {t("subscription.currentPlanLabel")}: {t(`subscription.plans.${currentPlan}.name`)}
-            </span>
-          </div>
+          {isAdminUnrestricted ? (
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-violet-200 dark:border-violet-800/80 bg-violet-50 dark:bg-violet-950/50 text-violet-900 dark:text-violet-200 text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap">
+              <ShieldCheck className="w-4 h-4 shrink-0 text-violet-600 dark:text-violet-300" />
+              <span>
+                {t("subscription.adminUnrestrictedBadge")} · {t("subscription.unlimitedAccess")}
+              </span>
+            </div>
+          ) : isEntitlementLoading ? (
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 self-start sm:self-center shrink-0 whitespace-nowrap">
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              <span>{t("subscription.loadingEntitlementTitle")}</span>
+            </div>
+          ) : (
+            <div
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap ${planBadgeStyles[currentPlan]}`}
+            >
+              {currentPlan === "PREMIUM" || currentPlan === "PLUS" ? (
+                <Crown className="w-4 h-4 shrink-0" />
+              ) : currentPlan === "TRIAL" ? (
+                <Clock className="w-4 h-4 shrink-0" />
+              ) : (
+                <ShieldCheck className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {t("subscription.currentPlanLabel")}: {t(`subscription.plans.${currentPlan}.name`)}
+                {isSimulationActive && simulatedPlan ? ` (${t("subscription.simulationBannerTitle")})` : ""}
+              </span>
+            </div>
+          )}
         </div>
+
+        {/* Profile Hydration Error Notice */}
+        {!isAdminUnrestricted && entitlementError && (
+          <div
+            role="alert"
+            className="mt-4 rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-rose-900 dark:text-rose-100">
+                  {t("subscription.errorEntitlementTitle")}
+                </p>
+                <p className="text-xs text-rose-700 dark:text-rose-300 mt-0.5 break-words">
+                  {entitlementError}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshAccountState()}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              {t("subscription.retryBtn")}
+            </button>
+          </div>
+        )}
+
+        {/* Active Admin Unrestricted Access Callout */}
+        {isAdminUnrestricted && (
+          <div className="mt-4 rounded-2xl bg-violet-50/80 dark:bg-violet-950/35 border border-violet-200/90 dark:border-violet-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <ShieldCheck className="w-4 h-4 text-violet-600 dark:text-violet-400 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-violet-950 dark:text-violet-100">
+                  {t("subscription.adminUnrestrictedBadge")} — {t("subscription.unlimitedAccess")}
+                </p>
+                <p className="text-xs text-violet-800 dark:text-violet-300 mt-0.5">
+                  {t("subscription.adminUnrestrictedDesc")} ({t("subscription.planLabel")}:{" "}
+                  {t(`subscription.plans.${currentPlan}.name`)})
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Active Simulation Notice */}
+        {isSimulationActive && simulatedPlan && (
+          <div className="mt-4 rounded-2xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/90 dark:border-amber-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-xs sm:text-sm font-bold text-amber-950 dark:text-amber-100">
+                {t("subscription.simulationBannerTitle")}
+              </p>
+              <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
+                {t("subscription.simulationBannerDesc", { plan: simulatedPlan })}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={exitSimulation}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              {t("subscription.exitSimulationBtn")}
+            </button>
+          </div>
+        )}
 
         {/* Active Trial / Opt-In Trial CTA / Expired Trial Notice */}
         {isTrialActive && (
@@ -297,7 +384,9 @@ export const SubscriptionUsageSection: React.FC = () => {
                 </p>
                 <p className="text-xs text-indigo-800/90 dark:text-indigo-300 mt-0.5">
                   {t("subscription.trialPrompt.itemOcr")} · {t("subscription.trialPrompt.itemAiChat")} ·{" "}
-                  {t("subscription.trialPrompt.itemAiAnalysis")}
+                  {t("subscription.trialPrompt.itemAiAnalysis")} ·{" "}
+                  {t("subscription.trialPrompt.itemHomeInventory")} ·{" "}
+                  {t("subscription.trialPrompt.itemGoogleDriveBackup")}
                 </p>
               </div>
             </div>
@@ -372,24 +461,32 @@ export const SubscriptionUsageSection: React.FC = () => {
                 {t("subscription.ocrUsedLabel")}
               </span>
             </div>
-            <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
-              {ocrUsed} / {ocrLimit}
-            </span>
+            {isAdminUnrestricted ? (
+              <span className="text-xs sm:text-sm font-extrabold text-violet-700 dark:text-violet-300 shrink-0">
+                {t("subscription.unlimitedAccess")}
+              </span>
+            ) : (
+              <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
+                {ocrUsed} / {ocrLimit}
+              </span>
+            )}
           </div>
 
           <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div
-              className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
-                ocrUsed,
-                ocrLimit,
-                "bg-blue-600 dark:bg-blue-500"
-              )}`}
-              style={{ width: `${ocrLimit > 0 ? ocrPercent : 0}%` }}
+              className={`h-full rounded-full transition-all duration-300 ${
+                isAdminUnrestricted
+                  ? "bg-violet-600 dark:bg-violet-500"
+                  : getProgressBarColor(ocrUsed, ocrLimit, "bg-blue-600 dark:bg-blue-500")
+              }`}
+              style={{ width: `${isAdminUnrestricted || ocrLimit > 0 ? ocrPercent : 0}%` }}
             />
           </div>
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {currentPlan === "TRIAL"
+            {isAdminUnrestricted
+              ? t("subscription.recordedUsageLabel", { count: ocrUsed })
+              : currentPlan === "TRIAL"
               ? t("subscription.trialQuotaWindow")
               : t("subscription.monthlyQuotaWindow")}
           </p>
@@ -406,24 +503,32 @@ export const SubscriptionUsageSection: React.FC = () => {
                 {t("subscription.aiRequestsLabel")}
               </span>
             </div>
-            <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
-              {aiUsed} / {aiLimit}
-            </span>
+            {isAdminUnrestricted ? (
+              <span className="text-xs sm:text-sm font-extrabold text-violet-700 dark:text-violet-300 shrink-0">
+                {t("subscription.unlimitedAccess")}
+              </span>
+            ) : (
+              <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
+                {aiUsed} / {aiLimit}
+              </span>
+            )}
           </div>
 
           <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
             <div
-              className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
-                aiUsed,
-                aiLimit,
-                "bg-indigo-600 dark:bg-indigo-500"
-              )}`}
-              style={{ width: `${aiLimit > 0 ? aiPercent : 0}%` }}
+              className={`h-full rounded-full transition-all duration-300 ${
+                isAdminUnrestricted
+                  ? "bg-violet-600 dark:bg-violet-500"
+                  : getProgressBarColor(aiUsed, aiLimit, "bg-indigo-600 dark:bg-indigo-500")
+              }`}
+              style={{ width: `${isAdminUnrestricted || aiLimit > 0 ? aiPercent : 0}%` }}
             />
           </div>
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {currentPlan === "TRIAL"
+            {isAdminUnrestricted
+              ? t("subscription.recordedUsageLabel", { count: aiUsed })
+              : currentPlan === "TRIAL"
               ? t("subscription.trialQuotaWindow")
               : t("subscription.monthlyQuotaWindow")}
           </p>

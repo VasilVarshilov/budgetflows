@@ -803,6 +803,15 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       lastSyncedAt,
       recordsSynced,
       storageHealthIssue,
+      googleDriveAccountIdentifier: prof?.google_drive_account_identifier
+        ? String(prof.google_drive_account_identifier)
+        : null,
+      googleDriveEmail: prof?.google_drive_email
+        ? String(prof.google_drive_email)
+        : null,
+      googleDriveConnectedAt: prof?.google_drive_connected_at
+        ? String(prof.google_drive_connected_at)
+        : null,
       storageStats: {
         expensesCount,
         incomesCount,
@@ -1360,6 +1369,38 @@ export async function recoverAdminUserProfile(
   return {
     ok: true,
     created: Boolean(payload.created),
+    profile: payload.profile || {},
+  };
+}
+
+export async function adminUnbindGoogleDriveAccount(
+  userId: string,
+  note?: string
+): Promise<{
+  ok: true;
+  unboundIdentifier: string | null;
+  profile: Record<string, any>;
+}> {
+  const { supabase } = await requireSupabaseAdmin();
+
+  const { data, error } = await supabase.rpc("admin_unbind_google_drive_account", {
+    target_user_id: userId,
+    support_note: note?.trim() || null,
+  });
+
+  if (error) {
+    throw new Error(
+      error.message || "Failed unbinding Google Drive account via Supabase RPC."
+    );
+  }
+
+  const payload = (data || {}) as {
+    unbound_identifier?: string | null;
+    profile?: Record<string, any>;
+  };
+  return {
+    ok: true,
+    unboundIdentifier: payload.unbound_identifier ?? null,
     profile: payload.profile || {},
   };
 }

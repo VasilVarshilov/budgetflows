@@ -49,6 +49,7 @@ import { parseDecimalInput, sanitizeDecimalInput } from "@/utils/formatting";
 import { CategoryPicker } from "@/components/ui/CategoryPicker";
 import { translateCategoryName, useI18n } from "@/i18n";
 import { useSubscription } from "@/utils/subscriptionContext";
+import { FeatureGateNotice } from "@/components/subscription/FeatureGateNotice";
 import { PremiumFeatureDialog } from "@/components/subscription/PremiumFeatureDialog";
 
 interface InventoryItemFormModalProps {
@@ -548,8 +549,14 @@ export const AddFromExpenseToInventoryModal: React.FC<
   AddFromExpenseToInventoryModalProps
 > = ({ expense, onClose, onAdded, onOpenSubscriptionUsage }) => {
   const { language, t } = useI18n();
-  const { canUse } = useSubscription();
-  const hasAddFromExpenseAccess = canUse("addFromExpense");
+  const {
+    checkHomeInventory,
+    canAddFromExpenseToInventory,
+    isEntitlementLoading,
+    entitlementError,
+  } = useSubscription();
+  const addFromExpenseAccess = checkHomeInventory();
+  const hasAddFromExpenseAccess = canAddFromExpenseToInventory();
   const [inventoryCategories, setInventoryCategories] = useState<ExpenseCategory[]>(
     () => loadStoredInventoryCategories()
   );
@@ -709,6 +716,26 @@ export const AddFromExpenseToInventoryModal: React.FC<
   }, [expense, parsed, language]);
 
   if (!expense || typeof document === "undefined") return null;
+
+  if (isEntitlementLoading || entitlementError) {
+    return createPortal(
+      <div
+        className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3 shadow-2xl">
+          <FeatureGateNotice
+            check={addFromExpenseAccess}
+            compact
+            onDismiss={onClose}
+            onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+          />
+        </div>
+      </div>,
+      document.body
+    );
+  }
 
   if (!hasAddFromExpenseAccess) {
     return (

@@ -125,8 +125,9 @@ export const HomeInventoryDashboardSection: React.FC<
   HomeInventoryDashboardSectionProps
 > = ({ onOpenInventory, onOpenSubscriptionUsage, resetRevision = 0 }) => {
   const { t, language } = useI18n();
-  const { canUse } = useSubscription();
-  const hasInventoryAccess = canUse("homeInventory");
+  const { canUseHomeInventory, isEntitlementLoading, entitlementError } = useSubscription();
+  const hasInventoryAccess = canUseHomeInventory();
+  const showPremiumLock = !hasInventoryAccess && !isEntitlementLoading && !entitlementError;
   const [isPremiumDialogOpen, setIsPremiumDialogOpen] = useState(false);
   const [items, setItems] = useState<HomeInventoryItem[]>(() =>
     loadHomeInventory()
@@ -434,11 +435,13 @@ export const HomeInventoryDashboardSection: React.FC<
           onClick={() =>
             hasInventoryAccess
               ? onOpenInventory?.("all")
-              : setIsPremiumDialogOpen(true)
+              : showPremiumLock
+              ? setIsPremiumDialogOpen(true)
+              : undefined
           }
           className="self-start sm:self-auto min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-[#16181d] hover:bg-slate-50 dark:hover:bg-slate-800 text-teal-700 dark:text-teal-300 font-semibold border border-slate-200 dark:border-slate-800 text-xs inline-flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer whitespace-nowrap shrink-0"
         >
-          {!hasInventoryAccess && (
+          {showPremiumLock && (
             <Lock className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />
           )}
           <span>{t("dashboard.inventoryOverview.openInventoryBtn")}</span>
@@ -447,7 +450,11 @@ export const HomeInventoryDashboardSection: React.FC<
       </div>
 
       {/* Empty State / Premium Gate / Overview Content */}
-      {!hasInventoryAccess ? (
+      {isEntitlementLoading ? (
+        <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/80 dark:border-slate-800 p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+          {t("subscription.loadingEntitlementDesc")}
+        </div>
+      ) : !hasInventoryAccess ? (
         <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-purple-200/80 dark:border-purple-900/50 p-5 sm:p-6 shadow-2xs space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="flex items-start gap-3 min-w-0">

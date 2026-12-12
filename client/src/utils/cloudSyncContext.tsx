@@ -61,6 +61,14 @@ import { BackupData } from "@/types";
 import { t } from "@/i18n/helpers";
 import { getSupabaseClientAsync } from "./supabaseClient";
 import {
+  canUseGoogleDriveBackup,
+  ENFORCE_SUBSCRIPTION_LIMITS,
+} from "./subscriptionStorage";
+import {
+  bindGoogleDriveAccountForUser,
+  resolveGoogleDriveIdentifierForUser,
+} from "./supabaseProfileService";
+import {
   reconcileSupabaseCloudWorkspace,
   resolveStorageCapabilities,
   SOURCE_OF_TRUTH,
@@ -379,6 +387,9 @@ interface CloudSyncContextType {
   sourceOfTruth: StorageSourceOfTruth;
   isSupabaseCloudActive: boolean;
   isGoogleDriveBackupAvailable: boolean;
+  isGoogleDriveBackupEntitled: boolean;
+  driveBindingError: string | null;
+  clearDriveBindingError: () => void;
   isCloudSyncAvailable: boolean;
   storageCapabilities: StorageArchitectureCapabilities;
   syncUnavailableReason: "email_only" | "not_signed_in" | null;
@@ -458,11 +469,16 @@ export const CloudSyncProvider: React.FC<{
   const {
     isConfigured: isSupabaseConfigured,
     isLoading: isSupabaseLoading,
+    isProfileLoading: isSupabaseProfileLoading,
+    profileError: supabaseProfileError,
     user: supabaseUser,
     authMethod: supabaseAuthMethod,
     googleEmail: supabaseGoogleEmail,
     providerToken: supabaseProviderToken,
     profile: supabaseProfile,
+    effectiveEntitlement,
+    isAdminUnrestricted,
+    refreshAccountState,
     loginWithGoogle: supabaseLoginWithGoogle,
     logoutSupabase,
   } = useSupabaseAuth();
@@ -479,6 +495,7 @@ export const CloudSyncProvider: React.FC<{
   const [isRestoringDriveSession, setIsRestoringDriveSession] =
     useState<boolean>(false);
   const [authError, setAuthError] = useState<any | null>(null);
+  const [driveBindingError, setDriveBindingError] = useState<string | null>(null);
 
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== "undefined" ? navigator.onLine : true
@@ -509,9 +526,19 @@ export const CloudSyncProvider: React.FC<{
   const hasPendingSyncRef = useRef<boolean>(false);
   const authUidRef = useRef<string>("guest");
   const supabaseUserIdRef = useRef<string | null>(null);
+  const supabaseUserRef = useRef(supabaseUser);
+  supabaseUserRef.current = supabaseUser;
+  const supabaseProfileRef = useRef(supabaseProfile);
+  supabaseProfileRef.current = supabaseProfile;
+  const firebaseUserRef = useRef(firebaseUser);
+  firebaseUserRef.current = firebaseUser;
   const userRef = useRef<CloudSyncUser | null>(null);
   const primaryEmailRef = useRef<string | null>(null);
   const isCloudSyncAvailableRef = useRef<boolean>(false);
+  const isGoogleDriveBackupEntitledRef = useRef<boolean>(false);
+  const driveBindingErrorRef = useRef<string | null>(null);
+  driveBindingErrorRef.current = driveBindingError;
+  const verifiedDriveBindingKeyRef = useRef<string | null>(null);
   const isSupabaseCloudActiveRef = useRef<boolean>(false);
   const isSupabaseSyncInFlightRef = useRef<boolean>(false);
   const queuedSupabaseResyncRef = useRef<boolean>(false);
@@ -790,7 +817,10 @@ export const CloudSyncProvider: React.FC<{
         if (isSupabaseCloudActiveRef.current && supabaseUserIdRef.current) {
           triggerSupabaseAutoSyncRef.current();
         }
-        if (isCloudSyncAvailableRef.current) {
+        if (
+          isCloudSyncAvailableRef.current &&
+          isGoogleDriveBackupEntitledRef.current
+        ) {
           persistPendingSyncFlag(uid, true);
           if (autoBackupRef.current && userRef.current) {
             triggerAutoSyncRef.current();
@@ -882,6 +912,111 @@ export const CloudSyncProvider: React.FC<{
     []
   );
 
+  const clearDriveBindingError = useCallback(() => {
+    setDriveBindingError(null);
+  }, []);
+
+  const verifyAndBindGoogleDriveAccount = useCallback(
+    async (
+      googleSubjectOverride?: string | null
+    ): Promise<{ ok: boolean; error?: string }> => {
+      if (!isGoogleDriveBackupEntitledRef.current) {
+        return {
+          ok: false,
+          error: t("subscription.errors.googleDriveRequiresPremium"),
+        };
+      }
+
+      const activeSbUser = supabaseUserRef.current;
+      if (!isSupabaseConfigured || !activeSbUser) {
+        return { ok: true };
+      }
+
+      const activeEmail =
+        primaryEmailRef.current ||
+        userRef.current?.email ||
+        activeSbUser.email ||
+        null;
+      const metaSub =
+        googleSubjectOverride ||
+        (typeof activeSbUser.user_metadata?.sub === "string"
+          ? activeSbUser.user_metadata.sub
+          : null) ||
+        (typeof activeSbUser.user_metadata?.provider_id === "string"
+          ? activeSbUser.user_metadata.provider_id
+          : null);
+
+      const identifier = resolveGoogleDriveIdentifierForUser({
+        email: activeEmail,
+        firebaseUid: firebaseUserRef.current?.uid || null,
+        googleSubjectId: metaSub,
+      });
+      if (!identifier) {
+        return { ok: true };
+      }
+
+      const bindingCacheKey = `${activeSbUser.id}:${identifier}`;
+      const existingBound = supabaseProfileRef.current?.google_drive_account_identifier
+        ?.trim()
+        .toLowerCase();
+
+      if (
+        existingBound === identifier.toLowerCase() &&
+        verifiedDriveBindingKeyRef.current === bindingCacheKey
+      ) {
+        setDriveBindingError(null);
+        return { ok: true };
+      }
+
+      if (existingBound === identifier.toLowerCase()) {
+        verifiedDriveBindingKeyRef.current = bindingCacheKey;
+        setDriveBindingError(null);
+        return { ok: true };
+      }
+
+      const client = await getSupabaseClientAsync();
+      if (!client) {
+        return { ok: true };
+      }
+
+      const res = await bindGoogleDriveAccountForUser(client, activeSbUser, {
+        driveIdentifier: identifier,
+        driveEmail: activeEmail,
+      });
+
+      if (!res.ok) {
+        if (res.code === "DRIVE_ACCOUNT_ALREADY_CONNECTED") {
+          const msg = t("syncErrors.googleDriveAlreadyBound");
+          clearStoredOAuthToken();
+          setHasDriveAccessToken(false);
+          setDriveSessionStatus("disconnected");
+          setPendingRestoreOffer(null);
+          setSyncConflict(null);
+          setDriveBindingError(msg);
+          setLastSyncError(msg);
+          verifiedDriveBindingKeyRef.current = null;
+          return { ok: false, error: msg };
+        }
+        if (res.code === "PREMIUM_REQUIRED") {
+          return {
+            ok: false,
+            error: t("subscription.errors.googleDriveRequiresPremium"),
+          };
+        }
+        return {
+          ok: false,
+          error: res.error || t("syncErrors.syncErrorGeneric"),
+        };
+      }
+
+      verifiedDriveBindingKeyRef.current = bindingCacheKey;
+      setDriveBindingError(null);
+      void refreshAccountState();
+      return { ok: true };
+    },
+    [isSupabaseConfigured, refreshAccountState]
+  );
+
   // Evaluates Local vs Cloud timestamps, auto-uploads newer local data, or prompts safely on conflict
   const evaluateDriveSyncState = useCallback(
     async (
@@ -889,6 +1024,14 @@ export const CloudSyncProvider: React.FC<{
       tokenOverride?: string | null
     ): Promise<DriveFileInfo | null> => {
       const expectedUid = targetUser.uid;
+      if (!isGoogleDriveBackupEntitledRef.current) {
+        return null;
+      }
+      const bindingCheck = await verifyAndBindGoogleDriveAccount();
+      if (!bindingCheck.ok || authUidRef.current !== expectedUid) {
+        return null;
+      }
+
       const token =
         tokenOverride || (await getGoogleAccessToken(expectedUid));
       if (authUidRef.current !== expectedUid || !isCloudSyncAvailableRef.current) return null;
@@ -1144,6 +1287,34 @@ export const CloudSyncProvider: React.FC<{
     ]
   );
 
+  const isGoogleDriveBackupEntitled = React.useMemo(() => {
+    if (!ENFORCE_SUBSCRIPTION_LIMITS) return true;
+    if (isSupabaseConfigured && supabaseUser) {
+      if (effectiveEntitlement === "ADMIN_UNRESTRICTED" || isAdminUnrestricted) {
+        return true;
+      }
+      if (
+        isSupabaseProfileLoading ||
+        (!supabaseProfile && !supabaseProfileError) ||
+        supabaseProfileError
+      ) {
+        return false;
+      }
+      return effectiveEntitlement === "PREMIUM" || effectiveEntitlement === "TRIAL";
+    }
+    return canUseGoogleDriveBackup(unifiedIdentity.effectiveUid);
+  }, [
+    isSupabaseConfigured,
+    supabaseUser,
+    supabaseProfile,
+    supabaseProfileError,
+    isSupabaseProfileLoading,
+    effectiveEntitlement,
+    isAdminUnrestricted,
+    unifiedIdentity.effectiveUid,
+  ]);
+  isGoogleDriveBackupEntitledRef.current = isGoogleDriveBackupEntitled;
+
   const prevSupabaseAuthMethodRef = useRef<SupabaseAuthMethod>("guest");
 
   // Enforce Single Source of Identity whenever Supabase auth, Firebase auth, or providerToken updates
@@ -1180,6 +1351,8 @@ export const CloudSyncProvider: React.FC<{
       clearRefreshTimer();
       setCloudBackupInfo(null);
       setLastSyncError(null);
+      setDriveBindingError(null);
+      verifiedDriveBindingKeyRef.current = null;
       setPendingRestoreOffer(null);
       setSyncConflict(null);
       setSyncStatus("idle");
@@ -1211,6 +1384,8 @@ export const CloudSyncProvider: React.FC<{
       setSupabaseSyncError(null);
       setCloudBackupInfo(null);
       setLastSyncError(null);
+      setDriveBindingError(null);
+      verifiedDriveBindingKeyRef.current = null;
       setPendingRestoreOffer(null);
       setSyncConflict(null);
       setAuthError(null);
@@ -1229,10 +1404,16 @@ export const CloudSyncProvider: React.FC<{
       }
     }
 
-    if (!nextUser || !unifiedIdentity.isCloudSyncAvailable) {
+    if (
+      !nextUser ||
+      !unifiedIdentity.isCloudSyncAvailable ||
+      !isGoogleDriveBackupEntitled
+    ) {
       setHasDriveAccessToken(false);
       setDriveSessionStatus("disconnected");
       setIsRestoringDriveSession(false);
+      setPendingRestoreOffer(null);
+      setSyncConflict(null);
       return;
     }
 
@@ -1328,6 +1509,7 @@ export const CloudSyncProvider: React.FC<{
     isSupabaseLoading,
     isFirebaseInitDone,
     unifiedIdentity,
+    isGoogleDriveBackupEntitled,
     firebaseUser,
     supabaseProviderToken,
     clearPendingAutoSync,
@@ -1359,7 +1541,13 @@ export const CloudSyncProvider: React.FC<{
       }
 
       const activeUser = userRef.current;
-      if (!activeUser || !autoBackupRef.current || !isCloudSyncAvailableRef.current) return;
+      if (
+        !activeUser ||
+        !autoBackupRef.current ||
+        !isCloudSyncAvailableRef.current ||
+        !isGoogleDriveBackupEntitledRef.current
+      )
+        return;
       if (!debounceTimerRef.current && !hasPendingSyncRef.current) return;
       if (!getStoredOAuthToken(activeUser.uid)) return;
 
@@ -1385,7 +1573,12 @@ export const CloudSyncProvider: React.FC<{
       }
 
       const activeUser = userRef.current;
-      if (!activeUser || !isCloudSyncAvailableRef.current) return;
+      if (
+        !activeUser ||
+        !isCloudSyncAvailableRef.current ||
+        !isGoogleDriveBackupEntitledRef.current
+      )
+        return;
 
       const uid = activeUser.uid;
       if (getStoredOAuthToken(uid)) return;
@@ -1447,10 +1640,23 @@ export const CloudSyncProvider: React.FC<{
       isAutomatic = false,
       allowOverwriteConflict = false
     ): Promise<{ success: boolean; message: string }> => {
+      if (!isGoogleDriveBackupEntitledRef.current) {
+        return {
+          success: false,
+          message: t("subscription.errors.googleDriveRequiresPremium"),
+        };
+      }
       if (!isCloudSyncAvailableRef.current || !userRef.current) {
         return {
           success: false,
           message: t("syncErrors.cloudSyncRequiresGoogle"),
+        };
+      }
+      const bindingCheck = await verifyAndBindGoogleDriveAccount();
+      if (!bindingCheck.ok) {
+        return {
+          success: false,
+          message: bindingCheck.error || t("syncErrors.googleDriveAlreadyBound"),
         };
       }
 
@@ -1738,7 +1944,7 @@ export const CloudSyncProvider: React.FC<{
       triggerSupabaseAutoSyncRef.current();
     }
 
-    if (!isCloudSyncAvailableRef.current || !currentUser) return;
+    if (!isCloudSyncAvailableRef.current || !isGoogleDriveBackupEntitledRef.current || !currentUser) return;
 
     if (uid && uid !== "guest") {
       persistPendingSyncFlag(uid, true);
@@ -1803,7 +2009,7 @@ export const CloudSyncProvider: React.FC<{
       }
 
       const currentUser = userRef.current;
-      if (!currentUser) return;
+      if (!currentUser || !isGoogleDriveBackupEntitledRef.current) return;
 
       const hasPending =
         hasPendingSyncRef.current ||
@@ -1858,12 +2064,29 @@ export const CloudSyncProvider: React.FC<{
 
   // Download and parse cloud backup for preview modal (with strict ownership validation)
   const downloadAndParseCloudBackup = useCallback(async () => {
+    if (!isGoogleDriveBackupEntitledRef.current) {
+      return {
+        backup: null,
+        rawText: null,
+        fileInfo: null,
+        error: t("subscription.errors.googleDriveRequiresPremium"),
+      };
+    }
     if (!isCloudSyncAvailableRef.current || !userRef.current) {
       return {
         backup: null,
         rawText: null,
         fileInfo: null,
         error: t("syncErrors.cloudSyncRequiresGoogle"),
+      };
+    }
+    const bindingCheck = await verifyAndBindGoogleDriveAccount();
+    if (!bindingCheck.ok) {
+      return {
+        backup: null,
+        rawText: null,
+        fileInfo: null,
+        error: bindingCheck.error || t("syncErrors.googleDriveAlreadyBound"),
       };
     }
 
@@ -1997,6 +2220,18 @@ export const CloudSyncProvider: React.FC<{
       cloudModifiedTime?: string
     ): { success: boolean; message: string } => {
       try {
+        if (!isGoogleDriveBackupEntitledRef.current) {
+          return {
+            success: false,
+            message: t("subscription.errors.googleDriveRequiresPremium"),
+          };
+        }
+        if (driveBindingErrorRef.current) {
+          return {
+            success: false,
+            message: driveBindingErrorRef.current,
+          };
+        }
         const currentUser = userRef.current;
         const targetUid = currentUser?.uid || authUidRef.current;
         const ownership = validateBackupOwnership(
@@ -2235,6 +2470,9 @@ export const CloudSyncProvider: React.FC<{
   }, [isSupabaseConfigured, performGoogleSignInFlow]);
 
   const reconnectGoogleDrive = useCallback(async () => {
+    if (!isGoogleDriveBackupEntitledRef.current) {
+      throw new Error(t("subscription.errors.googleDriveRequiresPremium"));
+    }
     if (!isCloudSyncAvailableRef.current) {
       if (isSupabaseConfigured) {
         const res = await supabaseLoginWithGoogle();
@@ -2328,6 +2566,12 @@ export const CloudSyncProvider: React.FC<{
     success: boolean;
     message: string;
   }> => {
+    if (!isGoogleDriveBackupEntitledRef.current) {
+      return {
+        success: false,
+        message: t("subscription.errors.googleDriveRequiresPremium"),
+      };
+    }
     if (!isCloudSyncAvailableRef.current || !userRef.current) {
       return {
         success: false,
@@ -2491,6 +2735,7 @@ export const CloudSyncProvider: React.FC<{
         hasDriveAccessToken,
         driveSessionStatus,
         legacyFirebaseUserPresent: !isSupabaseConfigured && Boolean(firebaseUser),
+        isGoogleDriveBackupEntitled,
       }),
     [
       isSupabaseConfigured,
@@ -2499,6 +2744,7 @@ export const CloudSyncProvider: React.FC<{
       hasDriveAccessToken,
       driveSessionStatus,
       firebaseUser,
+      isGoogleDriveBackupEntitled,
     ]
   );
   const cloudUpdatedAt =
@@ -2510,6 +2756,7 @@ export const CloudSyncProvider: React.FC<{
   const hasUnsyncedChanges =
     Boolean(user) &&
     unifiedIdentity.isCloudSyncAvailable &&
+    isGoogleDriveBackupEntitled &&
     (driveSessionStatus === "needs_reauth" ||
       computeHasUnsyncedLocalChanges(activeUid));
 
@@ -2524,6 +2771,9 @@ export const CloudSyncProvider: React.FC<{
         sourceOfTruth: SOURCE_OF_TRUTH,
         isSupabaseCloudActive: unifiedIdentity.isSupabaseCloudActive,
         isGoogleDriveBackupAvailable: unifiedIdentity.isGoogleDriveBackupAvailable,
+        isGoogleDriveBackupEntitled,
+        driveBindingError,
+        clearDriveBindingError,
         isCloudSyncAvailable: unifiedIdentity.isCloudSyncAvailable,
         storageCapabilities,
         syncUnavailableReason: unifiedIdentity.syncUnavailableReason,

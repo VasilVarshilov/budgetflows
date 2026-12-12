@@ -1,3 +1,4 @@
+import type { UserRole } from "@shared/adminAccess";
 import {
   AdminUsageAnalyticsReport,
   AiFeatureCategory,
@@ -6,6 +7,7 @@ import {
   BillingProductSkuMap,
   BillingProvider,
   BillingProviderAdapter,
+  EffectiveEntitlement,
   FeatureAccessCheckResult,
   PlanEntitlements,
   SubscriptionFeatureKey,
@@ -32,7 +34,8 @@ export const SUBSCRIPTION_UPDATED_EVENT = "homebudget:subscription-updated";
 export const FEATURE_USAGE_EVENT = "budgetflows:feature-usage";
 
 /**
- * Phase 2 Policy: Enforce plan entitlements, trial expiration, and OCR/AI monthly limits before execution.
+ * Enforce plan entitlements, trial expiration, and OCR/AI monthly limits before execution.
+ * Verified ADMIN accounts in normal mode resolve to ADMIN_UNRESTRICTED.
  */
 export const ENFORCE_SUBSCRIPTION_LIMITS = true;
 export const PHASE_1_ENFORCE_LIMITS = ENFORCE_SUBSCRIPTION_LIMITS;
@@ -65,27 +68,37 @@ const ALL_BASIC_FEATURES: Record<
   statistics: true,
 };
 
+const ALL_FEATURES_ENABLED: Record<SubscriptionFeatureKey, boolean> = {
+  ...ALL_BASIC_FEATURES,
+  homeInventory: true,
+  addFromExpense: true,
+  archiveImport: true,
+  googleDriveBackup: true,
+  googleDriveRestore: true,
+  ocrReceiptScanning: true,
+  aiChat: true,
+  aiAnalysis: true,
+  monthlyReview: true,
+  inventoryAi: true,
+  futureAiFeatures: true,
+};
+
 export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
   TRIAL: {
     plan: "TRIAL",
+    effectiveEntitlement: "TRIAL",
+    isAdminUnrestricted: false,
     ocrLimit: 10,
     aiLimit: 25,
     periodKind: "trial_7_days",
     features: {
-      ...ALL_BASIC_FEATURES,
-      homeInventory: false,
-      addFromExpense: false,
-      archiveImport: false,
-      ocrReceiptScanning: true,
-      aiChat: true,
-      aiAnalysis: true,
-      monthlyReview: true,
-      inventoryAi: false,
-      futureAiFeatures: true,
+      ...ALL_FEATURES_ENABLED,
     },
   },
   BASIC: {
     plan: "BASIC",
+    effectiveEntitlement: "BASIC",
+    isAdminUnrestricted: false,
     ocrLimit: 0,
     aiLimit: 0,
     periodKind: "monthly",
@@ -94,6 +107,8 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
       homeInventory: false,
       addFromExpense: false,
       archiveImport: false,
+      googleDriveBackup: false,
+      googleDriveRestore: false,
       ocrReceiptScanning: false,
       aiChat: false,
       aiAnalysis: false,
@@ -104,6 +119,8 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
   },
   PLUS: {
     plan: "PLUS",
+    effectiveEntitlement: "PLUS",
+    isAdminUnrestricted: false,
     ocrLimit: 15,
     aiLimit: 50,
     periodKind: "monthly",
@@ -112,6 +129,8 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
       homeInventory: false,
       addFromExpense: false,
       archiveImport: false,
+      googleDriveBackup: false,
+      googleDriveRestore: false,
       ocrReceiptScanning: true,
       aiChat: true,
       aiAnalysis: true,
@@ -122,21 +141,26 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
   },
   PREMIUM: {
     plan: "PREMIUM",
+    effectiveEntitlement: "PREMIUM",
+    isAdminUnrestricted: false,
     ocrLimit: 100,
     aiLimit: 250,
     periodKind: "monthly",
     features: {
-      ...ALL_BASIC_FEATURES,
-      homeInventory: true,
-      addFromExpense: true,
-      archiveImport: true,
-      ocrReceiptScanning: true,
-      aiChat: true,
-      aiAnalysis: true,
-      monthlyReview: true,
-      inventoryAi: true,
-      futureAiFeatures: true,
+      ...ALL_FEATURES_ENABLED,
     },
+  },
+};
+
+export const ADMIN_UNRESTRICTED_ENTITLEMENTS: PlanEntitlements = {
+  plan: "PREMIUM",
+  effectiveEntitlement: "ADMIN_UNRESTRICTED",
+  isAdminUnrestricted: true,
+  ocrLimit: Number.POSITIVE_INFINITY,
+  aiLimit: Number.POSITIVE_INFINITY,
+  periodKind: "unlimited",
+  features: {
+    ...ALL_FEATURES_ENABLED,
   },
 };
 
@@ -144,9 +168,84 @@ let dynamicLimitOverrides: Partial<
   Record<UserPlan, { ocrLimit: number; aiLimit: number }>
 > = {};
 
-export function getEffectivePlanEntitlements(plan: UserPlan): PlanEntitlements {
-  const base = PLAN_DEFINITIONS[plan] || PLAN_DEFINITIONS.BASIC;
-  const override = dynamicLimitOverrides[plan];
+/**
+ * Authoritative in-memory authenticated session state populated strictly from SupabaseAuthContext.
+ * Never persisted as an admin trust flag in localStorage and never overridden by stale cross-UID caches.
+ */
+interface AuthenticatedEntitlementSession {
+  supabaseUid: string;
+  role: UserRole;
+  effectivePlanState: EffectivePlanState;
+  usageStats: SupabaseUsageStatsRow | null;
+  record: SubscriptionRecord;
+  isLoading: boolean;
+  error: string | null;
+  simulatedPlan: UserPlan | null;
+  mirrorUids: string[];
+}
+
+let authenticatedEntitlementSession: AuthenticatedEntitlementSession | null = null;
+
+export function resolveEffectiveEntitlement(params: {
+  role?: UserRole | string | null;
+  effectivePlan?: UserPlan | string | null;
+  simulatedPlan?: UserPlan | null;
+}): {
+  role: UserRole;
+  effectivePlan: UserPlan;
+  effectiveEntitlement: EffectiveEntitlement;
+  isAdminUnrestricted: boolean;
+  isSimulated: boolean;
+  simulatedPlan: UserPlan | null;
+} {
+  const role: UserRole =
+    String(params.role || "").trim().toUpperCase() === "ADMIN" ? "ADMIN" : "USER";
+  const normalizedBasePlan = normalizePlanValue(params.effectivePlan);
+
+  if (role === "ADMIN") {
+    if (params.simulatedPlan) {
+      const normalizedSim = normalizePlanValue(params.simulatedPlan);
+      return {
+        role: "ADMIN",
+        effectivePlan: normalizedSim,
+        effectiveEntitlement: normalizedSim,
+        isAdminUnrestricted: false,
+        isSimulated: true,
+        simulatedPlan: normalizedSim,
+      };
+    }
+
+    return {
+      role: "ADMIN",
+      effectivePlan: normalizedBasePlan,
+      effectiveEntitlement: "ADMIN_UNRESTRICTED",
+      isAdminUnrestricted: true,
+      isSimulated: false,
+      simulatedPlan: null,
+    };
+  }
+
+  return {
+    role: "USER",
+    effectivePlan: normalizedBasePlan,
+    effectiveEntitlement: normalizedBasePlan,
+    isAdminUnrestricted: false,
+    isSimulated: false,
+    simulatedPlan: null,
+  };
+}
+
+export function getEffectivePlanEntitlements(
+  planOrEntitlement: EffectiveEntitlement
+): PlanEntitlements {
+  if (planOrEntitlement === "ADMIN_UNRESTRICTED") {
+    return {
+      ...ADMIN_UNRESTRICTED_ENTITLEMENTS,
+      features: { ...ADMIN_UNRESTRICTED_ENTITLEMENTS.features },
+    };
+  }
+  const base = PLAN_DEFINITIONS[planOrEntitlement] || PLAN_DEFINITIONS.BASIC;
+  const override = dynamicLimitOverrides[planOrEntitlement];
   if (!override) return base;
   return {
     ...base,
@@ -155,11 +254,109 @@ export function getEffectivePlanEntitlements(plan: UserPlan): PlanEntitlements {
   };
 }
 
+export function clearAuthenticatedEntitlementSession(): void {
+  const prevUid = authenticatedEntitlementSession?.supabaseUid;
+  authenticatedEntitlementSession = null;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(SUBSCRIPTION_UPDATED_EVENT, {
+        detail: { uid: prevUid || "guest", cleared: true },
+      })
+    );
+  }
+}
+
+export function getAdminSubscriptionSimulationState(): {
+  isAdmin: boolean;
+  isSimulated: boolean;
+  simulatedPlan: UserPlan | null;
+  effectiveEntitlement: EffectiveEntitlement;
+} {
+  if (!authenticatedEntitlementSession || authenticatedEntitlementSession.role !== "ADMIN") {
+    return {
+      isAdmin: false,
+      isSimulated: false,
+      simulatedPlan: null,
+      effectiveEntitlement: "BASIC",
+    };
+  }
+  const resolved = resolveEffectiveEntitlement({
+    role: authenticatedEntitlementSession.role,
+    effectivePlan: authenticatedEntitlementSession.effectivePlanState.effectivePlan,
+    simulatedPlan: authenticatedEntitlementSession.simulatedPlan,
+  });
+  return {
+    isAdmin: true,
+    isSimulated: resolved.isSimulated,
+    simulatedPlan: resolved.simulatedPlan,
+    effectiveEntitlement: resolved.effectiveEntitlement,
+  };
+}
+
+export function setAdminSubscriptionSimulation(
+  plan: UserPlan | null,
+  isVerifiedAdmin: boolean = false
+): { active: boolean; simulatedPlan: UserPlan | null; effectiveEntitlement: EffectiveEntitlement } {
+  if (!isVerifiedAdmin || !authenticatedEntitlementSession || authenticatedEntitlementSession.role !== "ADMIN") {
+    if (authenticatedEntitlementSession) {
+      authenticatedEntitlementSession.simulatedPlan = null;
+    }
+    return {
+      active: false,
+      simulatedPlan: null,
+      effectiveEntitlement: authenticatedEntitlementSession
+        ? authenticatedEntitlementSession.effectivePlanState.effectivePlan
+        : "BASIC",
+    };
+  }
+
+  authenticatedEntitlementSession = {
+    ...authenticatedEntitlementSession,
+    simulatedPlan: plan ? normalizePlanValue(plan) : null,
+  };
+
+  dispatchSubscriptionUpdated(
+    authenticatedEntitlementSession.supabaseUid,
+    authenticatedEntitlementSession.record
+  );
+
+  const resolved = resolveEffectiveEntitlement({
+    role: "ADMIN",
+    effectivePlan: authenticatedEntitlementSession.effectivePlanState.effectivePlan,
+    simulatedPlan: authenticatedEntitlementSession.simulatedPlan,
+  });
+
+  return {
+    active: resolved.isSimulated,
+    simulatedPlan: resolved.simulatedPlan,
+    effectiveEntitlement: resolved.effectiveEntitlement,
+  };
+}
+
+export function exitAdminSubscriptionSimulation(isVerifiedAdmin: boolean = true): void {
+  if (!authenticatedEntitlementSession) return;
+  if (isVerifiedAdmin && authenticatedEntitlementSession.role === "ADMIN") {
+    authenticatedEntitlementSession = {
+      ...authenticatedEntitlementSession,
+      simulatedPlan: null,
+    };
+    dispatchSubscriptionUpdated(
+      authenticatedEntitlementSession.supabaseUid,
+      authenticatedEntitlementSession.record
+    );
+  }
+}
+
 export function syncSupabaseSubscriptionSnapshot(params: {
   uid?: string;
+  role?: UserRole;
   effectivePlanState: EffectivePlanState;
   usageStats: SupabaseUsageStatsRow | null;
   limitsMap?: Record<UserPlan, SupabaseSubscriptionLimitRow> | null;
+  isLoading?: boolean;
+  error?: string | null;
+  simulatedPlan?: UserPlan | null;
+  mirrorUids?: string[];
 }): SubscriptionRecord {
   if (params.limitsMap) {
     const nextOverrides: Partial<
@@ -223,18 +420,80 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     updated_at: nowIso,
   };
 
-  const hasDiff =
-    !existing ||
-    existing.user_plan !== nextRecord.user_plan ||
-    existing.ocr_used !== nextRecord.ocr_used ||
-    existing.ai_requests_used !== nextRecord.ai_requests_used ||
-    Boolean(existing.trial_used) !== Boolean(nextRecord.trial_used) ||
-    existing.trial_start_date !== nextRecord.trial_start_date ||
-    existing.trial_end_date !== nextRecord.trial_end_date ||
-    existing.usage_reset_date !== nextRecord.usage_reset_date;
+  const verifiedRole: UserRole =
+    params.role === "ADMIN" || params.effectivePlanState.role === "ADMIN"
+      ? "ADMIN"
+      : "USER";
 
-  if (hasDiff) {
-    userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
+  const candidateMirrors = new Set<string>([targetUid]);
+  const currentActiveUid = userStorage.getActiveUid();
+  if (currentActiveUid && currentActiveUid !== "guest") {
+    candidateMirrors.add(sanitizeUid(currentActiveUid));
+  }
+  if (Array.isArray(params.mirrorUids)) {
+    params.mirrorUids.forEach((m) => {
+      if (m && m !== "guest") candidateMirrors.add(sanitizeUid(m));
+    });
+  }
+
+  const normalizedSimPlan =
+    verifiedRole === "ADMIN" && params.simulatedPlan
+      ? normalizePlanValue(params.simulatedPlan)
+      : verifiedRole === "ADMIN" && params.simulatedPlan === null
+      ? null
+      : verifiedRole === "ADMIN" && authenticatedEntitlementSession?.supabaseUid === targetUid
+      ? authenticatedEntitlementSession.simulatedPlan
+      : null;
+
+  const sessionChanged =
+    !authenticatedEntitlementSession ||
+    authenticatedEntitlementSession.supabaseUid !== targetUid ||
+    authenticatedEntitlementSession.role !== verifiedRole ||
+    authenticatedEntitlementSession.isLoading !== Boolean(params.isLoading) ||
+    authenticatedEntitlementSession.error !== (params.error ?? null) ||
+    authenticatedEntitlementSession.simulatedPlan !== normalizedSimPlan ||
+    authenticatedEntitlementSession.record.user_plan !== nextRecord.user_plan ||
+    authenticatedEntitlementSession.record.ocr_used !== nextRecord.ocr_used ||
+    authenticatedEntitlementSession.record.ai_requests_used !== nextRecord.ai_requests_used;
+
+  authenticatedEntitlementSession = {
+    supabaseUid: targetUid,
+    role: verifiedRole,
+    effectivePlanState: params.effectivePlanState,
+    usageStats: params.usageStats,
+    record: nextRecord,
+    isLoading: Boolean(params.isLoading),
+    error: params.error ?? null,
+    simulatedPlan: normalizedSimPlan,
+    mirrorUids: Array.from(candidateMirrors),
+  };
+
+  // Skip persisting temporary synthetic BASIC during loading or error states
+  let wroteStorage = false;
+  if (!params.isLoading && !params.error) {
+    candidateMirrors.forEach((uidToSync) => {
+      const prev = userStorage.getJSON<Partial<SubscriptionRecord> | null>(
+        STORAGE_BASE_SUBSCRIPTION,
+        null,
+        uidToSync
+      );
+      const diff =
+        !prev ||
+        prev.user_plan !== nextRecord.user_plan ||
+        prev.ocr_used !== nextRecord.ocr_used ||
+        prev.ai_requests_used !== nextRecord.ai_requests_used ||
+        Boolean(prev.trial_used) !== Boolean(nextRecord.trial_used) ||
+        prev.trial_start_date !== nextRecord.trial_start_date ||
+        prev.trial_end_date !== nextRecord.trial_end_date ||
+        prev.usage_reset_date !== nextRecord.usage_reset_date;
+      if (diff) {
+        userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, uidToSync);
+        wroteStorage = true;
+      }
+    });
+  }
+
+  if (wroteStorage || sessionChanged) {
     dispatchSubscriptionUpdated(targetUid, nextRecord);
   }
 
@@ -345,6 +604,20 @@ function formatMonthKey(date: Date): string {
 
 function resolveTargetUid(specificUid?: string): string {
   return sanitizeUid(specificUid || userStorage.getActiveUid());
+}
+
+function doesUidUseAuthSession(specificUid?: string): boolean {
+  if (!authenticatedEntitlementSession) return false;
+  if (!specificUid) return true;
+  const sanitized = sanitizeUid(specificUid);
+  if (
+    sanitized === authenticatedEntitlementSession.supabaseUid ||
+    authenticatedEntitlementSession.mirrorUids.includes(sanitized)
+  ) {
+    return true;
+  }
+  const active = sanitizeUid(userStorage.getActiveUid());
+  return sanitized === active;
 }
 
 function dispatchSubscriptionUpdated(uid: string, record: SubscriptionRecord): void {
@@ -612,6 +885,74 @@ export function getSubscriptionSnapshot(
   specificUid?: string,
   now: Date = new Date()
 ): SubscriptionSnapshot {
+  if (doesUidUseAuthSession(specificUid) && authenticatedEntitlementSession) {
+    const authSess = authenticatedEntitlementSession;
+    const baseRecord: SubscriptionRecord = authSess.record;
+    const resolved = resolveEffectiveEntitlement({
+      role: authSess.role,
+      effectivePlan: baseRecord.user_plan,
+      simulatedPlan: authSess.simulatedPlan,
+    });
+
+    const record: SubscriptionRecord = resolved.isSimulated
+      ? {
+          ...baseRecord,
+          user_plan: resolved.effectivePlan,
+        }
+      : baseRecord;
+
+    const entitlements = getEffectivePlanEntitlements(resolved.effectiveEntitlement);
+    const trialDaysRemaining = resolved.isSimulated
+      ? resolved.effectivePlan === "TRIAL"
+        ? TRIAL_DURATION_DAYS
+        : 0
+      : authSess.effectivePlanState.trialDaysRemaining;
+    const trialUsed = resolved.isSimulated
+      ? resolved.effectivePlan === "TRIAL"
+      : authSess.effectivePlanState.trialUsed;
+    const isTrialActive = resolved.isSimulated
+      ? resolved.effectivePlan === "TRIAL"
+      : authSess.effectivePlanState.isTrialActive;
+    const isTrialExpired = resolved.isSimulated
+      ? false
+      : authSess.effectivePlanState.isTrialExpired;
+    const canStartTrial = resolved.isSimulated
+      ? resolved.effectivePlan === "BASIC"
+      : resolved.isAdminUnrestricted
+      ? false
+      : authSess.effectivePlanState.canStartTrial;
+
+    const isUnlimited = resolved.isAdminUnrestricted;
+    const ocrRemaining = isUnlimited
+      ? Number.POSITIVE_INFINITY
+      : Math.max(0, entitlements.ocrLimit - record.ocr_used);
+    const aiRemaining = isUnlimited
+      ? Number.POSITIVE_INFINITY
+      : Math.max(0, entitlements.aiLimit - record.ai_requests_used);
+
+    return {
+      record,
+      entitlements,
+      role: resolved.role,
+      effectiveEntitlement: resolved.effectiveEntitlement,
+      isAdminUnrestricted: resolved.isAdminUnrestricted,
+      isUnlimited,
+      isSimulated: resolved.isSimulated,
+      simulatedPlan: resolved.simulatedPlan,
+      isEntitlementLoading: resolved.isAdminUnrestricted ? false : authSess.isLoading,
+      entitlementError: resolved.isAdminUnrestricted ? null : authSess.error,
+      trialDaysRemaining,
+      trialUsed,
+      canStartTrial,
+      isTrialActive,
+      isTrialExpired,
+      ocrLimit: entitlements.ocrLimit,
+      aiLimit: entitlements.aiLimit,
+      ocrRemaining,
+      aiRemaining,
+    };
+  }
+
   const record = ensureAndSyncSubscription(specificUid, now);
   const entitlements = getEffectivePlanEntitlements(record.user_plan);
   const trialDaysRemaining = getTrialDaysRemaining(record, now);
@@ -632,6 +973,14 @@ export function getSubscriptionSnapshot(
   return {
     record,
     entitlements,
+    role: "USER",
+    effectiveEntitlement: record.user_plan,
+    isAdminUnrestricted: false,
+    isUnlimited: false,
+    isSimulated: false,
+    simulatedPlan: null,
+    isEntitlementLoading: false,
+    entitlementError: null,
     trialDaysRemaining,
     trialUsed,
     canStartTrial,
@@ -651,7 +1000,9 @@ export function canUseFeature(
   enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
 ): boolean {
   const snapshot = getSubscriptionSnapshot(specificUid, now);
+  if (snapshot.isAdminUnrestricted) return true;
   if (!enforceLimits) return true;
+  if (snapshot.isEntitlementLoading || snapshot.entitlementError) return false;
   return Boolean(snapshot.entitlements.features[feature]);
 }
 
@@ -679,12 +1030,56 @@ export function checkOcrAccess(
   enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
 ): FeatureAccessCheckResult {
   const snapshot = getSubscriptionSnapshot(specificUid, now);
-  const { record, entitlements } = snapshot;
+  const { record, entitlements, effectiveEntitlement, isAdminUnrestricted } = snapshot;
+
+  if (isAdminUnrestricted) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      effectiveEntitlement: "ADMIN_UNRESTRICTED",
+      isAdminUnrestricted: true,
+      used: record.ocr_used,
+      limit: Number.POSITIVE_INFINITY,
+      remaining: Number.POSITIVE_INFINITY,
+    };
+  }
+
+  if (snapshot.isEntitlementLoading) {
+    return {
+      allowed: false,
+      reason: "entitlement_loading",
+      messageKey: "subscription.loadingEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      isLoading: true,
+      used: record.ocr_used,
+      limit: entitlements.ocrLimit,
+      remaining: 0,
+    };
+  }
+
+  if (snapshot.entitlementError) {
+    return {
+      allowed: false,
+      reason: "entitlement_error",
+      messageKey: "subscription.errorEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      error: snapshot.entitlementError,
+      used: record.ocr_used,
+      limit: entitlements.ocrLimit,
+      remaining: 0,
+    };
+  }
 
   if (!enforceLimits) {
     return {
       allowed: true,
       plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
       used: record.ocr_used,
       limit: entitlements.ocrLimit,
       remaining: Math.max(0, entitlements.ocrLimit - record.ocr_used),
@@ -697,6 +1092,8 @@ export function checkOcrAccess(
       reason: "plan_restricted",
       messageKey: "subscription.errors.ocrRequiresPlus",
       plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
       used: record.ocr_used,
       limit: entitlements.ocrLimit,
       remaining: 0,
@@ -709,6 +1106,8 @@ export function checkOcrAccess(
       reason: "limit_reached",
       messageKey: "subscription.errors.monthlyLimitReached",
       plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
       used: record.ocr_used,
       limit: entitlements.ocrLimit,
       remaining: 0,
@@ -718,6 +1117,8 @@ export function checkOcrAccess(
   return {
     allowed: true,
     plan: record.user_plan,
+    effectiveEntitlement,
+    isAdminUnrestricted: false,
     used: record.ocr_used,
     limit: entitlements.ocrLimit,
     remaining: Math.max(0, entitlements.ocrLimit - record.ocr_used),
@@ -731,13 +1132,57 @@ export function checkAiAccess(
   enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
 ): FeatureAccessCheckResult {
   const snapshot = getSubscriptionSnapshot(specificUid, now);
-  const { record, entitlements } = snapshot;
+  const { record, entitlements, effectiveEntitlement, isAdminUnrestricted } = snapshot;
   const entitlementKey = mapAiFeatureToEntitlement(feature);
+
+  if (isAdminUnrestricted) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      effectiveEntitlement: "ADMIN_UNRESTRICTED",
+      isAdminUnrestricted: true,
+      used: record.ai_requests_used,
+      limit: Number.POSITIVE_INFINITY,
+      remaining: Number.POSITIVE_INFINITY,
+    };
+  }
+
+  if (snapshot.isEntitlementLoading) {
+    return {
+      allowed: false,
+      reason: "entitlement_loading",
+      messageKey: "subscription.loadingEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      isLoading: true,
+      used: record.ai_requests_used,
+      limit: entitlements.aiLimit,
+      remaining: 0,
+    };
+  }
+
+  if (snapshot.entitlementError) {
+    return {
+      allowed: false,
+      reason: "entitlement_error",
+      messageKey: "subscription.errorEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      error: snapshot.entitlementError,
+      used: record.ai_requests_used,
+      limit: entitlements.aiLimit,
+      remaining: 0,
+    };
+  }
 
   if (!enforceLimits) {
     return {
       allowed: true,
       plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
       used: record.ai_requests_used,
       limit: entitlements.aiLimit,
       remaining: Math.max(0, entitlements.aiLimit - record.ai_requests_used),
@@ -753,6 +1198,8 @@ export function checkAiAccess(
           ? "subscription.errors.inventoryRequiresPremium"
           : "subscription.errors.aiRequiresPlus",
       plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
       used: record.ai_requests_used,
       limit: entitlements.aiLimit,
       remaining: 0,
@@ -765,6 +1212,8 @@ export function checkAiAccess(
       reason: "limit_reached",
       messageKey: "subscription.errors.monthlyLimitReached",
       plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
       used: record.ai_requests_used,
       limit: entitlements.aiLimit,
       remaining: 0,
@@ -774,6 +1223,8 @@ export function checkAiAccess(
   return {
     allowed: true,
     plan: record.user_plan,
+    effectiveEntitlement,
+    isAdminUnrestricted: false,
     used: record.ai_requests_used,
     limit: entitlements.aiLimit,
     remaining: Math.max(0, entitlements.aiLimit - record.ai_requests_used),
@@ -786,12 +1237,56 @@ export function checkHomeInventoryAccess(
   enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
 ): FeatureAccessCheckResult {
   const snapshot = getSubscriptionSnapshot(specificUid, now);
-  const { record, entitlements } = snapshot;
+  const { record, entitlements, effectiveEntitlement, isAdminUnrestricted } = snapshot;
+
+  if (isAdminUnrestricted) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      effectiveEntitlement: "ADMIN_UNRESTRICTED",
+      isAdminUnrestricted: true,
+      used: 0,
+      limit: Number.POSITIVE_INFINITY,
+      remaining: Number.POSITIVE_INFINITY,
+    };
+  }
+
+  if (snapshot.isEntitlementLoading) {
+    return {
+      allowed: false,
+      reason: "entitlement_loading",
+      messageKey: "subscription.loadingEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      isLoading: true,
+      used: 0,
+      limit: 0,
+      remaining: 0,
+    };
+  }
+
+  if (snapshot.entitlementError) {
+    return {
+      allowed: false,
+      reason: "entitlement_error",
+      messageKey: "subscription.errorEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      error: snapshot.entitlementError,
+      used: 0,
+      limit: 0,
+      remaining: 0,
+    };
+  }
 
   if (!enforceLimits || entitlements.features.homeInventory) {
     return {
       allowed: true,
       plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
       used: 0,
       limit: 0,
       remaining: 0,
@@ -803,6 +1298,8 @@ export function checkHomeInventoryAccess(
     reason: "plan_restricted",
     messageKey: "subscription.errors.inventoryRequiresPremium",
     plan: record.user_plan,
+    effectiveEntitlement,
+    isAdminUnrestricted: false,
     used: 0,
     limit: 0,
     remaining: 0,
@@ -815,12 +1312,56 @@ export function checkArchiveImportAccess(
   enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
 ): FeatureAccessCheckResult {
   const snapshot = getSubscriptionSnapshot(specificUid, now);
-  const { record, entitlements } = snapshot;
+  const { record, entitlements, effectiveEntitlement, isAdminUnrestricted } = snapshot;
+
+  if (isAdminUnrestricted) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      effectiveEntitlement: "ADMIN_UNRESTRICTED",
+      isAdminUnrestricted: true,
+      used: 0,
+      limit: Number.POSITIVE_INFINITY,
+      remaining: Number.POSITIVE_INFINITY,
+    };
+  }
+
+  if (snapshot.isEntitlementLoading) {
+    return {
+      allowed: false,
+      reason: "entitlement_loading",
+      messageKey: "subscription.loadingEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      isLoading: true,
+      used: 0,
+      limit: 0,
+      remaining: 0,
+    };
+  }
+
+  if (snapshot.entitlementError) {
+    return {
+      allowed: false,
+      reason: "entitlement_error",
+      messageKey: "subscription.errorEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      error: snapshot.entitlementError,
+      used: 0,
+      limit: 0,
+      remaining: 0,
+    };
+  }
 
   if (!enforceLimits || entitlements.features.archiveImport) {
     return {
       allowed: true,
       plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
       used: 0,
       limit: 0,
       remaining: 0,
@@ -832,10 +1373,140 @@ export function checkArchiveImportAccess(
     reason: "plan_restricted",
     messageKey: "subscription.errors.archiveImportRequiresPremium",
     plan: record.user_plan,
+    effectiveEntitlement,
+    isAdminUnrestricted: false,
     used: 0,
     limit: 0,
     remaining: 0,
   };
+}
+
+export function checkGoogleDriveAccess(
+  mode: "backup" | "restore" = "backup",
+  specificUid?: string,
+  now: Date = new Date(),
+  enforceLimits: boolean = PHASE_1_ENFORCE_LIMITS
+): FeatureAccessCheckResult {
+  const snapshot = getSubscriptionSnapshot(specificUid, now);
+  const { record, entitlements, effectiveEntitlement, isAdminUnrestricted } = snapshot;
+  const featureKey =
+    mode === "restore" ? "googleDriveRestore" : "googleDriveBackup";
+
+  if (isAdminUnrestricted) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      effectiveEntitlement: "ADMIN_UNRESTRICTED",
+      isAdminUnrestricted: true,
+      used: 0,
+      limit: Number.POSITIVE_INFINITY,
+      remaining: Number.POSITIVE_INFINITY,
+    };
+  }
+
+  if (snapshot.isEntitlementLoading) {
+    return {
+      allowed: false,
+      reason: "entitlement_loading",
+      messageKey: "subscription.loadingEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      isLoading: true,
+      used: 0,
+      limit: 0,
+      remaining: 0,
+    };
+  }
+
+  if (snapshot.entitlementError) {
+    return {
+      allowed: false,
+      reason: "entitlement_error",
+      messageKey: "subscription.errorEntitlementDesc",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      error: snapshot.entitlementError,
+      used: 0,
+      limit: 0,
+      remaining: 0,
+    };
+  }
+
+  if (!enforceLimits || entitlements.features[featureKey]) {
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      used: 0,
+      limit: 0,
+      remaining: 0,
+    };
+  }
+
+  return {
+    allowed: false,
+    reason: "plan_restricted",
+    messageKey: "subscription.errors.googleDriveRequiresPremium",
+    plan: record.user_plan,
+    effectiveEntitlement,
+    isAdminUnrestricted: false,
+    used: 0,
+    limit: 0,
+    remaining: 0,
+  };
+}
+
+// Ergonomic centralized entitlement helper aliases required across UI & business logic
+export function canUseOCR(specificUid?: string, now: Date = new Date()): boolean {
+  return checkOcrAccess(specificUid, now).allowed;
+}
+
+export function canUseAIChat(specificUid?: string, now: Date = new Date()): boolean {
+  return checkAiAccess("ai_chat", specificUid, now).allowed;
+}
+
+export function canUseAIAnalysis(specificUid?: string, now: Date = new Date()): boolean {
+  return checkAiAccess("ai_analysis", specificUid, now).allowed;
+}
+
+export function canUseMonthlyReview(specificUid?: string, now: Date = new Date()): boolean {
+  return checkAiAccess("monthly_review", specificUid, now).allowed;
+}
+
+export function canUseInventoryAI(specificUid?: string, now: Date = new Date()): boolean {
+  return checkAiAccess("inventory_ai", specificUid, now).allowed;
+}
+
+export function canUseHomeInventory(specificUid?: string, now: Date = new Date()): boolean {
+  return checkHomeInventoryAccess(specificUid, now).allowed;
+}
+
+export function canAddFromExpenseToInventory(
+  specificUid?: string,
+  now: Date = new Date()
+): boolean {
+  return canUseFeature("addFromExpense", specificUid, now);
+}
+
+export function canImportArchive(specificUid?: string, now: Date = new Date()): boolean {
+  return checkArchiveImportAccess(specificUid, now).allowed;
+}
+
+export function canUseGoogleDriveBackup(
+  specificUid?: string,
+  now: Date = new Date()
+): boolean {
+  return checkGoogleDriveAccess("backup", specificUid, now).allowed;
+}
+
+export function canUseGoogleDriveRestore(
+  specificUid?: string,
+  now: Date = new Date()
+): boolean {
+  return checkGoogleDriveAccess("restore", specificUid, now).allowed;
 }
 
 function recordMonthlyUsageAnalytics(
@@ -893,9 +1564,13 @@ export function consumeOcrUsage(
   specificUid?: string,
   now: Date = new Date()
 ): FeatureAccessCheckResult & { consumed: boolean; record: SubscriptionRecord } {
-  const targetUid = resolveTargetUid(specificUid);
-  const access = checkOcrAccess(targetUid, now);
-  const current = ensureAndSyncSubscription(targetUid, now);
+  const useSession = doesUidUseAuthSession(specificUid) && authenticatedEntitlementSession;
+  const targetUid = useSession
+    ? authenticatedEntitlementSession!.supabaseUid
+    : resolveTargetUid(specificUid);
+  const access = checkOcrAccess(specificUid, now);
+  const snapshot = getSubscriptionSnapshot(specificUid, now);
+  const current = snapshot.record;
 
   if (PHASE_1_ENFORCE_LIMITS && !access.allowed) {
     return { ...access, consumed: false, record: current };
@@ -907,19 +1582,58 @@ export function consumeOcrUsage(
     updated_at: now.toISOString(),
   };
 
-  userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
+  if (useSession && authenticatedEntitlementSession) {
+    authenticatedEntitlementSession = {
+      ...authenticatedEntitlementSession,
+      record: {
+        ...authenticatedEntitlementSession.record,
+        ocr_used: nextRecord.ocr_used,
+        updated_at: nextRecord.updated_at,
+      },
+      usageStats: authenticatedEntitlementSession.usageStats
+        ? {
+            ...authenticatedEntitlementSession.usageStats,
+            ocr_used: nextRecord.ocr_used,
+          }
+        : null,
+    };
+    authenticatedEntitlementSession.mirrorUids.forEach((u) => {
+      userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, authenticatedEntitlementSession!.record, u);
+    });
+  } else {
+    userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
+  }
+
   recordMonthlyUsageAnalytics(targetUid, "ocr", "ocr_scan", now);
   dispatchSubscriptionUpdated(targetUid, nextRecord);
   dispatchFeatureUsageEvent("OCR_SCAN", {
     source: "ocr_scan",
     plan: nextRecord.user_plan,
+    effectiveEntitlement: snapshot.effectiveEntitlement,
+    isAdminUnrestricted: snapshot.isAdminUnrestricted,
   });
+
+  if (snapshot.isAdminUnrestricted) {
+    return {
+      allowed: true,
+      consumed: true,
+      plan: nextRecord.user_plan,
+      effectiveEntitlement: "ADMIN_UNRESTRICTED",
+      isAdminUnrestricted: true,
+      used: nextRecord.ocr_used,
+      limit: Number.POSITIVE_INFINITY,
+      remaining: Number.POSITIVE_INFINITY,
+      record: nextRecord,
+    };
+  }
 
   const entitlements = getEffectivePlanEntitlements(nextRecord.user_plan);
   return {
     allowed: true,
     consumed: true,
     plan: nextRecord.user_plan,
+    effectiveEntitlement: nextRecord.user_plan,
+    isAdminUnrestricted: false,
     used: nextRecord.ocr_used,
     limit: entitlements.ocrLimit,
     remaining: Math.max(0, entitlements.ocrLimit - nextRecord.ocr_used),
@@ -932,9 +1646,13 @@ export function consumeAiUsage(
   specificUid?: string,
   now: Date = new Date()
 ): FeatureAccessCheckResult & { consumed: boolean; record: SubscriptionRecord } {
-  const targetUid = resolveTargetUid(specificUid);
-  const access = checkAiAccess(feature, targetUid, now);
-  const current = ensureAndSyncSubscription(targetUid, now);
+  const useSession = doesUidUseAuthSession(specificUid) && authenticatedEntitlementSession;
+  const targetUid = useSession
+    ? authenticatedEntitlementSession!.supabaseUid
+    : resolveTargetUid(specificUid);
+  const access = checkAiAccess(feature, specificUid, now);
+  const snapshot = getSubscriptionSnapshot(specificUid, now);
+  const current = snapshot.record;
 
   if (PHASE_1_ENFORCE_LIMITS && !access.allowed) {
     return { ...access, consumed: false, record: current };
@@ -946,19 +1664,58 @@ export function consumeAiUsage(
     updated_at: now.toISOString(),
   };
 
-  userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
+  if (useSession && authenticatedEntitlementSession) {
+    authenticatedEntitlementSession = {
+      ...authenticatedEntitlementSession,
+      record: {
+        ...authenticatedEntitlementSession.record,
+        ai_requests_used: nextRecord.ai_requests_used,
+        updated_at: nextRecord.updated_at,
+      },
+      usageStats: authenticatedEntitlementSession.usageStats
+        ? {
+            ...authenticatedEntitlementSession.usageStats,
+            ai_requests_used: nextRecord.ai_requests_used,
+          }
+        : null,
+    };
+    authenticatedEntitlementSession.mirrorUids.forEach((u) => {
+      userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, authenticatedEntitlementSession!.record, u);
+    });
+  } else {
+    userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
+  }
+
   recordMonthlyUsageAnalytics(targetUid, "ai", feature, now);
   dispatchSubscriptionUpdated(targetUid, nextRecord);
   dispatchFeatureUsageEvent(mapAiCategoryToUsageFeatureName(feature), {
     category: feature,
     plan: nextRecord.user_plan,
+    effectiveEntitlement: snapshot.effectiveEntitlement,
+    isAdminUnrestricted: snapshot.isAdminUnrestricted,
   });
+
+  if (snapshot.isAdminUnrestricted) {
+    return {
+      allowed: true,
+      consumed: true,
+      plan: nextRecord.user_plan,
+      effectiveEntitlement: "ADMIN_UNRESTRICTED",
+      isAdminUnrestricted: true,
+      used: nextRecord.ai_requests_used,
+      limit: Number.POSITIVE_INFINITY,
+      remaining: Number.POSITIVE_INFINITY,
+      record: nextRecord,
+    };
+  }
 
   const entitlements = getEffectivePlanEntitlements(nextRecord.user_plan);
   return {
     allowed: true,
     consumed: true,
     plan: nextRecord.user_plan,
+    effectiveEntitlement: nextRecord.user_plan,
+    isAdminUnrestricted: false,
     used: nextRecord.ai_requests_used,
     limit: entitlements.aiLimit,
     remaining: Math.max(0, entitlements.aiLimit - nextRecord.ai_requests_used),

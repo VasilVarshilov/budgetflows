@@ -8,9 +8,14 @@ import React, {
   useState,
 } from "react";
 import type { Session, SupabaseClient, User } from "@supabase/supabase-js";
-import type { UserPlan } from "@/types/subscription";
+import type { EffectiveEntitlement, UserPlan } from "@/types/subscription";
 import { resolveUserRole, type UserRole } from "@shared/adminAccess";
-import { syncSupabaseSubscriptionSnapshot } from "./subscriptionStorage";
+import {
+  clearAuthenticatedEntitlementSession,
+  exitAdminSubscriptionSimulation,
+  setAdminSubscriptionSimulation,
+  syncSupabaseSubscriptionSnapshot,
+} from "./subscriptionStorage";
 import type {
   EffectivePlanState,
   FeatureUsageName,
@@ -28,7 +33,7 @@ import {
   activateTrialForUser,
   computeEffectivePlanState,
   DEFAULT_SUPABASE_LIMITS,
-  ensureProfileAndTrialForUser,
+  ensureProfileAndTrialOutcome,
   ensureUsageStatsForUser,
   loadSubscriptionLimits,
   loadUserUpgradeRequests,
@@ -80,6 +85,7 @@ interface SupabaseAuthContextValue {
   isConfigured: boolean;
   isLoading: boolean;
   isProfileLoading: boolean;
+  profileError: string | null;
   isAuthModalOpen: boolean;
   authModalInitialTab: "login" | "register" | "forgot";
   isPasswordRecoveryOpen: boolean;
@@ -94,6 +100,12 @@ interface SupabaseAuthContextValue {
   profile: SupabaseProfileRow | null;
   userRole: UserRole;
   isAdmin: boolean;
+  effectiveEntitlement: EffectiveEntitlement;
+  isAdminUnrestricted: boolean;
+  simulatedPlan: UserPlan | null;
+  isSimulationActive: boolean;
+  startPlanSimulation: (plan: UserPlan) => void;
+  exitPlanSimulation: () => void;
   usageStats: SupabaseUsageStatsRow | null;
   limitsMap: Record<UserPlan, SupabaseSubscriptionLimitRow>;
   effectivePlanState: EffectivePlanState;
@@ -131,10 +143,13 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isConfigured, setIsConfigured] = useState<boolean>(() => isSupabaseConfigured());
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isProfileLoading, setIsProfileLoading] = useState<boolean>(false);
+  const [profileError, setProfileError] = useState<string | null>(null);
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [providerToken, setProviderToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<SupabaseProfileRow | null>(null);
+  const [simulatedPlan, setSimulatedPlan] = useState<UserPlan | null>(null);
+  const [accountMirrorTick, setAccountMirrorTick] = useState<number>(0);
   const [usageStats, setUsageStats] = useState<SupabaseUsageStatsRow | null>(null);
   const [limitsMap, setLimitsMap] = useState<
     Record<UserPlan, SupabaseSubscriptionLimitRow>
@@ -160,8 +175,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     ) => {
       if (!activeUser) {
         setProfile(null);
+        setProfileError(null);
+        setSimulatedPlan(null);
         setUsageStats(null);
         setUpgradeRequests([]);
+        clearAuthenticatedEntitlementSession();
         try {
           const loadedLimits = await loadSubscriptionLimits(activeClient);
           setLimitsMap(loadedLimits);
@@ -178,6 +196,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const task = (async () => {
         setIsProfileLoading(true);
+        setProfileError(null);
         try {
           let pendingName = preferredDisplayName;
           if (!pendingName && typeof window !== "undefined") {
@@ -188,9 +207,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
             }
           }
 
-          const [ensuredProfile, ensuredStats, loadedLimits, loadedRequests] =
+          const [profileOutcome, ensuredStats, loadedLimits, loadedRequests] =
             await Promise.all([
-              ensureProfileAndTrialForUser(
+              ensureProfileAndTrialOutcome(
                 activeClient,
                 activeUser,
                 pendingName,
@@ -212,7 +231,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
           if (userRef.current?.id !== activeUser.id) return;
 
-          setProfile(ensuredProfile);
+          setProfile(profileOutcome.profile);
+          setProfileError(profileOutcome.error);
           setUsageStats(ensuredStats);
           setLimitsMap(loadedLimits);
           setUpgradeRequests(loadedRequests);
@@ -295,6 +315,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         if (nextUser && event === "SIGNED_IN") {
           setIsAuthModalOpen(false);
         } else if (!nextUser && event === "SIGNED_OUT" && typeof window !== "undefined") {
+          setSimulatedPlan(null);
+          setProfileError(null);
+          clearAuthenticatedEntitlementSession();
           try {
             window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
           } catch {
@@ -438,9 +461,15 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       }
     };
 
+    const handleAccountChanged = () => {
+      setAccountMirrorTick((t) => t + 1);
+    };
+
     window.addEventListener(FEATURE_USAGE_EVENT, handleFeatureUsage);
+    window.addEventListener("budgetflows:account-changed", handleAccountChanged);
     return () => {
       window.removeEventListener(FEATURE_USAGE_EVENT, handleFeatureUsage);
+      window.removeEventListener("budgetflows:account-changed", handleAccountChanged);
     };
   }, []);
 
@@ -637,11 +666,14 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     setUser(null);
     setProviderToken(null);
     setProfile(null);
+    setProfileError(null);
+    setSimulatedPlan(null);
     setUsageStats(null);
     setUpgradeRequests([]);
     setIsProfileLoading(false);
     setIsAuthModalOpen(false);
     setIsPasswordRecoveryOpen(false);
+    clearAuthenticatedEntitlementSession();
     if (typeof window !== "undefined") {
       try {
         window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
@@ -735,20 +767,32 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
     if (userRef.current?.id === activeUser.id) {
       setProfile(res.profile);
+      setProfileError(null);
       if (res.usageStats) {
         setUsageStats(res.usageStats);
       }
-      const nextPlanState = computeEffectivePlanState(res.profile);
+      const nextRole = resolveUserRole({
+        role: res.profile.role,
+        email: activeUser.email || res.profile.email,
+      });
+      const nextPlanState = computeEffectivePlanState(res.profile, new Date(), {
+        role: nextRole,
+        email: activeUser.email || res.profile.email,
+      });
       syncSupabaseSubscriptionSnapshot({
         uid: activeUser.id,
+        role: nextRole,
         effectivePlanState: nextPlanState,
         usageStats: res.usageStats || usageStats,
         limitsMap: limitsMap || normalizeSubscriptionLimitsRows(null),
+        isLoading: false,
+        error: null,
+        simulatedPlan: nextRole === "ADMIN" ? simulatedPlan : null,
       });
     }
 
     return { success: true };
-  }, [limitsMap, usageStats]);
+  }, [limitsMap, simulatedPlan, usageStats]);
 
   const trackFeatureUsage = useCallback(
     async (
@@ -782,25 +826,6 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     setIsPasswordRecoveryOpen(false);
   }, []);
 
-  const effectivePlanState = useMemo(() => {
-    if (!user) {
-      return computeEffectivePlanState(null);
-    }
-    if (profile) {
-      return computeEffectivePlanState(profile);
-    }
-    return computeEffectivePlanState({
-      id: user.id,
-      display_name: user.user_metadata?.display_name || user.email || null,
-      email: user.email || null,
-      plan: "BASIC",
-      subscription_status: "ACTIVE",
-      trial_used: false,
-      trial_start: null,
-      trial_end: null,
-    });
-  }, [user, profile]);
-
   const mergedLimitsMap = useMemo(
     () => limitsMap || normalizeSubscriptionLimitsRows(null),
     [limitsMap]
@@ -823,16 +848,79 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const isAdmin = userRole === "ADMIN";
 
-  // Keep subscriptionStorage + SubscriptionProvider synchronized with authoritative Supabase plan, limits, and usage
+  const effectivePlanState = useMemo(() => {
+    if (!user) {
+      return computeEffectivePlanState(null);
+    }
+    if (profile) {
+      return computeEffectivePlanState(profile, new Date(), {
+        role: userRole,
+        email: user.email || profile.email,
+      });
+    }
+    return computeEffectivePlanState(null, new Date(), {
+      role: userRole,
+      email: user.email,
+    });
+  }, [user, profile, userRole]);
+
+  const isSimulationActive = isAdmin && simulatedPlan !== null;
+  const activeSimulatedPlan = isAdmin ? simulatedPlan : null;
+
+  const effectiveEntitlement: EffectiveEntitlement = useMemo(() => {
+    if (!user) return "BASIC";
+    if (isAdmin) {
+      return activeSimulatedPlan ?? "ADMIN_UNRESTRICTED";
+    }
+    return effectivePlanState.effectivePlan;
+  }, [user, isAdmin, activeSimulatedPlan, effectivePlanState.effectivePlan]);
+
+  const isAdminUnrestricted = Boolean(user && isAdmin && !activeSimulatedPlan);
+
+  const startPlanSimulation = useCallback(
+    (plan: UserPlan) => {
+      if (!isAdmin) return;
+      setSimulatedPlan(plan);
+      setAdminSubscriptionSimulation(plan, true);
+    },
+    [isAdmin]
+  );
+
+  const exitPlanSimulation = useCallback(() => {
+    setSimulatedPlan(null);
+    exitAdminSubscriptionSimulation(true);
+  }, []);
+
+  // Keep subscriptionStorage + SubscriptionProvider synchronized with authoritative Supabase role, plan, limits, and usage
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id) {
+      clearAuthenticatedEntitlementSession();
+      return;
+    }
+    const stillFetchingInitialProfile = Boolean(user && !profile && !profileError);
     syncSupabaseSubscriptionSnapshot({
       uid: user.id,
+      role: userRole,
       effectivePlanState,
       usageStats,
       limitsMap: mergedLimitsMap,
+      isLoading: isLoading || isProfileLoading || stillFetchingInitialProfile,
+      error: !profile ? profileError : null,
+      simulatedPlan: activeSimulatedPlan,
     });
-  }, [user?.id, effectivePlanState, usageStats, mergedLimitsMap]);
+  }, [
+    user?.id,
+    userRole,
+    profile,
+    profileError,
+    isLoading,
+    isProfileLoading,
+    effectivePlanState,
+    usageStats,
+    mergedLimitsMap,
+    activeSimulatedPlan,
+    accountMirrorTick,
+  ]);
 
   const authMethod = useMemo(() => resolveSupabaseAuthMethod(user), [user]);
   const googleEmail = useMemo(() => {
@@ -847,6 +935,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         isConfigured,
         isLoading,
         isProfileLoading,
+        profileError,
         isAuthModalOpen,
         authModalInitialTab,
         isPasswordRecoveryOpen,
@@ -861,6 +950,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         profile,
         userRole,
         isAdmin,
+        effectiveEntitlement,
+        isAdminUnrestricted,
+        simulatedPlan: activeSimulatedPlan,
+        isSimulationActive,
+        startPlanSimulation,
+        exitPlanSimulation,
         usageStats,
         limitsMap: mergedLimitsMap,
         effectivePlanState,
@@ -890,6 +985,7 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     isConfigured: isSupabaseConfigured(),
     isLoading: false,
     isProfileLoading: false,
+    profileError: null,
     isAuthModalOpen: false,
     authModalInitialTab: "login",
     isPasswordRecoveryOpen: false,
@@ -904,6 +1000,12 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     profile: null,
     userRole: "USER",
     isAdmin: false,
+    effectiveEntitlement: "BASIC",
+    isAdminUnrestricted: false,
+    simulatedPlan: null,
+    isSimulationActive: false,
+    startPlanSimulation: () => {},
+    exitPlanSimulation: () => {},
     usageStats: null,
     limitsMap: {
       TRIAL: { plan: "TRIAL", ...DEFAULT_SUPABASE_LIMITS.TRIAL },

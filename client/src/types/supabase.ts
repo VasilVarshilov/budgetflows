@@ -20,6 +20,9 @@ export interface SupabaseProfileRow {
   trial_used?: boolean;
   trial_start: string | null;
   trial_end: string | null;
+  google_drive_account_identifier?: string | null;
+  google_drive_email?: string | null;
+  google_drive_connected_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -55,8 +58,11 @@ export interface FeatureUsageLogEntry {
 }
 
 export interface EffectivePlanState {
+  role: UserRole;
   storedPlan: UserPlan;
   effectivePlan: UserPlan;
+  effectiveEntitlement: UserPlan | "ADMIN_UNRESTRICTED";
+  isAdminUnrestricted: boolean;
   subscriptionStatus: SubscriptionStatus;
   trialUsed: boolean;
   canStartTrial: boolean;
@@ -66,3 +72,9 @@ export interface EffectivePlanState {
   trialStartDate: string | null;
   trialEndDate: string | null;
 }
+
+export interface ProfileEnsureOutcome {
+  profile: SupabaseProfileRow | null;
+  error: string | null;
+}
+

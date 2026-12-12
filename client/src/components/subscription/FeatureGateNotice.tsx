@@ -28,22 +28,66 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
     user: supabaseUser,
     effectivePlanState,
     startFreeTrial,
+    refreshAccountState,
   } = useSupabaseAuth();
 
   const [activatingTrial, setActivatingTrial] = useState(false);
   const [trialError, setTrialError] = useState<string | null>(null);
 
+  if (check.reason === "entitlement_loading") {
+    return (
+      <div
+        role="status"
+        className={`rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#16181d] p-4 sm:p-5 flex items-center justify-center gap-3 text-slate-600 dark:text-slate-300 text-xs sm:text-sm ${className}`}
+      >
+        <Loader2 className="w-4 h-4 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" />
+        <span>{t("subscription.loadingEntitlementDesc")}</span>
+      </div>
+    );
+  }
+
+  if (check.reason === "entitlement_error") {
+    return (
+      <div
+        role="alert"
+        className={`rounded-2xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/90 dark:bg-rose-950/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-900 dark:text-rose-200 ${className}`}
+      >
+        <div className="flex items-start gap-2.5 min-w-0">
+          <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 text-left">
+            <p className="text-xs sm:text-sm font-bold">
+              {t("subscription.errorEntitlementTitle")}
+            </p>
+            <p className="text-[11px] opacity-85 mt-0.5 break-words">
+              {check.error || t("subscription.errorEntitlementDesc")}
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => void refreshAccountState()}
+          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+        >
+          <span>{t("subscription.retryBtn")}</span>
+        </button>
+      </div>
+    );
+  }
+
   const isLimitReached = check.reason === "limit_reached";
   const isPremiumOnlyInventory =
     !isLimitReached &&
     check.messageKey === "subscription.errors.inventoryRequiresPremium";
+  const isPremiumOnlyGoogleDrive =
+    !isLimitReached &&
+    check.messageKey === "subscription.errors.googleDriveRequiresPremium";
+  const isPremiumOnlyFeature = isPremiumOnlyInventory || isPremiumOnlyGoogleDrive;
   const isAuthenticated = Boolean(supabaseUser);
   const trialUsed = isAuthenticated
     ? effectivePlanState.trialUsed
     : snapshot.trialUsed;
   const canStartTrial =
     !isLimitReached &&
-    !isPremiumOnlyInventory &&
     (isAuthenticated ? effectivePlanState.canStartTrial : snapshot.canStartTrial);
 
   const message = check.messageKey
@@ -59,12 +103,22 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
         t("subscription.premiumInventoryGate.itemInventoryInsights"),
         t("subscription.premiumInventoryGate.itemInventoryAi"),
         t("subscription.premiumInventoryGate.itemInventoryAnalytics"),
+        t("subscription.premiumInventoryGate.itemAddFromExpenses"),
+      ]
+    : isPremiumOnlyGoogleDrive
+    ? [
+        t("subscription.premiumGoogleDriveGate.itemGoogleDriveBackup"),
+        t("subscription.premiumGoogleDriveGate.itemGoogleDriveRestore"),
+        t("subscription.premiumGoogleDriveGate.itemBackupRecovery"),
+        t("subscription.premiumGoogleDriveGate.itemExtraProtection"),
       ]
     : [
         t("subscription.trialPrompt.itemOcr"),
         t("subscription.trialPrompt.itemAiChat"),
         t("subscription.trialPrompt.itemAiAnalysis"),
         t("subscription.trialPrompt.itemMonthlyReviews"),
+        t("subscription.trialPrompt.itemHomeInventory"),
+        t("subscription.trialPrompt.itemGoogleDriveBackup"),
       ];
 
   const handleStartTrial = async () => {
@@ -124,7 +178,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
               <span className="font-semibold">
                 {t(`subscription.plans.${check.plan}.name`)}
               </span>
-              {check.limit > 0 && ` · ${check.used} / ${check.limit}`}
+              {Number.isFinite(check.limit) && check.limit > 0 && ` · ${check.used} / ${check.limit}`}
             </p>
             {trialError && (
               <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-300 mt-1">
@@ -206,7 +260,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
           <Sparkles className="w-3 h-3 text-indigo-500" />
           <span>{t(`subscription.plans.${check.plan}.name`)}</span>
-          {check.limit > 0 && (
+          {Number.isFinite(check.limit) && check.limit > 0 && (
             <span className="tabular-nums">
               · {check.used} / {check.limit}
             </span>
@@ -215,6 +269,8 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
         <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
           {isPremiumOnlyInventory
             ? t("subscription.premiumInventoryGate.title")
+            : isPremiumOnlyGoogleDrive
+            ? t("subscription.premiumGoogleDriveGate.title")
             : !isLimitReached
             ? t("subscription.trialPrompt.title")
             : message}
@@ -224,6 +280,8 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
             ? t("subscription.errors.limitReachedHint")
             : isPremiumOnlyInventory
             ? t("subscription.premiumInventoryGate.subtitle")
+            : isPremiumOnlyGoogleDrive
+            ? t("subscription.premiumGoogleDriveGate.subtitle")
             : canStartTrial && !trialUsed
             ? t("subscription.trialPrompt.subtitle")
             : trialUsed
@@ -283,13 +341,13 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
             className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
               canStartTrial && !trialUsed
                 ? "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200"
-                : isPremiumOnlyInventory
+                : isPremiumOnlyFeature
                 ? "bg-purple-600 hover:bg-purple-700 text-white shadow-xs"
                 : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs"
             }`}
           >
             <span>
-              {isPremiumOnlyInventory
+              {isPremiumOnlyFeature
                 ? t("subscription.upgradeToPremiumBtn")
                 : t("subscription.openSubscriptionUsageBtn")}
             </span>

@@ -23,6 +23,7 @@ export type AdminAuditAction =
   | "UPGRADE_REJECTED"
   | "SUBSCRIPTION_STATUS_UPDATED"
   | "PROFILE_RECOVERED"
+  | "GOOGLE_DRIVE_UNBOUND"
   | "MANUAL_MODIFICATION";
 
 export interface AdminDeviceRecord {
@@ -70,6 +71,9 @@ export interface AdminUserRecord {
   lastSyncedAt: string | null;
   recordsSynced: number;
   storageHealthIssue: string | null;
+  googleDriveAccountIdentifier: string | null;
+  googleDriveEmail: string | null;
+  googleDriveConnectedAt: string | null;
   storageStats: AdminUserStorageStats;
 }
 

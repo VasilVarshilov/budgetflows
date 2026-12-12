@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   RefreshCw,
   AlertCircle,
+  AlertOctagon,
   UploadCloud,
   DownloadCloud,
   WifiOff,
@@ -22,6 +23,8 @@ import {
   ChevronDown,
   ChevronUp,
   ShieldCheck,
+  Lock,
+  Crown,
 } from "lucide-react";
 import { useCloudSync } from "@/utils/cloudSyncContext";
 import {
@@ -36,20 +39,28 @@ import { APP_NAME } from "@/components/brand/BrandLogo";
 import { dispatchManualBackupNotification } from "@/utils/notificationsEngine";
 import { useI18n } from "@/i18n";
 import { getIntlLocale } from "@/i18n/helpers";
+import { useSubscription } from "@/utils/subscriptionContext";
+import { PremiumFeatureDialog } from "@/components/subscription/PremiumFeatureDialog";
 
 interface GoogleAuthCardProps {
   onOpenRestoreModal: () => void;
+  onRequireGoogleDriveUpgrade?: () => void;
 }
 
 export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
   onOpenRestoreModal,
+  onRequireGoogleDriveUpgrade,
 }) => {
   const { t, language } = useI18n();
+  const { checkGoogleDrive } = useSubscription();
   const {
     user,
     storedProfile,
     isSupabaseCloudActive,
     isGoogleDriveBackupAvailable,
+    isGoogleDriveBackupEntitled,
+    driveBindingError,
+    clearDriveBindingError,
     isCloudSyncAvailable,
     unifiedEmail,
     isAuthenticated,
@@ -95,6 +106,20 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
   const [showDisconnectModal, setShowDisconnectModal] = useState(false);
   const [showClearLocalModal, setShowClearLocalModal] = useState(false);
   const [isDisconnecting, setIsDisconnecting] = useState(false);
+  const [localDriveGateOpen, setLocalDriveGateOpen] = useState(false);
+
+  const canUseDriveBackup =
+    isGoogleDriveBackupEntitled && checkGoogleDrive("backup").allowed;
+  const canUseDriveRestore =
+    isGoogleDriveBackupEntitled && checkGoogleDrive("restore").allowed;
+
+  const triggerDriveUpgradeGate = () => {
+    if (onRequireGoogleDriveUpgrade) {
+      onRequireGoogleDriveUpgrade();
+    } else {
+      setLocalDriveGateOpen(true);
+    }
+  };
 
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
     null
@@ -129,6 +154,10 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
   };
 
   const handleLogin = async () => {
+    if (!canUseDriveBackup) {
+      triggerDriveUpgradeGate();
+      return;
+    }
     setIsLoggingIn(true);
     setFeedback(null);
     setUnauthorizedDomainError(false);
@@ -157,6 +186,10 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
   };
 
   const handleReconnectDrive = async () => {
+    if (!canUseDriveBackup) {
+      triggerDriveUpgradeGate();
+      return;
+    }
     setIsLoggingIn(true);
     setFeedback(null);
     setAccessDeniedError(false);
@@ -203,6 +236,10 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
   };
 
   const handleManualBackup = async () => {
+    if (!canUseDriveBackup) {
+      triggerDriveUpgradeGate();
+      return;
+    }
     setIsBackingUp(true);
     setFeedback(null);
     try {
@@ -270,27 +307,22 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
         </div>
 
         {/* Concise Live Status Indicator */}
-        {isAuthenticated && isGoogleDriveBackupAvailable ? (
+        {isSupabaseCloudActive ? (
           <div className="flex items-center gap-2 text-xs font-semibold shrink-0">
-            {!isOnline ? (
+            {!isOnline || supabaseSyncStatus === "offline" ? (
               <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
                 <WifiOff className="w-3.5 h-3.5" />
-                <span>{t("backup.googleCard.offlineBadge")}</span>
+                <span>{t("backup.cloudStorage.offlineStatus")}</span>
               </span>
-            ) : syncStatus === "syncing" ? (
+            ) : supabaseSyncStatus === "syncing" ? (
               <span className="inline-flex items-center gap-1.5 text-blue-700 dark:text-blue-300">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                <span>{t("backup.googleCard.syncingBadge")}</span>
+                <span>{t("backup.cloudStorage.syncingStatus")}</span>
               </span>
-            ) : syncStatus === "failed" ? (
+            ) : supabaseSyncStatus === "error" ? (
               <span className="inline-flex items-center gap-1.5 text-rose-700 dark:text-rose-300">
                 <AlertCircle className="w-3.5 h-3.5" />
-                <span>{t("backup.googleCard.errorBadge")}</span>
-              </span>
-            ) : driveSessionStatus === "needs_reauth" ? (
-              <span className="inline-flex items-center gap-1.5 text-amber-700 dark:text-amber-300">
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>{t("backup.googleCard.needsReauthBadge")}</span>
+                <span>{t("backup.cloudStorage.errorStatus")}</span>
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300">
@@ -298,11 +330,6 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
                 <span>{t("backup.cloudStorage.activeStatus")}</span>
               </span>
             )}
-          </div>
-        ) : isSupabaseCloudActive ? (
-          <div className="flex items-center gap-2 text-xs font-semibold shrink-0 text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>{t("backup.cloudStorage.activeStatus")}</span>
           </div>
         ) : null}
       </div>
@@ -647,8 +674,74 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
         </div>
       )}
 
+      {driveBindingError && (
+        <div
+          role="alert"
+          className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/80 text-xs text-rose-900 dark:text-rose-200 flex items-start gap-2.5"
+        >
+          <AlertOctagon className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+          <div className="flex-1 space-y-1">
+            <p className="font-bold">{driveBindingError}</p>
+            <p className="text-[11px] opacity-85">
+              {t("backup.googleCard.driveAlreadyBoundHint")}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={clearDriveBindingError}
+            aria-label={t("common.close")}
+            className="text-rose-500 hover:text-rose-700 dark:hover:text-rose-300 shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Optional Backup Layer: Google Drive Backup */}
-      {!isAuthenticated || !isCloudSyncAvailable || !isGoogleDriveBackupAvailable ? (
+      {!canUseDriveBackup ? (
+        <div className="bg-purple-50/70 dark:bg-purple-950/25 rounded-xl p-5 border border-purple-200 dark:border-purple-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          <div className="space-y-2 text-left min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Crown className="w-5 h-5 text-purple-600 dark:text-purple-400 shrink-0" />
+              <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base">
+                {t("backup.cloudStorage.driveBackupHeading")}
+              </h3>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-100 dark:bg-purple-900/60 text-purple-800 dark:text-purple-200 text-xs font-bold">
+                <Lock className="w-3 h-3" />
+                <span>{t("subscription.plans.PREMIUM.name")}</span>
+              </span>
+            </div>
+
+            <div className="text-xs sm:text-sm text-slate-700 dark:text-slate-300 space-y-1">
+              <p className="font-semibold text-slate-800 dark:text-slate-100">
+                {t("subscription.premiumGoogleDriveGate.title")}
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                {t("backup.cloudStorage.drivePremiumProtectionDesc")}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={triggerDriveUpgradeGate}
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-xs transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <UploadCloud className="w-4 h-4" />
+              <span>{t("backup.cloudStorage.connectGoogleDriveBtn")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={triggerDriveUpgradeGate}
+              className="min-h-[42px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold text-xs sm:text-sm rounded-xl border border-purple-200 dark:border-purple-800/80 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <DownloadCloud className="w-4 h-4 text-purple-600 dark:text-purple-400" />
+              <span>{t("backup.restoreFromDriveBtn")}</span>
+            </button>
+          </div>
+        </div>
+      ) : !isAuthenticated || !isCloudSyncAvailable || !isGoogleDriveBackupAvailable ? (
         <div className="bg-amber-50/70 dark:bg-amber-950/25 rounded-xl p-5 border border-amber-200 dark:border-amber-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
           <div className="space-y-2 text-left min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -899,7 +992,13 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
 
             <button
               type="button"
-              onClick={onOpenRestoreModal}
+              onClick={() => {
+                if (!canUseDriveRestore) {
+                  triggerDriveUpgradeGate();
+                  return;
+                }
+                onOpenRestoreModal();
+              }}
               disabled={!isOnline || (!cloudBackupInfo && hasDriveAccessToken)}
               className="w-full sm:w-auto flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-800 dark:text-slate-100 rounded-xl font-semibold text-sm border border-slate-200 dark:border-slate-700 shadow-xs transition-all cursor-pointer whitespace-nowrap"
             >
@@ -1341,6 +1440,14 @@ export const GoogleAuthCard: React.FC<GoogleAuthCardProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {!onRequireGoogleDriveUpgrade && (
+        <PremiumFeatureDialog
+          isOpen={localDriveGateOpen}
+          variant="google_drive"
+          onClose={() => setLocalDriveGateOpen(false)}
+        />
       )}
     </div>
   );

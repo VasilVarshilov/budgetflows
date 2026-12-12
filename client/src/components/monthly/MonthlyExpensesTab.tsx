@@ -512,7 +512,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   onOpenSubscriptionUsage,
 }) => {
   const { t, language } = useI18n();
-  const { checkOcr, canUse } = useSubscription();
+  const { checkOcr, canUse, isEntitlementLoading, entitlementError } = useSubscription();
   // Helper to create fixed item (always recurring Monthly by default)
   function createFixedItem(
     name: string,
@@ -4133,7 +4133,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (!canUse("addFromExpense")) {
+                          if (!canUse("addFromExpense") && !isEntitlementLoading && !entitlementError) {
                             setIsInventoryPremiumDialogOpen(true);
                             return;
                           }
@@ -4141,7 +4141,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                         }}
                         className="min-h-[32px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50/90 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/50 border border-emerald-200/80 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
                       >
-                        {!canUse("addFromExpense") && (
+                        {!canUse("addFromExpense") && !isEntitlementLoading && !entitlementError && (
                           <Lock className="w-3 h-3 text-purple-600 dark:text-purple-400 shrink-0" />
                         )}
                         <Package className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />

@@ -99,7 +99,14 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
   onOpenSubscriptionUsage,
 }) => {
   const { t, language } = useI18n();
-  const { snapshot, canUse, checkAi, consumeAi } = useSubscription();
+  const {
+    snapshot,
+    canUse,
+    checkAi,
+    consumeAi,
+    isEntitlementLoading,
+    entitlementError,
+  } = useSubscription();
   const [selectedFilter, setSelectedFilter] = useState<FilterCategory>("all");
   const [summaryScope, setSummaryScope] = useState<"current" | "all">("current");
   const [analysisRevision, setAnalysisRevision] = useState(0);
@@ -112,7 +119,8 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
     nonce: number;
   } | null>(null);
 
-  const isBasicRestricted = !canUse("aiAnalysis");
+  const isBasicRestricted =
+    !canUse("aiAnalysis") && !isEntitlementLoading && !entitlementError;
   const aiAnalysisAccess = checkAi("ai_analysis");
   const monthlyReviewAccess = checkAi("monthly_review");
 
@@ -250,7 +258,7 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
     });
   };
 
-  if (isBasicRestricted) {
+  if (isBasicRestricted || isEntitlementLoading || entitlementError) {
     return (
       <div className="space-y-6 animate-in fade-in duration-300">
         <FeatureGateNotice

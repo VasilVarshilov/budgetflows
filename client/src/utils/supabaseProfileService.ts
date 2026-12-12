@@ -1,10 +1,11 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import type { UserPlan } from "@/types/subscription";
-import { isAdminEmail, resolveUserRole } from "@shared/adminAccess";
+import { isAdminEmail, resolveUserRole, type UserRole } from "@shared/adminAccess";
 import type {
   EffectivePlanState,
   FeatureUsageLogEntry,
   FeatureUsageName,
+  ProfileEnsureOutcome,
   SupabaseProfileRow,
   SupabaseSubscriptionLimitRow,
   SupabaseUpgradeRequestRow,
@@ -50,12 +51,29 @@ function addOneMonthClamped(base: Date): Date {
 
 export function computeEffectivePlanState(
   profile: SupabaseProfileRow | null,
-  now: Date = new Date()
+  now: Date = new Date(),
+  overrides?: {
+    role?: UserRole;
+    email?: string | null;
+    extraAllowlistRaw?: string;
+  }
 ): EffectivePlanState {
+  const role: UserRole =
+    overrides?.role ??
+    resolveUserRole({
+      role: profile?.role,
+      email: overrides?.email ?? profile?.email,
+      extraAllowlistRaw: overrides?.extraAllowlistRaw,
+    });
+  const isAdminUnrestricted = role === "ADMIN";
+
   if (!profile) {
     return {
+      role,
       storedPlan: "BASIC",
       effectivePlan: "BASIC",
+      effectiveEntitlement: isAdminUnrestricted ? "ADMIN_UNRESTRICTED" : "BASIC",
+      isAdminUnrestricted,
       subscriptionStatus: "ACTIVE",
       trialUsed: false,
       canStartTrial: false,
@@ -87,8 +105,11 @@ export function computeEffectivePlanState(
 
   if (trialExpired) {
     return {
+      role,
       storedPlan,
       effectivePlan: "BASIC",
+      effectiveEntitlement: isAdminUnrestricted ? "ADMIN_UNRESTRICTED" : "BASIC",
+      isAdminUnrestricted,
       subscriptionStatus:
         profile.subscription_status === "ACTIVE"
           ? "EXPIRED"
@@ -109,11 +130,14 @@ export function computeEffectivePlanState(
       : 0;
 
   return {
+    role,
     storedPlan,
     effectivePlan: storedPlan,
+    effectiveEntitlement: isAdminUnrestricted ? "ADMIN_UNRESTRICTED" : storedPlan,
+    isAdminUnrestricted,
     subscriptionStatus: profile.subscription_status || "ACTIVE",
     trialUsed,
-    canStartTrial: storedPlan === "BASIC" && !trialUsed,
+    canStartTrial: !isAdminUnrestricted && storedPlan === "BASIC" && !trialUsed,
     isTrialActive: storedPlan === "TRIAL" && trialDaysRemaining > 0,
     isTrialExpired:
       storedPlan === "BASIC" &&
@@ -244,13 +268,13 @@ async function recoverProfileViaRpc(
   return null;
 }
 
-export async function ensureProfileAndTrialForUser(
+export async function ensureProfileAndTrialOutcome(
   client: SupabaseClient,
   user: User,
   preferredDisplayName?: string,
   now: Date = new Date(),
   options?: { accessToken?: string | null }
-): Promise<SupabaseProfileRow | null> {
+): Promise<ProfileEnsureOutcome> {
   const displayName = resolveDisplayNameFromUser(user, preferredDisplayName);
 
   const resolveAccessToken = async (): Promise<string | null> => {
@@ -345,10 +369,14 @@ export async function ensureProfileAndTrialForUser(
     }
 
     if (!existing) {
+      const errorMsg =
+        fetchErrorMessage ||
+        "Unable to load or recover profile from public.profiles. Check database connectivity and try again.";
       console.error(
-        "[SupabaseProfile] Unable to persist missing profile to public.profiles. Ensure migrations 004_profiles_trigger_rls_and_backfill.sql or SUPABASE_SECRET_KEY are active."
+        "[SupabaseProfile] Unable to load/persist profile to public.profiles (never synthesizing BASIC plan):",
+        errorMsg
       );
-      return newProfilePayload;
+      return { profile: null, error: errorMsg };
     }
   }
 
@@ -424,17 +452,37 @@ export async function ensureProfileAndTrialForUser(
     }
 
     if (updated) {
-      return updated as SupabaseProfileRow;
+      return { profile: updated as SupabaseProfileRow, error: null };
     }
     return {
-      ...profileRow,
-      plan: "BASIC",
-      subscription_status: "EXPIRED",
-      trial_used: true,
+      profile: {
+        ...profileRow,
+        plan: "BASIC",
+        subscription_status: "EXPIRED",
+        trial_used: true,
+      },
+      error: null,
     };
   }
 
-  return profileRow;
+  return { profile: profileRow, error: null };
+}
+
+export async function ensureProfileAndTrialForUser(
+  client: SupabaseClient,
+  user: User,
+  preferredDisplayName?: string,
+  now: Date = new Date(),
+  options?: { accessToken?: string | null }
+): Promise<SupabaseProfileRow | null> {
+  const outcome = await ensureProfileAndTrialOutcome(
+    client,
+    user,
+    preferredDisplayName,
+    now,
+    options
+  );
+  return outcome.profile;
 }
 
 export async function activateTrialForUser(
@@ -472,6 +520,12 @@ export async function activateTrialForUser(
   }
 
   const currentProfile = await ensureProfileAndTrialForUser(client, user, undefined, now);
+  if (!currentProfile) {
+    return {
+      success: false,
+      error: "Unable to verify your subscription profile right now. Please try again.",
+    };
+  }
   const currentState = computeEffectivePlanState(currentProfile, now);
 
   if (currentState.effectivePlan !== "BASIC") {
@@ -715,6 +769,80 @@ export async function submitUpgradeRequest(
   };
 }
 
+export async function consumeFeatureUsageViaRpc(
+  client: SupabaseClient,
+  featureName: FeatureUsageName,
+  metadata?: Record<string, unknown> | null
+): Promise<{
+  available: boolean;
+  result?: {
+    logged: boolean;
+    blocked?: boolean;
+    reason?: "plan_restricted" | "limit_reached";
+    updatedStats?: SupabaseUsageStatsRow;
+  };
+}> {
+  try {
+    if (typeof (client as any).rpc !== "function") {
+      return { available: false };
+    }
+    const { data, error } = await client.rpc("check_and_consume_feature_usage", {
+      p_feature_name: featureName,
+      p_consume: true,
+      p_metadata: metadata ?? null,
+    });
+    if (error) {
+      const msg = String(error.message || "");
+      const code = String((error as { code?: string }).code || "");
+      if (
+        code === "42883" ||
+        code === "PGRST202" ||
+        /could not find the function|does not exist/i.test(msg)
+      ) {
+        return { available: false };
+      }
+      console.warn("[SupabaseUsageRPC] check_and_consume_feature_usage error:", msg);
+      return { available: false };
+    }
+
+    if (!data || typeof data !== "object") {
+      return { available: false };
+    }
+
+    const payload = data as {
+      allowed?: boolean;
+      consumed?: boolean;
+      reason?: string | null;
+      is_admin_unrestricted?: boolean;
+      usage_stats?: SupabaseUsageStatsRow | null;
+    };
+
+    if (!payload.allowed && !payload.is_admin_unrestricted) {
+      return {
+        available: true,
+        result: {
+          logged: false,
+          blocked: true,
+          reason:
+            payload.reason === "limit_reached" ? "limit_reached" : "plan_restricted",
+          updatedStats: payload.usage_stats || undefined,
+        },
+      };
+    }
+
+    return {
+      available: true,
+      result: {
+        logged: Boolean(payload.consumed),
+        blocked: false,
+        updatedStats: payload.usage_stats || undefined,
+      },
+    };
+  } catch {
+    return { available: false };
+  }
+}
+
 export async function logFeatureUsageToSupabase(
   client: SupabaseClient,
   userId: string,
@@ -726,10 +854,16 @@ export async function logFeatureUsageToSupabase(
   reason?: "plan_restricted" | "limit_reached";
   updatedStats?: SupabaseUsageStatsRow;
 }> {
+  const rpcAttempt = await consumeFeatureUsageViaRpc(client, featureName, metadata);
+  if (rpcAttempt.available && rpcAttempt.result) {
+    return rpcAttempt.result;
+  }
+
   const isOcr = featureName === "OCR_SCAN";
 
-  // Enforce plan & quota BEFORE persisting usage log or incrementing counters
+  // Fallback path when PostgreSQL RPC is not yet deployed: enforce plan & quota BEFORE persisting
   let current: SupabaseUsageStatsRow;
+  let isAdminAccount = false;
   try {
     const [{ data: profData }, statsRow, limits] = await Promise.all([
       client.from("profiles").select("*").eq("id", userId).maybeSingle(),
@@ -738,31 +872,43 @@ export async function logFeatureUsageToSupabase(
     ]);
     current = statsRow;
 
-    const planState = computeEffectivePlanState(
-      (profData as SupabaseProfileRow | null) ?? null
-    );
-    const activeLimits = limits[planState.effectivePlan] || DEFAULT_SUPABASE_LIMITS.BASIC;
-    const limit = isOcr ? activeLimits.ocr_limit : activeLimits.ai_limit;
-    const used = isOcr
-      ? Number(current.ocr_used) || 0
-      : Number(current.ai_requests_used) || 0;
+    const typedProfile = (profData as SupabaseProfileRow | null) ?? null;
+    const planState = computeEffectivePlanState(typedProfile);
+    isAdminAccount =
+      planState.isAdminUnrestricted ||
+      resolveUserRole({
+        role: typedProfile?.role,
+        email: typedProfile?.email,
+      }) === "ADMIN";
 
-    if (planState.effectivePlan === "BASIC" || limit <= 0) {
-      return {
-        logged: false,
-        blocked: true,
-        reason: "plan_restricted",
-        updatedStats: current,
-      };
-    }
+    if (!isAdminAccount) {
+      const activeLimits = limits[planState.effectivePlan] || DEFAULT_SUPABASE_LIMITS.BASIC;
+      const limit = isOcr ? activeLimits.ocr_limit : activeLimits.ai_limit;
+      const used = isOcr
+        ? Number(current.ocr_used) || 0
+        : Number(current.ai_requests_used) || 0;
 
-    if (used >= limit) {
-      return {
-        logged: false,
-        blocked: true,
-        reason: "limit_reached",
-        updatedStats: current,
-      };
+      if (
+        planState.effectivePlan === "BASIC" ||
+        (featureName === "INVENTORY_AI" && planState.effectivePlan === "PLUS") ||
+        limit <= 0
+      ) {
+        return {
+          logged: false,
+          blocked: true,
+          reason: "plan_restricted",
+          updatedStats: current,
+        };
+      }
+
+      if (used >= limit) {
+        return {
+          logged: false,
+          blocked: true,
+          reason: "limit_reached",
+          updatedStats: current,
+        };
+      }
     }
   } catch {
     current = await ensureUsageStatsForUser(client, userId);
@@ -810,3 +956,153 @@ export async function logFeatureUsageToSupabase(
     return { logged, updatedStats: current };
   }
 }
+
+export interface GoogleDriveBindingResult {
+  ok: boolean;
+  code?:
+    | "BOUND"
+    | "DRIVE_ACCOUNT_ALREADY_CONNECTED"
+    | "PREMIUM_REQUIRED"
+    | "AUTH_REQUIRED"
+    | "ERROR";
+  error?: string;
+  profile?: SupabaseProfileRow;
+}
+
+export function resolveGoogleDriveIdentifierForUser(params: {
+  email?: string | null;
+  firebaseUid?: string | null;
+  googleSubjectId?: string | null;
+}): string | null {
+  const cleanEmail = params.email?.trim().toLowerCase() || "";
+  const cleanSub = params.googleSubjectId?.trim() || "";
+  const cleanUid = params.firebaseUid?.trim() || "";
+
+  if (cleanSub) {
+    return `google_sub:${cleanSub.toLowerCase()}`;
+  }
+  if (cleanEmail) {
+    return `google_email:${cleanEmail}`;
+  }
+  if (cleanUid) {
+    return `firebase_uid:${cleanUid.toLowerCase()}`;
+  }
+  return null;
+}
+
+export async function bindGoogleDriveAccountForUser(
+  client: SupabaseClient,
+  user: User,
+  params: {
+    driveIdentifier: string;
+    driveEmail?: string | null;
+  }
+): Promise<GoogleDriveBindingResult> {
+  const normalizedId = params.driveIdentifier.trim().toLowerCase();
+  const normalizedEmail = params.driveEmail?.trim().toLowerCase() || null;
+
+  if (!normalizedId) {
+    return {
+      ok: false,
+      code: "ERROR",
+      error: "Google Drive account identifier is required.",
+    };
+  }
+
+  try {
+    if (typeof (client as any).rpc === "function") {
+      const { data, error } = await client.rpc("bind_current_user_google_drive", {
+        drive_identifier: normalizedId,
+        drive_email: normalizedEmail,
+      });
+
+      if (!error && data && typeof data === "object") {
+        const result = data as {
+          ok?: boolean;
+          code?: string;
+          message?: string;
+          profile?: SupabaseProfileRow;
+        };
+        if (result.ok) {
+          return {
+            ok: true,
+            code: "BOUND",
+            profile: result.profile,
+          };
+        }
+        return {
+          ok: false,
+          code:
+            result.code === "DRIVE_ACCOUNT_ALREADY_CONNECTED"
+              ? "DRIVE_ACCOUNT_ALREADY_CONNECTED"
+              : result.code === "PREMIUM_REQUIRED"
+              ? "PREMIUM_REQUIRED"
+              : "ERROR",
+          error: result.message,
+        };
+      }
+    }
+  } catch {
+    // RPC may not be deployed yet — continue with resilient RLS fallback below
+  }
+
+  // Fallback path if RPC is not yet deployed: check current profile & update safely
+  try {
+    const { data: existingConflicting } = await client
+      .from("profiles")
+      .select("id")
+      .neq("id", user.id)
+      .ilike("google_drive_account_identifier", normalizedId)
+      .limit(1);
+
+    if (Array.isArray(existingConflicting) && existingConflicting.length > 0) {
+      return {
+        ok: false,
+        code: "DRIVE_ACCOUNT_ALREADY_CONNECTED",
+        error:
+          "This Google Drive account is already connected to another Budget Force account.",
+      };
+    }
+
+    const { data: updated, error: updateErr } = await client
+      .from("profiles")
+      .update({
+        google_drive_account_identifier: normalizedId,
+        google_drive_email: normalizedEmail,
+        google_drive_connected_at: new Date().toISOString(),
+      })
+      .eq("id", user.id)
+      .select("*")
+      .maybeSingle();
+
+    if (updateErr) {
+      const msg = updateErr.message || "";
+      if (/already connected|unique|duplicate/i.test(msg)) {
+        return {
+          ok: false,
+          code: "DRIVE_ACCOUNT_ALREADY_CONNECTED",
+          error:
+            "This Google Drive account is already connected to another Budget Force account.",
+        };
+      }
+      return {
+        ok: false,
+        code: "ERROR",
+        error: msg,
+      };
+    }
+
+    return {
+      ok: true,
+      code: "BOUND",
+      profile: (updated as SupabaseProfileRow) || undefined,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      code: "ERROR",
+      error: err?.message || "Failed to bind Google Drive account.",
+    };
+  }
+}
+

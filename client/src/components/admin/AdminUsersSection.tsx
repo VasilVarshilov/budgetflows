@@ -82,8 +82,12 @@ function renderPlanBadge(plan: UserPlan) {
 function renderRoleBadge(role: UserRole) {
   if (role === "ADMIN") {
     return (
-      <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-300 text-[11px] font-semibold tracking-wide">
-        ADMIN
+      <span
+        title="Effective entitlement: ADMIN_UNRESTRICTED (Unlimited Access)"
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-violet-200 bg-violet-50 text-violet-800 dark:border-violet-800 dark:bg-violet-950/50 dark:text-violet-300 text-[11px] font-semibold tracking-wide"
+      >
+        <span>ADMIN</span>
+        <span className="opacity-75 font-medium">· Unlimited</span>
       </span>
     );
   }

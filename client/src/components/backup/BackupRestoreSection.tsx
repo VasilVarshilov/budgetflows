@@ -56,9 +56,11 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
 }) => {
   const { t, language } = useI18n();
   const { user, accountOwner, activeUid } = useCloudSync();
-  const { checkArchiveImport } = useSubscription();
+  const { checkArchiveImport, checkGoogleDrive } = useSubscription();
   const canImportArchive = checkArchiveImport().allowed;
-  const [isArchiveImportGateOpen, setIsArchiveImportGateOpen] = useState(false);
+  const [premiumGateVariant, setPremiumGateVariant] = useState<
+    "archive_import" | "google_drive" | null
+  >(null);
 
   // Current system snapshot (used inside Import preview comparison table)
   const [currentSnapshot, setCurrentSnapshot] = useState<BackupData | null>(null);
@@ -193,7 +195,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
   const processSelectedFile = (file: File, expectedType?: "json" | "xlsx") => {
     if (!checkArchiveImport().allowed) {
       resetFileInputs();
-      setIsArchiveImportGateOpen(true);
+      setPremiumGateVariant("archive_import");
       return;
     }
     setErrorMessage(null);
@@ -308,7 +310,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
     e.preventDefault();
     e.stopPropagation();
     if (!checkArchiveImport().allowed) {
-      setIsArchiveImportGateOpen(true);
+      setPremiumGateVariant("archive_import");
       return;
     }
     const files = e.dataTransfer?.files;
@@ -322,7 +324,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
       setIsPreviewOpen(false);
       setPendingBackup(null);
       resetFileInputs();
-      setIsArchiveImportGateOpen(true);
+      setPremiumGateVariant("archive_import");
       return;
     }
     if (!pendingBackup) return;
@@ -401,8 +403,17 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
         </div>
       )}
 
-      {/* 1. Google Drive Backup */}
-      <GoogleAuthCard onOpenRestoreModal={() => setIsDriveRestoreOpen(true)} />
+      {/* 1. Cloud Storage (Supabase) & Google Drive Backup */}
+      <GoogleAuthCard
+        onOpenRestoreModal={() => {
+          if (!checkGoogleDrive("restore").allowed) {
+            setPremiumGateVariant("google_drive");
+            return;
+          }
+          setIsDriveRestoreOpen(true);
+        }}
+        onRequireGoogleDriveUpgrade={() => setPremiumGateVariant("google_drive")}
+      />
 
       {/* 2. Export Backup & 3. Import Backup */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -484,7 +495,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
               {!canImportArchive && (
                 <button
                   type="button"
-                  onClick={() => setIsArchiveImportGateOpen(true)}
+                  onClick={() => setPremiumGateVariant("archive_import")}
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold bg-purple-100 dark:bg-purple-950/70 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-200/70 dark:hover:bg-purple-900/60 transition-colors shrink-0 cursor-pointer"
                 >
                   <Lock className="w-3 h-3" />
@@ -524,7 +535,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
             <div
               onClick={() => {
                 if (!checkArchiveImport().allowed) {
-                  setIsArchiveImportGateOpen(true);
+                  setPremiumGateVariant("archive_import");
                   return;
                 }
                 dropzoneInputRef.current?.click();
@@ -565,7 +576,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
                 type="button"
                 onClick={() => {
                   if (!checkArchiveImport().allowed) {
-                    setIsArchiveImportGateOpen(true);
+                    setPremiumGateVariant("archive_import");
                     return;
                   }
                   fileInputRef.current?.click();
@@ -587,7 +598,7 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
                 type="button"
                 onClick={() => {
                   if (!checkArchiveImport().allowed) {
-                    setIsArchiveImportGateOpen(true);
+                    setPremiumGateVariant("archive_import");
                     return;
                   }
                   excelFileInputRef.current?.click();
@@ -919,11 +930,11 @@ export const BackupRestoreSection: React.FC<BackupRestoreSectionProps> = ({
         onSuccess={handleDriveRestoreSuccess}
       />
 
-      {/* Premium Gate for Archive Restore / Import */}
+      {/* Premium Gate for Archive Restore / Google Drive Backup */}
       <PremiumFeatureDialog
-        isOpen={isArchiveImportGateOpen}
-        variant="archive_import"
-        onClose={() => setIsArchiveImportGateOpen(false)}
+        isOpen={premiumGateVariant !== null}
+        variant={premiumGateVariant ?? "archive_import"}
+        onClose={() => setPremiumGateVariant(null)}
         onUpgradeToPremium={onOpenSubscriptionUsage}
       />
 

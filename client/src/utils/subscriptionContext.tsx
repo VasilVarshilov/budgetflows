@@ -1,15 +1,29 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import {
   AiFeatureCategory,
+  EffectiveEntitlement,
   FeatureAccessCheckResult,
   SubscriptionFeatureKey,
   SubscriptionSnapshot,
   UserAnalyticsSummary,
+  UserPlan,
 } from "@/types/subscription";
 import {
   activateLocalTrial,
+  canAddFromExpenseToInventory,
+  canImportArchive,
+  canUseAIAnalysis,
+  canUseAIChat,
+  canUseFeature,
+  canUseGoogleDriveBackup,
+  canUseGoogleDriveRestore,
+  canUseHomeInventory,
+  canUseInventoryAI,
+  canUseMonthlyReview,
+  canUseOCR,
   checkAiAccess,
   checkArchiveImportAccess,
+  checkGoogleDriveAccess,
   checkHomeInventoryAccess,
   checkOcrAccess,
   consumeAiUsage,
@@ -19,19 +33,38 @@ import {
   PHASE_1_ENFORCE_LIMITS,
   SUBSCRIPTION_UPDATED_EVENT,
 } from "./subscriptionStorage";
+import { useSupabaseAuth } from "./supabaseAuthContext";
 import { userStorage } from "./userStorage";
 
 interface SubscriptionContextValue {
   snapshot: SubscriptionSnapshot;
   analytics: UserAnalyticsSummary;
+  effectiveEntitlement: EffectiveEntitlement;
+  isAdminUnrestricted: boolean;
+  isEntitlementLoading: boolean;
+  entitlementError: string | null;
+  isSimulationActive: boolean;
+  simulatedPlan: UserPlan | null;
+  exitSimulation: () => void;
   refreshSubscription: () => void;
   canUse: (feature: SubscriptionFeatureKey) => boolean;
+  canUseOCR: () => boolean;
+  canUseAIChat: () => boolean;
+  canUseAIAnalysis: () => boolean;
+  canUseMonthlyReview: () => boolean;
+  canUseInventoryAI: () => boolean;
+  canUseHomeInventory: () => boolean;
+  canAddFromExpenseToInventory: () => boolean;
+  canImportArchive: () => boolean;
+  canUseGoogleDriveBackup: () => boolean;
+  canUseGoogleDriveRestore: () => boolean;
   checkOcr: () => FeatureAccessCheckResult;
   consumeOcr: () => ReturnType<typeof consumeOcrUsage>;
   checkAi: (feature?: AiFeatureCategory) => FeatureAccessCheckResult;
   consumeAi: (feature?: AiFeatureCategory) => ReturnType<typeof consumeAiUsage>;
   checkHomeInventory: () => FeatureAccessCheckResult;
   checkArchiveImport: () => FeatureAccessCheckResult;
+  checkGoogleDrive: (mode?: "backup" | "restore") => FeatureAccessCheckResult;
   startLocalTrial: () => ReturnType<typeof activateLocalTrial>;
 }
 
@@ -40,6 +73,22 @@ const SubscriptionContext = createContext<SubscriptionContextValue | null>(null)
 export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
+  const {
+    user,
+    isLoading: isAuthLoading,
+    isProfileLoading,
+    profile,
+    profileError,
+    isAdmin,
+    effectiveEntitlement,
+    isAdminUnrestricted,
+    isSimulationActive,
+    simulatedPlan,
+    usageStats,
+    limitsMap,
+    exitPlanSimulation,
+  } = useSupabaseAuth();
+
   const [snapshot, setSnapshot] = useState<SubscriptionSnapshot>(() =>
     getSubscriptionSnapshot()
   );
@@ -52,6 +101,28 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     setSnapshot(getSubscriptionSnapshot(uid));
     setAnalytics(getUserLifetimeAnalytics(uid));
   }, []);
+
+  // Re-sync snapshot immediately whenever authoritative Supabase auth/profile/role/simulation changes
+  useEffect(() => {
+    refreshSubscription();
+  }, [
+    user?.id,
+    isAuthLoading,
+    isProfileLoading,
+    profile?.role,
+    profile?.plan,
+    profile?.subscription_status,
+    profileError,
+    isAdmin,
+    effectiveEntitlement,
+    isAdminUnrestricted,
+    isSimulationActive,
+    simulatedPlan,
+    usageStats?.ocr_used,
+    usageStats?.ai_requests_used,
+    limitsMap,
+    refreshSubscription,
+  ]);
 
   useEffect(() => {
     const handleVisibility = () => {
@@ -86,7 +157,9 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const canUse = useCallback(
     (feature: SubscriptionFeatureKey) => {
+      if (snapshot.isAdminUnrestricted) return true;
       if (!PHASE_1_ENFORCE_LIMITS) return true;
+      if (snapshot.isEntitlementLoading || snapshot.entitlementError) return false;
       return Boolean(snapshot.entitlements.features[feature]);
     },
     [snapshot]
@@ -118,25 +191,53 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const checkArchiveImport = useCallback(() => checkArchiveImportAccess(), []);
 
+  const checkGoogleDrive = useCallback(
+    (mode: "backup" | "restore" = "backup") => checkGoogleDriveAccess(mode),
+    []
+  );
+
   const startLocalTrial = useCallback(() => {
     const res = activateLocalTrial();
     refreshSubscription();
     return res;
   }, [refreshSubscription]);
 
+  const exitSimulation = useCallback(() => {
+    exitPlanSimulation();
+    refreshSubscription();
+  }, [exitPlanSimulation, refreshSubscription]);
+
   return (
     <SubscriptionContext.Provider
       value={{
         snapshot,
         analytics,
+        effectiveEntitlement: snapshot.effectiveEntitlement,
+        isAdminUnrestricted: snapshot.isAdminUnrestricted,
+        isEntitlementLoading: snapshot.isEntitlementLoading,
+        entitlementError: snapshot.entitlementError,
+        isSimulationActive: snapshot.isSimulated,
+        simulatedPlan: snapshot.simulatedPlan,
+        exitSimulation,
         refreshSubscription,
         canUse,
+        canUseOCR: () => canUseOCR(),
+        canUseAIChat: () => canUseAIChat(),
+        canUseAIAnalysis: () => canUseAIAnalysis(),
+        canUseMonthlyReview: () => canUseMonthlyReview(),
+        canUseInventoryAI: () => canUseInventoryAI(),
+        canUseHomeInventory: () => canUseHomeInventory(),
+        canAddFromExpenseToInventory: () => canAddFromExpenseToInventory(),
+        canImportArchive: () => canImportArchive(),
+        canUseGoogleDriveBackup: () => canUseGoogleDriveBackup(),
+        canUseGoogleDriveRestore: () => canUseGoogleDriveRestore(),
         checkOcr,
         consumeOcr,
         checkAi,
         consumeAi,
         checkHomeInventory,
         checkArchiveImport,
+        checkGoogleDrive,
         startLocalTrial,
       }}
     >
@@ -154,16 +255,32 @@ export function useSubscription(): SubscriptionContextValue {
   return {
     snapshot,
     analytics: getUserLifetimeAnalytics(),
+    effectiveEntitlement: snapshot.effectiveEntitlement,
+    isAdminUnrestricted: snapshot.isAdminUnrestricted,
+    isEntitlementLoading: snapshot.isEntitlementLoading,
+    entitlementError: snapshot.entitlementError,
+    isSimulationActive: snapshot.isSimulated,
+    simulatedPlan: snapshot.simulatedPlan,
+    exitSimulation: () => {},
     refreshSubscription: () => {},
-    canUse: (feature) =>
-      !PHASE_1_ENFORCE_LIMITS ||
-      Boolean(getSubscriptionSnapshot().entitlements.features[feature]),
+    canUse: (feature) => canUseFeature(feature),
+    canUseOCR: () => canUseOCR(),
+    canUseAIChat: () => canUseAIChat(),
+    canUseAIAnalysis: () => canUseAIAnalysis(),
+    canUseMonthlyReview: () => canUseMonthlyReview(),
+    canUseInventoryAI: () => canUseInventoryAI(),
+    canUseHomeInventory: () => canUseHomeInventory(),
+    canAddFromExpenseToInventory: () => canAddFromExpenseToInventory(),
+    canImportArchive: () => canImportArchive(),
+    canUseGoogleDriveBackup: () => canUseGoogleDriveBackup(),
+    canUseGoogleDriveRestore: () => canUseGoogleDriveRestore(),
     checkOcr: () => checkOcrAccess(),
     consumeOcr: () => consumeOcrUsage(),
     checkAi: (feature = "ai_chat") => checkAiAccess(feature),
     consumeAi: (feature = "ai_chat") => consumeAiUsage(feature),
     checkHomeInventory: () => checkHomeInventoryAccess(),
     checkArchiveImport: () => checkArchiveImportAccess(),
+    checkGoogleDrive: (mode = "backup") => checkGoogleDriveAccess(mode),
     startLocalTrial: () => activateLocalTrial(),
   };
 }

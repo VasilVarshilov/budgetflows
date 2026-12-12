@@ -56,7 +56,7 @@ import {
 } from "@/components/brand/BrandLogo";
 import { AboutModal } from "@/components/brand/AboutModal";
 import { SupportModal } from "@/components/brand/SupportModal";
-import { Cloud, Coffee, Crown, DownloadCloud, Info, Lock, LogOut, Share2, ShieldCheck, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
+import { Cloud, Coffee, Crown, DownloadCloud, FlaskConical, Info, Lock, LogOut, Share2, ShieldCheck, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
 import { AdminPortalTab } from "@/components/admin/AdminPortalTab";
 import { getOrCreateDeviceId } from "@/storage/supabase/SupabaseCloudLayer";
 import { sendDeviceHeartbeat } from "@/utils/adminApi";
@@ -383,20 +383,31 @@ const AppContent: React.FC = () => {
   }, [activeTab]);
 
   const [dashboardResetRevision, setDashboardResetRevision] = useState(0);
-  const { canUse } = useSubscription();
+  const {
+    canUseHomeInventory,
+    canUseGoogleDriveRestore,
+    isEntitlementLoading,
+    entitlementError,
+  } = useSubscription();
   const [premiumGateVariant, setPremiumGateVariant] =
     useState<PremiumGateVariant | null>(null);
-  const hasInventoryAccess = canUse("homeInventory");
+  const hasInventoryAccess = canUseHomeInventory();
+  const showInventoryLock =
+    !hasInventoryAccess && !isEntitlementLoading && !entitlementError;
 
   const openPremiumInventoryGate = useCallback(() => {
     setIsMobileMoreOpen(false);
-    setPremiumGateVariant("inventory");
-  }, []);
+    if (showInventoryLock) {
+      setPremiumGateVariant("inventory");
+    } else {
+      setActiveTab("inventory");
+    }
+  }, [showInventoryLock]);
 
   const handleSelectTab = useCallback(
     (tabId: Tab) => {
       setIsMobileMoreOpen(false);
-      if (tabId === "inventory" && !hasInventoryAccess) {
+      if (tabId === "inventory" && showInventoryLock) {
         setPremiumGateVariant("inventory");
         return;
       }
@@ -406,7 +417,7 @@ const AppContent: React.FC = () => {
       }
       setActiveTab(tabId);
     },
-    [activeTab, hasInventoryAccess]
+    [activeTab, showInventoryLock]
   );
 
   const [monthlyData, setMonthlyData] = useState<
@@ -421,7 +432,6 @@ const AppContent: React.FC = () => {
 
   const {
     triggerAutoSync,
-    syncStatus,
     supabaseSyncStatus,
     supabaseLastSyncTime,
     user,
@@ -429,21 +439,16 @@ const AppContent: React.FC = () => {
     activeUid,
     authMethod: cloudAuthMethod,
     isSupabaseCloudActive,
-    isCloudSyncAvailable,
+    isGoogleDriveBackupEntitled,
     isAuthLoading,
     isSwitchingAccount,
-    hasDriveAccessToken,
-    driveSessionStatus,
-    isRestoringDriveSession,
     isOnline,
-    autoBackupEnabled,
     pendingRestoreOffer,
     syncConflict,
     dismissRestoreOffer,
     dismissSyncConflict,
     resolveConflictUseLocal,
     resolveConflictRestoreCloud,
-    reconnectGoogleDrive,
   } = useCloudSync();
 
   const {
@@ -452,6 +457,9 @@ const AppContent: React.FC = () => {
     session: supabaseSession,
     profile: supabaseProfile,
     isAdmin: isAdminUser,
+    isSimulationActive,
+    simulatedPlan,
+    exitPlanSimulation,
     logoutSupabase,
   } = useSupabaseAuth();
   const visibleDesktopTabs = isAdminUser
@@ -1939,72 +1947,11 @@ const AppContent: React.FC = () => {
                 )}
               </div>
 
-              {/* Compact Cloud Sync Status Trigger (No duplicate avatar) */}
-              {isCloudSyncAvailable && displayUser ? (
-                <div className="flex items-center gap-1 shrink-0">
-                  {driveSessionStatus === "needs_reauth" &&
-                    autoBackupEnabled &&
-                    isOnline &&
-                    !isRestoringDriveSession && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          reconnectGoogleDrive().catch(() => setActiveTab("backup"));
-                        }}
-                        title={t("header.unsyncedTooltip")}
-                        className="hidden sm:inline-flex items-center gap-1 h-9 px-2.5 rounded-full bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/60 dark:hover:bg-amber-900/60 text-[11px] font-semibold text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 transition-colors cursor-pointer"
-                      >
-                        <UploadCloud className="w-3 h-3 text-amber-600 dark:text-amber-400" />
-                        <span>{t("header.syncBtn")}</span>
-                      </button>
-                    )}
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("backup")}
-                    title={`Google Drive: ${displayUser.email || t("header.connectedLabel")}`}
-                    className="relative h-8 w-8 sm:h-9 sm:w-auto inline-flex items-center justify-center gap-1.5 sm:px-2.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer border border-slate-200 dark:border-slate-700 shrink-0"
-                  >
-                    <Cloud className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                    <span className="hidden lg:inline font-semibold text-[11px]">
-                      Drive
-                    </span>
-                    <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        !isOnline
-                          ? "bg-amber-400"
-                          : isRestoringDriveSession || syncStatus === "syncing"
-                          ? "bg-blue-500 animate-pulse"
-                          : syncConflict
-                          ? "bg-amber-500 animate-pulse"
-                          : driveSessionStatus === "needs_reauth"
-                          ? "bg-amber-400"
-                          : syncStatus === "failed"
-                          ? "bg-rose-500"
-                          : "bg-emerald-500"
-                      }`}
-                      title={
-                        !isOnline
-                          ? t("header.cloudOfflineShort")
-                          : isRestoringDriveSession
-                          ? t("header.driveRestoringSession")
-                          : syncConflict
-                          ? t("header.syncConflictTitle")
-                          : driveSessionStatus === "needs_reauth"
-                          ? t("header.cloudNeedsReauth")
-                          : syncStatus === "syncing"
-                          ? t("header.cloudSyncingShort")
-                          : driveSessionStatus === "standby"
-                          ? t("header.driveStandby")
-                          : syncStatus === "synced"
-                          ? t("header.driveConnectedSynced")
-                          : syncStatus === "failed"
-                          ? t("header.cloudError")
-                          : t("header.driveConnected")
-                      }
-                    />
-                  </button>
-                </div>
-              ) : (isSupabaseCloudActive || cloudAuthMethod === "email") && supabaseUser ? (
+              {/* Compact Supabase Cloud Storage & Multi-Device Sync Indicator */}
+              {(isSupabaseCloudActive ||
+                cloudAuthMethod === "email" ||
+                cloudAuthMethod === "google") &&
+              supabaseUser ? (
                 <button
                   type="button"
                   onClick={() => setActiveTab("backup")}
@@ -2085,7 +2032,7 @@ const AppContent: React.FC = () => {
                       }`}
                     />
                     <span className="whitespace-nowrap">{label}</span>
-                    {tab.id === "inventory" && !hasInventoryAccess && (
+                    {tab.id === "inventory" && showInventoryLock && (
                       <Lock
                         className="w-3 h-3 text-purple-500 dark:text-purple-400 shrink-0"
                         aria-hidden="true"
@@ -2098,6 +2045,34 @@ const AppContent: React.FC = () => {
           </div>
         </div>
       </header>
+
+      {isAdminUser && isSimulationActive && simulatedPlan && (
+        <div
+          role="status"
+          className="bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-800/80 px-3 sm:px-6 lg:px-8 py-2.5"
+        >
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-start sm:items-center gap-2 text-amber-900 dark:text-amber-100 min-w-0">
+              <FlaskConical className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+              <div className="min-w-0">
+                <span className="font-bold mr-1.5">
+                  {t("subscription.simulationBannerTitle")}
+                </span>
+                <span className="opacity-90">
+                  {t("subscription.simulationBannerDesc", { plan: simulatedPlan })}
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={exitPlanSimulation}
+              className="min-h-[34px] px-3 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs inline-flex items-center justify-center shrink-0 cursor-pointer transition-colors self-start sm:self-center"
+            >
+              {t("subscription.exitSimulationBtn")}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Content (keyed by activeUid + workspaceRevision so switching accounts cleanly remounts all local tab state) */}
       <main
@@ -2342,7 +2317,7 @@ const AppContent: React.FC = () => {
                         <div className="text-left min-w-0 flex-1">
                           <span className="text-sm font-bold flex items-center gap-1.5 truncate">
                             <span className="truncate">{t(tab.labelKey)}</span>
-                            {tab.id === "inventory" && !hasInventoryAccess && (
+                            {tab.id === "inventory" && showInventoryLock && (
                               <Lock
                                 className="w-3.5 h-3.5 text-purple-500 dark:text-purple-400 shrink-0"
                                 aria-hidden="true"
@@ -2450,8 +2425,10 @@ const AppContent: React.FC = () => {
         </div>
       </nav>
 
-      {/* Global Safe Sync Conflict & Multi-Device Restore Resolution Modal */}
-      {syncConflict &&
+      {/* Google Drive Backup Restore & Conflict Resolution Modal (Premium / Trial only) */}
+      {isGoogleDriveBackupEntitled &&
+        canUseGoogleDriveRestore() &&
+        syncConflict &&
         syncConflict.uid === activeUid &&
         !isGlobalRestoreModalOpen && (
           <div className="fixed inset-0 z-50 flex items-center justify-center modal-backdrop-safe bg-slate-900/60 dark:bg-black/75 backdrop-blur-xs animate-in fade-in">
@@ -2605,8 +2582,10 @@ const AppContent: React.FC = () => {
           </div>
         )}
 
-      {/* Fallback Auto-Detected Cloud Backup Restore Offer when preview wasn't pre-loaded */}
-      {!syncConflict &&
+      {/* Fallback Auto-Detected Google Drive Backup Restore Offer (Premium / Trial only) */}
+      {isGoogleDriveBackupEntitled &&
+        canUseGoogleDriveRestore() &&
+        !syncConflict &&
         pendingRestoreOffer &&
         pendingRestoreOffer.uid === activeUid &&
         !isGlobalRestoreModalOpen && (

@@ -11,6 +11,7 @@ import {
   Smartphone,
   Tablet,
   TimerOff,
+  Unlink,
   UserCheck,
   X,
 } from "lucide-react";
@@ -18,7 +19,10 @@ import type { AdminUserRecord } from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
 import type { SubscriptionStatus } from "@/types/supabase";
 import type { UserRole } from "@shared/adminAccess";
-import { PLAN_DEFINITIONS } from "@/utils/subscriptionStorage";
+import {
+  ADMIN_UNRESTRICTED_ENTITLEMENTS,
+  PLAN_DEFINITIONS,
+} from "@/utils/subscriptionStorage";
 
 interface AdminUserDetailsModalProps {
   user: AdminUserRecord | null;
@@ -37,6 +41,7 @@ interface AdminUserDetailsModalProps {
   onResetUsage: (userId: string, scope: "ocr" | "ai" | "all", note?: string) => Promise<void>;
   onUpdateRole: (userId: string, role: UserRole, note?: string) => Promise<void>;
   onRecoverProfile: (userId: string) => Promise<void>;
+  onUnbindGoogleDrive: (userId: string, note?: string) => Promise<void>;
 }
 
 const PLAN_OPTIONS: UserPlan[] = ["TRIAL", "BASIC", "PLUS", "PREMIUM"];
@@ -92,6 +97,7 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
   onResetUsage,
   onUpdateRole,
   onRecoverProfile,
+  onUnbindGoogleDrive,
 }) => {
   const [selectedPlan, setSelectedPlan] = useState<UserPlan>("BASIC");
   const [selectedStatus, setSelectedStatus] = useState<SubscriptionStatus>("ACTIVE");
@@ -113,10 +119,11 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
   if (!user) return null;
 
   const isSelf = Boolean(currentAdminUserId && user.id === currentAdminUserId);
+  const isAdminAccount = user.role === "ADMIN";
   const isActionBusy = busyAction !== null;
-  const effectiveEntitlements = (
-    PLAN_DEFINITIONS[user.plan] || PLAN_DEFINITIONS.BASIC
-  ).features;
+  const effectiveEntitlements = isAdminAccount
+    ? ADMIN_UNRESTRICTED_ENTITLEMENTS.features
+    : (PLAN_DEFINITIONS[user.plan] || PLAN_DEFINITIONS.BASIC).features;
 
   const hasChanges =
     selectedPlan !== user.plan ||
@@ -206,6 +213,17 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
   const handleRecover = () =>
     runAction("recover", "Profile row recovered in public.profiles.", () =>
       onRecoverProfile(user.id)
+    );
+
+  const handleUnbindDrive = () =>
+    runAction(
+      "unbind_drive",
+      "Google Drive backup binding cleared and logged in Audit Log.",
+      () =>
+        onUnbindGoogleDrive(
+          user.id,
+          note.trim() || "Admin support recovery: unbound Google Drive backup account"
+        )
     );
 
   return (
@@ -307,7 +325,7 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                 <p className="font-medium text-slate-900 dark:text-slate-100 mt-0.5">
                   <span
                     className={
-                      user.role === "ADMIN"
+                      isAdminAccount
                         ? "font-bold text-violet-700 dark:text-violet-300"
                         : ""
                     }
@@ -316,6 +334,7 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                   </span>{" "}
                   <span aria-hidden="true">·</span> {user.plan} <span aria-hidden="true">·</span>{" "}
                   {user.subscriptionStatus}
+                  {isAdminAccount ? " · Effective: ADMIN_UNRESTRICTED" : ""}
                 </p>
               </div>
               <div>
@@ -536,10 +555,16 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
 
             <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700/70 space-y-2">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                Effective Feature Entitlements ({user.plan})
+                Effective Feature Entitlements (
+                {isAdminAccount ? "ADMIN_UNRESTRICTED · Unlimited Access" : user.plan})
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
                 {[
+                  {
+                    label: "Supabase Cloud Storage & Sync",
+                    allowed: true,
+                    gateLabel: "All Plans",
+                  },
                   {
                     label: "Home Inventory & Tracking",
                     allowed: effectiveEntitlements.homeInventory,
@@ -553,6 +578,13 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                   {
                     label: "Inventory AI & Analytics",
                     allowed: effectiveEntitlements.inventoryAi,
+                    gateLabel: "Premium Only",
+                  },
+                  {
+                    label: "Google Drive Backup / Restore",
+                    allowed:
+                      effectiveEntitlements.googleDriveBackup &&
+                      effectiveEntitlements.googleDriveRestore,
                     gateLabel: "Premium Only",
                   },
                   {
@@ -634,6 +666,73 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
             </div>
           </section>
 
+          {/* Google Drive Single-Account Backup Binding & Support Recovery */}
+          <section className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Unlink className="w-4 h-4 text-purple-600 dark:text-purple-400 shrink-0" />
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Google Drive Backup Binding
+                </h4>
+              </div>
+              <span
+                className={`text-xs font-semibold ${
+                  user.googleDriveAccountIdentifier
+                    ? "text-emerald-700 dark:text-emerald-300"
+                    : "text-slate-500 dark:text-slate-400"
+                }`}
+              >
+                {user.googleDriveAccountIdentifier ? "Connected (1:1 Locked)" : "Not Bound"}
+              </span>
+            </div>
+
+            {user.googleDriveAccountIdentifier ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-slate-50 dark:bg-slate-800/50 p-3 rounded-lg border border-slate-100 dark:border-slate-800">
+                <div className="min-w-0">
+                  <span className="text-slate-500 dark:text-slate-400 block">Drive Identifier</span>
+                  <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 break-all">
+                    {user.googleDriveAccountIdentifier}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-slate-500 dark:text-slate-400 block">Drive Email</span>
+                  <span className="font-medium text-slate-900 dark:text-slate-100 break-all">
+                    {user.googleDriveEmail || "—"}
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <span className="text-slate-500 dark:text-slate-400 block">Bound At</span>
+                  <span className="font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                    {formatDateTime(user.googleDriveConnectedAt)}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                No Google Drive backup account is currently bound to this user.
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-lg">
+                Support recovery clears this 1:1 Google Drive binding so the user or another authorized account can connect cleanly without auto-reassignment.
+              </p>
+              <button
+                type="button"
+                disabled={isActionBusy || !user.googleDriveAccountIdentifier}
+                onClick={handleUnbindDrive}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-lg border border-purple-200 dark:border-purple-800 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-800 dark:text-purple-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+              >
+                {busyAction === "unbind_drive" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Unlink className="w-3.5 h-3.5" />
+                )}
+                <span>Unbind Google Drive Account</span>
+              </button>
+            </div>
+          </section>
+
           {/* Usage & Storage Statistics */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <section className="space-y-3">
@@ -645,7 +744,9 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                   <span className="text-slate-600 dark:text-slate-400">OCR Used</span>
                   <div className="flex items-center gap-2">
                     <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
-                      {user.ocrUsed}
+                      {isAdminAccount
+                        ? `${user.ocrUsed} (Unlimited Access)`
+                        : user.ocrUsed}
                     </span>
                     <button
                       type="button"
@@ -664,7 +765,9 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                   </span>
                   <div className="flex items-center gap-2">
                     <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
-                      {user.aiRequestsUsed}
+                      {isAdminAccount
+                        ? `${user.aiRequestsUsed} (Unlimited Access)`
+                        : user.aiRequestsUsed}
                     </span>
                     <button
                       type="button"

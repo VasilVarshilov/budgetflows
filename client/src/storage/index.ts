@@ -46,6 +46,7 @@ export function resolveStorageCapabilities(params: {
   hasDriveAccessToken: boolean;
   driveSessionStatus: "disconnected" | "restoring" | "connected" | "standby" | "needs_reauth";
   legacyFirebaseUserPresent?: boolean;
+  isGoogleDriveBackupEntitled?: boolean;
 }): StorageArchitectureCapabilities {
   return {
     sourceOfTruth: SOURCE_OF_TRUTH,
@@ -61,6 +62,7 @@ export function resolveStorageCapabilities(params: {
       hasDriveAccessToken: params.hasDriveAccessToken,
       driveSessionStatus: params.driveSessionStatus,
       legacyFirebaseUserPresent: params.legacyFirebaseUserPresent,
+      isPlanEntitled: params.isGoogleDriveBackupEntitled,
     }),
     deviceDescriptor: supabaseCloudLayer.getDeviceDescriptor({
       userId: params.supabaseUserId,
