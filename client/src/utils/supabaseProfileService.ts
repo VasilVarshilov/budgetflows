@@ -625,50 +625,189 @@ export async function activateTrialForUser(
   };
 }
 
-export async function ensureUsageStatsForUser(
-  client: SupabaseClient,
-  userId: string,
+export interface UsageStatsEnsureOutcome {
+  stats: SupabaseUsageStatsRow | null;
+  error: string | null;
+}
+
+function isMissingColumnDbError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    /does not exist|schema cache|Could not find the/i.test(String(error.message || ""))
+  );
+}
+
+function isRpcMissingError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  const code = String(error.code || "");
+  const msg = String(error.message || "");
+  return (
+    code === "42883" ||
+    code === "PGRST202" ||
+    /could not find the function|does not exist/i.test(msg)
+  );
+}
+
+export function resolveUsagePeriodKey(
+  planState?: Pick<EffectivePlanState, "effectivePlan" | "trialStartDate"> | null,
   now: Date = new Date()
-): Promise<SupabaseUsageStatsRow> {
-  const { data: existing, error: fetchError } = await client
+): string {
+  if (planState?.effectivePlan === "TRIAL") {
+    const startIso = planState.trialStartDate || now.toISOString();
+    return `trial_7_days:${startIso.slice(0, 10)}`;
+  }
+  const y = now.getUTCFullYear();
+  const m = String(now.getUTCMonth() + 1).padStart(2, "0");
+  return `monthly:${y}-${m}`;
+}
+
+export function generateUsageRequestId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `req_${crypto.randomUUID()}`;
+    }
+  } catch {
+    // ignore fallback
+  }
+  return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function selectUsageStatsDirect(
+  client: SupabaseClient,
+  userId: string
+): Promise<{ row: SupabaseUsageStatsRow | null; error: string | null }> {
+  const { data, error } = await client
     .from("usage_stats")
     .select("*")
     .eq("user_id", userId)
     .maybeSingle();
 
-  if (fetchError) {
-    console.warn("[SupabaseUsage] Error loading usage_stats:", fetchError.message);
-    return {
-      user_id: userId,
-      ocr_used: 0,
-      ai_requests_used: 0,
-      usage_reset_date: addOneMonthClamped(now).toISOString(),
-    };
+  if (error) {
+    return { row: null, error: error.message };
+  }
+  return { row: (data as SupabaseUsageStatsRow | null) ?? null, error: null };
+}
+
+export async function ensureUsageStatsOutcome(
+  client: SupabaseClient,
+  userId: string,
+  now: Date = new Date(),
+  options?: {
+    planState?: EffectivePlanState | null;
+    profile?: SupabaseProfileRow | null;
+  }
+): Promise<UsageStatsEnsureOutcome> {
+  const firstRead = await selectUsageStatsDirect(client, userId);
+  if (firstRead.error) {
+    console.warn("[SupabaseUsage] Error loading usage_stats:", firstRead.error);
+    return { stats: null, error: firstRead.error };
   }
 
-  if (!existing) {
+  let resolvedPlanState = options?.planState ?? null;
+  if (!resolvedPlanState && options?.profile) {
+    resolvedPlanState = computeEffectivePlanState(options.profile, now);
+  }
+
+  let row = firstRead.row;
+
+  if (!row) {
+    const defaultResetIso =
+      resolvedPlanState?.effectivePlan === "TRIAL" && resolvedPlanState.trialEndDate
+        ? resolvedPlanState.trialEndDate
+        : addOneMonthClamped(now).toISOString();
+
     const initialStats: SupabaseUsageStatsRow = {
       user_id: userId,
       ocr_used: 0,
       ai_requests_used: 0,
-      usage_reset_date: addOneMonthClamped(now).toISOString(),
+      usage_reset_date: defaultResetIso,
     };
-    const { data: inserted, error: insertError } = await client
+
+    let { data: inserted, error: insertError } = await client
       .from("usage_stats")
       .upsert(initialStats, { onConflict: "user_id", ignoreDuplicates: true })
       .select("*")
       .maybeSingle();
 
-    if (insertError) {
-      console.warn("[SupabaseUsage] Error creating initial usage_stats:", insertError.message);
-      return initialStats;
+    if (insertError && isMissingColumnDbError(insertError)) {
+      const retry = await client
+        .from("usage_stats")
+        .upsert(
+          { user_id: userId, ocr_used: 0, ai_requests_used: 0 },
+          { onConflict: "user_id", ignoreDuplicates: true }
+        )
+        .select("*")
+        .maybeSingle();
+      inserted = retry.data;
+      insertError = retry.error;
     }
-    return (inserted as SupabaseUsageStatsRow) || initialStats;
+
+    if (insertError) {
+      // Check if another concurrent request created it in parallel before failing
+      const afterConflictRead = await selectUsageStatsDirect(client, userId);
+      if (!afterConflictRead.error && afterConflictRead.row) {
+        row = afterConflictRead.row;
+      } else {
+        console.warn("[SupabaseUsage] Error creating initial usage_stats:", insertError.message);
+        return { stats: null, error: insertError.message };
+      }
+    } else if (inserted) {
+      row = inserted as SupabaseUsageStatsRow;
+    } else {
+      // PostgREST returns null on ON CONFLICT DO NOTHING when the row already exists -> re-fetch explicitly!
+      const refetch = await selectUsageStatsDirect(client, userId);
+      if (refetch.error) {
+        return { stats: null, error: refetch.error };
+      }
+      if (!refetch.row) {
+        return {
+          stats: null,
+          error: "Unable to create or load usage_stats row for this account.",
+        };
+      }
+      row = refetch.row;
+    }
   }
 
-  const row = existing as SupabaseUsageStatsRow;
   const resetMs = row.usage_reset_date ? Date.parse(row.usage_reset_date) : NaN;
-  if (Number.isFinite(resetMs) && now.getTime() >= resetMs) {
+  const resetDue = Number.isFinite(resetMs) && now.getTime() >= resetMs;
+
+  if (!resolvedPlanState && resetDue) {
+    // Resolve authoritative plan before resetting counters so an active TRIAL never resets mid-trial!
+    const { data: profData } = await client
+      .from("profiles")
+      .select("*")
+      .eq("id", userId)
+      .maybeSingle();
+    if (profData) {
+      resolvedPlanState = computeEffectivePlanState(profData as SupabaseProfileRow, now);
+    }
+  }
+
+  if (resolvedPlanState?.effectivePlan === "TRIAL") {
+    // Trial quota (10 OCR / 25 AI) spans the full 7-day window and MUST NEVER reset at calendar month rollover.
+    const targetTrialReset = resolvedPlanState.trialEndDate;
+    if (targetTrialReset && row.usage_reset_date !== targetTrialReset) {
+      const { data: aligned } = await client
+        .from("usage_stats")
+        .update({ usage_reset_date: targetTrialReset })
+        .eq("user_id", userId)
+        .select("*")
+        .maybeSingle();
+      if (aligned) {
+        return { stats: aligned as SupabaseUsageStatsRow, error: null };
+      }
+      return {
+        stats: { ...row, usage_reset_date: targetTrialReset },
+        error: null,
+      };
+    }
+    return { stats: row, error: null };
+  }
+
+  if (resetDue) {
     let nextReset = new Date(resetMs);
     while (nextReset.getTime() <= now.getTime()) {
       nextReset = addOneMonthClamped(nextReset);
@@ -678,20 +817,44 @@ export async function ensureUsageStatsForUser(
       ai_requests_used: 0,
       usage_reset_date: nextReset.toISOString(),
     };
-    const { data: updated } = await client
+    const { data: updated, error: resetErr } = await client
       .from("usage_stats")
       .update(resetPayload)
       .eq("user_id", userId)
       .select("*")
       .maybeSingle();
-    if (updated) return updated as SupabaseUsageStatsRow;
-    return {
-      ...row,
-      ...resetPayload,
-    };
+    if (!resetErr && updated) {
+      return { stats: updated as SupabaseUsageStatsRow, error: null };
+    }
+    // Only return local rolled-over stats if DB update succeeded cleanly; otherwise preserve live row
+    if (!resetErr) {
+      return {
+        stats: {
+          ...row,
+          ...resetPayload,
+        },
+        error: null,
+      };
+    }
   }
 
-  return row;
+  return { stats: row, error: null };
+}
+
+export async function ensureUsageStatsForUser(
+  client: SupabaseClient,
+  userId: string,
+  now: Date = new Date(),
+  options?: {
+    planState?: EffectivePlanState | null;
+    profile?: SupabaseProfileRow | null;
+  }
+): Promise<SupabaseUsageStatsRow> {
+  const outcome = await ensureUsageStatsOutcome(client, userId, now, options);
+  if (outcome.stats) {
+    return outcome.stats;
+  }
+  throw new Error(outcome.error || "Unable to load usage statistics.");
 }
 
 export async function loadSubscriptionLimits(
@@ -769,40 +932,113 @@ export async function submitUpgradeRequest(
   };
 }
 
+const userUsageMutationQueue = new Map<string, Promise<unknown>>();
+const completedUsageRequestsCache = new Map<
+  string,
+  {
+    logged: boolean;
+    blocked?: boolean;
+    reason?: "plan_restricted" | "limit_reached";
+    updatedStats?: SupabaseUsageStatsRow;
+    requestId?: string;
+    error?: string;
+  }
+>();
+
+function enqueueUserUsageMutation<T>(
+  userId: string,
+  operation: () => Promise<T>
+): Promise<T> {
+  const prev = userUsageMutationQueue.get(userId) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(() => operation());
+  userUsageMutationQueue.set(userId, next);
+  next.finally(() => {
+    if (userUsageMutationQueue.get(userId) === next) {
+      userUsageMutationQueue.delete(userId);
+    }
+  });
+  return next;
+}
+
+function rememberCompletedUsageRequest(
+  cacheKey: string,
+  value: {
+    logged: boolean;
+    blocked?: boolean;
+    reason?: "plan_restricted" | "limit_reached";
+    updatedStats?: SupabaseUsageStatsRow;
+    requestId?: string;
+    error?: string;
+  }
+): void {
+  if (completedUsageRequestsCache.size >= 500) {
+    const oldestKey = completedUsageRequestsCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      completedUsageRequestsCache.delete(oldestKey);
+    }
+  }
+  completedUsageRequestsCache.set(cacheKey, value);
+}
+
 export async function consumeFeatureUsageViaRpc(
   client: SupabaseClient,
   featureName: FeatureUsageName,
-  metadata?: Record<string, unknown> | null
+  metadata?: Record<string, unknown> | null,
+  requestId?: string | null
 ): Promise<{
   available: boolean;
+  error?: string;
   result?: {
     logged: boolean;
     blocked?: boolean;
     reason?: "plan_restricted" | "limit_reached";
     updatedStats?: SupabaseUsageStatsRow;
+    requestId?: string;
+    error?: string;
   };
 }> {
   try {
     if (typeof (client as any).rpc !== "function") {
       return { available: false };
     }
-    const { data, error } = await client.rpc("check_and_consume_feature_usage", {
+
+    const enrichedMetadata: Record<string, unknown> = {
+      ...(metadata ?? {}),
+      ...(requestId ? { request_id: requestId } : {}),
+    };
+
+    let { data, error } = await client.rpc("check_and_consume_feature_usage", {
       p_feature_name: featureName,
       p_consume: true,
-      p_metadata: metadata ?? null,
+      p_metadata: enrichedMetadata,
+      ...(requestId ? { p_request_id: requestId } : {}),
     });
+
+    // Compatibility with migration 011 3-argument signature if migration 012 hasn't been applied yet
+    if (error && requestId && isRpcMissingError(error)) {
+      const legacyAttempt = await client.rpc("check_and_consume_feature_usage", {
+        p_feature_name: featureName,
+        p_consume: true,
+        p_metadata: enrichedMetadata,
+      });
+      data = legacyAttempt.data;
+      error = legacyAttempt.error;
+    }
+
     if (error) {
-      const msg = String(error.message || "");
-      const code = String((error as { code?: string }).code || "");
-      if (
-        code === "42883" ||
-        code === "PGRST202" ||
-        /could not find the function|does not exist/i.test(msg)
-      ) {
+      if (isRpcMissingError(error)) {
         return { available: false };
       }
+      const msg = String(error.message || "Feature usage RPC error.");
       console.warn("[SupabaseUsageRPC] check_and_consume_feature_usage error:", msg);
-      return { available: false };
+      return {
+        available: true,
+        error: msg,
+        result: {
+          logged: false,
+          error: msg,
+        },
+      };
     }
 
     if (!data || typeof data !== "object") {
@@ -813,6 +1049,7 @@ export async function consumeFeatureUsageViaRpc(
       allowed?: boolean;
       consumed?: boolean;
       reason?: string | null;
+      request_id?: string | null;
       is_admin_unrestricted?: boolean;
       usage_stats?: SupabaseUsageStatsRow | null;
     };
@@ -826,6 +1063,7 @@ export async function consumeFeatureUsageViaRpc(
           reason:
             payload.reason === "limit_reached" ? "limit_reached" : "plan_restricted",
           updatedStats: payload.usage_stats || undefined,
+          requestId: payload.request_id || requestId || undefined,
         },
       };
     }
@@ -836,6 +1074,7 @@ export async function consumeFeatureUsageViaRpc(
         logged: Boolean(payload.consumed),
         blocked: false,
         updatedStats: payload.usage_stats || undefined,
+        requestId: payload.request_id || requestId || undefined,
       },
     };
   } catch {
@@ -853,33 +1092,75 @@ export async function logFeatureUsageToSupabase(
   blocked?: boolean;
   reason?: "plan_restricted" | "limit_reached";
   updatedStats?: SupabaseUsageStatsRow;
+  requestId?: string;
+  error?: string;
 }> {
-  const rpcAttempt = await consumeFeatureUsageViaRpc(client, featureName, metadata);
-  if (rpcAttempt.available && rpcAttempt.result) {
-    return rpcAttempt.result;
-  }
+  return enqueueUserUsageMutation(userId, async () => {
+    const rawReqId =
+      typeof metadata?.request_id === "string" && metadata.request_id.trim()
+        ? metadata.request_id.trim()
+        : typeof metadata?.requestId === "string" && metadata.requestId.trim()
+        ? metadata.requestId.trim()
+        : generateUsageRequestId();
 
-  const isOcr = featureName === "OCR_SCAN";
+    const cacheKey = `${userId}:${rawReqId}`;
+    const cached = completedUsageRequestsCache.get(cacheKey);
+    if (cached && (cached.logged || cached.blocked)) {
+      return cached;
+    }
 
-  // Fallback path when PostgreSQL RPC is not yet deployed: enforce plan & quota BEFORE persisting
-  let current: SupabaseUsageStatsRow;
-  let isAdminAccount = false;
-  try {
-    const [{ data: profData }, statsRow, limits] = await Promise.all([
-      client.from("profiles").select("*").eq("id", userId).maybeSingle(),
-      ensureUsageStatsForUser(client, userId),
-      loadSubscriptionLimits(client),
-    ]);
-    current = statsRow;
+    const rpcAttempt = await consumeFeatureUsageViaRpc(
+      client,
+      featureName,
+      metadata,
+      rawReqId
+    );
+    if (rpcAttempt.available && rpcAttempt.result) {
+      if (rpcAttempt.result.logged || rpcAttempt.result.blocked) {
+        rememberCompletedUsageRequest(cacheKey, rpcAttempt.result);
+      }
+      return rpcAttempt.result;
+    }
+
+    const isOcr = featureName === "OCR_SCAN";
+    const now = new Date();
+
+    // Fallback path when PostgreSQL RPC is not yet deployed:
+    // Load authoritative profile + usage_stats without EVER synthesizing 0/0 on failure.
+    const { data: profData, error: profError } = await client
+      .from("profiles")
+      .select("*")
+      .eq("id", userId)
+      .maybeSingle();
+
+    if (profError) {
+      return { logged: false, error: profError.message };
+    }
 
     const typedProfile = (profData as SupabaseProfileRow | null) ?? null;
-    const planState = computeEffectivePlanState(typedProfile);
-    isAdminAccount =
+    const planState = computeEffectivePlanState(typedProfile, now);
+    const isAdminAccount =
       planState.isAdminUnrestricted ||
       resolveUserRole({
         role: typedProfile?.role,
         email: typedProfile?.email,
       }) === "ADMIN";
+
+    const [statsOutcome, limits] = await Promise.all([
+      ensureUsageStatsOutcome(client, userId, now, { planState, profile: typedProfile }),
+      loadSubscriptionLimits(client),
+    ]);
+
+    if (!statsOutcome.stats) {
+      return {
+        logged: false,
+        error:
+          statsOutcome.error ||
+          "Unable to verify current usage counters. Usage counter was not modified.",
+      };
+    }
+
+    const current = statsOutcome.stats;
 
     if (!isAdminAccount) {
       const activeLimits = limits[planState.effectivePlan] || DEFAULT_SUPABASE_LIMITS.BASIC;
@@ -893,68 +1174,212 @@ export async function logFeatureUsageToSupabase(
         (featureName === "INVENTORY_AI" && planState.effectivePlan === "PLUS") ||
         limit <= 0
       ) {
-        return {
+        const res = {
           logged: false,
           blocked: true,
-          reason: "plan_restricted",
+          reason: "plan_restricted" as const,
           updatedStats: current,
+          requestId: rawReqId,
         };
+        rememberCompletedUsageRequest(cacheKey, res);
+        return res;
       }
 
       if (used >= limit) {
-        return {
+        const res = {
           logged: false,
           blocked: true,
-          reason: "limit_reached",
+          reason: "limit_reached" as const,
           updatedStats: current,
+          requestId: rawReqId,
         };
+        rememberCompletedUsageRequest(cacheKey, res);
+        return res;
       }
     }
-  } catch {
-    current = await ensureUsageStatsForUser(client, userId);
-  }
 
-  const entry: FeatureUsageLogEntry = {
-    user_id: userId,
-    feature_name: featureName,
-    created_at: new Date().toISOString(),
-    metadata: metadata ?? null,
-  };
+    // Check database idempotency if `request_id` column is present on `feature_usage_logs`
+    try {
+      const { data: existingLog, error: idempErr } = await client
+        .from("feature_usage_logs")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("request_id", rawReqId)
+        .maybeSingle();
 
-  let logged = false;
-  try {
-    const { error } = await client.from("feature_usage_logs").insert(entry);
-    if (!error) {
-      logged = true;
-    } else {
-      console.warn("[SupabaseUsageLog] Insert warning:", error.message);
+      if (!idempErr && existingLog) {
+        const res = {
+          logged: true,
+          updatedStats: current,
+          requestId: rawReqId,
+        };
+        rememberCompletedUsageRequest(cacheKey, res);
+        return res;
+      }
+    } catch {
+      // Optional request_id column may not exist on older schema
     }
-  } catch (err) {
-    console.warn("[SupabaseUsageLog] Failed inserting feature_usage_logs:", err);
+
+    const usagePeriod = resolveUsagePeriodKey(planState, now);
+    const enrichedMetadata: Record<string, unknown> = {
+      ...(metadata ?? {}),
+      request_id: rawReqId,
+      usage_period: usagePeriod,
+    };
+
+    const fullEntry: FeatureUsageLogEntry = {
+      user_id: userId,
+      feature_name: featureName,
+      created_at: now.toISOString(),
+      request_id: rawReqId,
+      usage_period: usagePeriod,
+      status: "completed",
+      metadata: enrichedMetadata,
+    };
+
+    let logged = false;
+    let { error: logErr } = await client.from("feature_usage_logs").insert(fullEntry);
+    if (logErr && isMissingColumnDbError(logErr)) {
+      const legacyRetry = await client.from("feature_usage_logs").insert({
+        user_id: userId,
+        feature_name: featureName,
+        created_at: fullEntry.created_at,
+        metadata: enrichedMetadata,
+      });
+      logErr = legacyRetry.error;
+    }
+
+    if (!logErr) {
+      logged = true;
+    } else if (logErr.code === "23505") {
+      // Unique `(user_id, request_id)` conflict -> request was already processed atomically
+      const res = {
+        logged: true,
+        updatedStats: current,
+        requestId: rawReqId,
+      };
+      rememberCompletedUsageRequest(cacheKey, res);
+      return res;
+    } else {
+      console.warn("[SupabaseUsageLog] Insert warning:", logErr.message);
+    }
+
+    // Strict single-column update: NEVER touch the sibling counter!
+    const nextValue = isOcr
+      ? (Number(current.ocr_used) || 0) + 1
+      : (Number(current.ai_requests_used) || 0) + 1;
+    const singleColumnPatch = isOcr
+      ? { ocr_used: nextValue }
+      : { ai_requests_used: nextValue };
+
+    const { data: updated, error: updateErr } = await client
+      .from("usage_stats")
+      .update(singleColumnPatch)
+      .eq("user_id", userId)
+      .select("*")
+      .maybeSingle();
+
+    if (updateErr) {
+      console.warn("[SupabaseUsage] Single-column update warning:", updateErr.message);
+      return {
+        logged: false,
+        updatedStats: current,
+        requestId: rawReqId,
+        error: updateErr.message,
+      };
+    }
+
+    const updatedStats: SupabaseUsageStatsRow = (updated as SupabaseUsageStatsRow) || {
+      ...current,
+      ...singleColumnPatch,
+    };
+    const finalRes = {
+      logged: true,
+      updatedStats,
+      requestId: rawReqId,
+    };
+    rememberCompletedUsageRequest(cacheKey, finalRes);
+    return finalRes;
+  });
+}
+
+export async function refundFeatureUsageToSupabase(
+  client: SupabaseClient,
+  userId: string,
+  featureName: FeatureUsageName,
+  requestId: string,
+  reason: string = "execution_failed"
+): Promise<{
+  refunded: boolean;
+  updatedStats?: SupabaseUsageStatsRow;
+  error?: string;
+}> {
+  const cleanReqId = String(requestId || "").trim();
+  if (!cleanReqId) {
+    return { refunded: false, error: "request_id is required for refund." };
   }
 
-  try {
-    const nextPatch = {
-      ocr_used: (Number(current.ocr_used) || 0) + (isOcr ? 1 : 0),
-      ai_requests_used: (Number(current.ai_requests_used) || 0) + (isOcr ? 0 : 1),
-    };
-    const { data: updated } = await client
+  return enqueueUserUsageMutation(userId, async () => {
+    try {
+      if (typeof (client as any).rpc === "function") {
+        const { data, error } = await client.rpc("refund_feature_usage", {
+          p_request_id: cleanReqId,
+          p_reason: reason,
+        });
+        if (!error && data && typeof data === "object") {
+          const payload = data as {
+            refunded?: boolean;
+            usage_stats?: SupabaseUsageStatsRow | null;
+          };
+          completedUsageRequestsCache.delete(`${userId}:${cleanReqId}`);
+          return {
+            refunded: Boolean(payload.refunded),
+            updatedStats: payload.usage_stats || undefined,
+          };
+        }
+        if (error && !isRpcMissingError(error)) {
+          return { refunded: false, error: error.message };
+        }
+      }
+    } catch {
+      // Fallback below
+    }
+
+    const isOcr = featureName === "OCR_SCAN";
+    await client
+      .from("feature_usage_logs")
+      .update({ status: "refunded" })
+      .eq("user_id", userId)
+      .eq("request_id", cleanReqId);
+
+    const read = await selectUsageStatsDirect(client, userId);
+    if (!read.row) {
+      return { refunded: false, error: read.error || "Usage stats not found." };
+    }
+
+    const nextPatch = isOcr
+      ? { ocr_used: Math.max(0, (Number(read.row.ocr_used) || 0) - 1) }
+      : { ai_requests_used: Math.max(0, (Number(read.row.ai_requests_used) || 0) - 1) };
+
+    const { data: updated, error: updateErr } = await client
       .from("usage_stats")
       .update(nextPatch)
       .eq("user_id", userId)
       .select("*")
       .maybeSingle();
 
+    completedUsageRequestsCache.delete(`${userId}:${cleanReqId}`);
+    if (updateErr) {
+      return { refunded: false, error: updateErr.message };
+    }
     return {
-      logged,
+      refunded: true,
       updatedStats: (updated as SupabaseUsageStatsRow) || {
-        ...current,
+        ...read.row,
         ...nextPatch,
       },
     };
-  } catch {
-    return { logged, updatedStats: current };
-  }
+  });
 }
 
 export interface GoogleDriveBindingResult {
@@ -1046,8 +1471,38 @@ export async function bindGoogleDriveAccountForUser(
     // RPC may not be deployed yet — continue with resilient RLS fallback below
   }
 
-  // Fallback path if RPC is not yet deployed: check current profile & update safely
+  // Fallback path if RPC is not yet deployed: verify Premium/Admin entitlement, check exclusivity, and update safely
   try {
+    const { data: callerProfileRow, error: callerProfileErr } = await client
+      .from("profiles")
+      .select("*")
+      .eq("id", user.id)
+      .maybeSingle();
+
+    if (callerProfileErr || !callerProfileRow) {
+      return {
+        ok: false,
+        code: "ERROR",
+        error:
+          callerProfileErr?.message ||
+          "Unable to verify Google Drive Backup entitlement.",
+      };
+    }
+
+    const callerState = computeEffectivePlanState(
+      callerProfileRow as SupabaseProfileRow,
+      new Date(),
+      { email: user.email }
+    );
+
+    if (!callerState.isAdminUnrestricted && callerState.effectivePlan !== "PREMIUM") {
+      return {
+        ok: false,
+        code: "PREMIUM_REQUIRED",
+        error: "Google Drive Backup is available with Premium.",
+      };
+    }
+
     const { data: existingConflicting } = await client
       .from("profiles")
       .select("id")

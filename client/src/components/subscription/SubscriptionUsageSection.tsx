@@ -385,8 +385,7 @@ export const SubscriptionUsageSection: React.FC = () => {
                 <p className="text-xs text-indigo-800/90 dark:text-indigo-300 mt-0.5">
                   {t("subscription.trialPrompt.itemOcr")} · {t("subscription.trialPrompt.itemAiChat")} ·{" "}
                   {t("subscription.trialPrompt.itemAiAnalysis")} ·{" "}
-                  {t("subscription.trialPrompt.itemHomeInventory")} ·{" "}
-                  {t("subscription.trialPrompt.itemGoogleDriveBackup")}
+                  {t("subscription.trialPrompt.itemHomeInventory")}
                 </p>
               </div>
             </div>

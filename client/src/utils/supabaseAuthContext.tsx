@@ -13,6 +13,8 @@ import { resolveUserRole, type UserRole } from "@shared/adminAccess";
 import {
   clearAuthenticatedEntitlementSession,
   exitAdminSubscriptionSimulation,
+  FEATURE_USAGE_REFUND_EVENT,
+  markFeatureUsageCommitted,
   setAdminSubscriptionSimulation,
   syncSupabaseSubscriptionSnapshot,
 } from "./subscriptionStorage";
@@ -34,11 +36,12 @@ import {
   computeEffectivePlanState,
   DEFAULT_SUPABASE_LIMITS,
   ensureProfileAndTrialOutcome,
-  ensureUsageStatsForUser,
+  ensureUsageStatsOutcome,
   loadSubscriptionLimits,
   loadUserUpgradeRequests,
   logFeatureUsageToSupabase,
   normalizeSubscriptionLimitsRows,
+  refundFeatureUsageToSupabase,
   submitUpgradeRequest,
 } from "./supabaseProfileService";
 
@@ -164,7 +167,16 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const clientRef = useRef<SupabaseClient | null>(null);
   const userRef = useRef<User | null>(null);
+  const usageStatsRef = useRef<SupabaseUsageStatsRow | null>(null);
   const hydrationInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
+  const usageMutationQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const pendingSyncSourceRef = useRef<
+    "hydration" | "usage_mutation" | "admin_reset" | "trial_start"
+  >("hydration");
+
+  useEffect(() => {
+    usageStatsRef.current = usageStats;
+  }, [usageStats]);
 
   const hydrateUserAccount = useCallback(
     async (
@@ -207,19 +219,24 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
             }
           }
 
-          const [profileOutcome, ensuredStats, loadedLimits, loadedRequests] =
-            await Promise.all([
-              ensureProfileAndTrialOutcome(
-                activeClient,
-                activeUser,
-                pendingName,
-                new Date(),
-                { accessToken }
-              ),
-              ensureUsageStatsForUser(activeClient, activeUser.id),
-              loadSubscriptionLimits(activeClient),
-              loadUserUpgradeRequests(activeClient, activeUser.id),
-            ]);
+          const [profileOutcome, loadedLimits, loadedRequests] = await Promise.all([
+            ensureProfileAndTrialOutcome(
+              activeClient,
+              activeUser,
+              pendingName,
+              new Date(),
+              { accessToken }
+            ),
+            loadSubscriptionLimits(activeClient),
+            loadUserUpgradeRequests(activeClient, activeUser.id),
+          ]);
+
+          const statsOutcome = await ensureUsageStatsOutcome(
+            activeClient,
+            activeUser.id,
+            new Date(),
+            { profile: profileOutcome.profile }
+          );
 
           if (pendingName && typeof window !== "undefined") {
             try {
@@ -231,9 +248,20 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
           if (userRef.current?.id !== activeUser.id) return;
 
+          const hasPriorStatsForSameUser =
+            usageStatsRef.current?.user_id === activeUser.id;
+          const effectiveError =
+            profileOutcome.error ||
+            (!statsOutcome.stats && !hasPriorStatsForSameUser ? statsOutcome.error : null);
+
+          pendingSyncSourceRef.current = "hydration";
           setProfile(profileOutcome.profile);
-          setProfileError(profileOutcome.error);
-          setUsageStats(ensuredStats);
+          setProfileError(effectiveError);
+          if (statsOutcome.stats) {
+            setUsageStats(statsOutcome.stats);
+          } else if (!hasPriorStatsForSameUser) {
+            setUsageStats(null);
+          }
           setLimitsMap(loadedLimits);
           setUpgradeRequests(loadedRequests);
         } finally {
@@ -433,11 +461,22 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [hydrateUserAccount]);
 
-  // Listen for feature usage events dispatched anywhere in the app (OCR_SCAN, AI_CHAT, AI_MONTHLY_REVIEW, AI_ANALYSIS, INVENTORY_AI)
+  // Listen for feature usage and refund events dispatched anywhere in the app
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    const handleFeatureUsage = async (event: Event) => {
+    const enqueueUserUsageTask = (uid: string, taskFn: () => Promise<void>) => {
+      const prev = usageMutationQueueRef.current.get(uid) ?? Promise.resolve();
+      const next = prev.catch(() => undefined).then(taskFn);
+      usageMutationQueueRef.current.set(uid, next);
+      void next.finally(() => {
+        if (usageMutationQueueRef.current.get(uid) === next) {
+          usageMutationQueueRef.current.delete(uid);
+        }
+      });
+    };
+
+    const handleFeatureUsage = (event: Event) => {
       const detail = (event as CustomEvent<{
         feature_name?: FeatureUsageName;
         metadata?: Record<string, unknown> | null;
@@ -449,16 +488,86 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       const activeUser = userRef.current;
       if (!activeClient || !activeUser) return;
 
-      const result = await logFeatureUsageToSupabase(
-        activeClient,
-        activeUser.id,
-        featureName,
-        detail?.metadata
-      );
-      if (result.updatedStats && userRef.current?.id === activeUser.id) {
-        setUsageStats(result.updatedStats);
-        window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
-      }
+      const targetUid = activeUser.id;
+      const rawReqId =
+        typeof detail?.metadata?.request_id === "string"
+          ? detail.metadata.request_id
+          : typeof detail?.metadata?.requestId === "string"
+          ? detail.metadata.requestId
+          : null;
+
+      enqueueUserUsageTask(targetUid, async () => {
+        const result = await logFeatureUsageToSupabase(
+          activeClient,
+          targetUid,
+          featureName,
+          detail?.metadata
+        );
+        markFeatureUsageCommitted(
+          result.requestId || rawReqId,
+          featureName === "OCR_SCAN" ? "ocr" : "ai"
+        );
+        if (result.updatedStats && userRef.current?.id === targetUid) {
+          const nextStats = result.updatedStats;
+          const isOcr = featureName === "OCR_SCAN";
+          pendingSyncSourceRef.current = "usage_mutation";
+          setUsageStats((prev) => {
+            if (
+              prev &&
+              prev.user_id === targetUid &&
+              (!prev.usage_reset_date ||
+                !nextStats.usage_reset_date ||
+                prev.usage_reset_date === nextStats.usage_reset_date)
+            ) {
+              return {
+                ...nextStats,
+                ocr_used: isOcr
+                  ? Math.max(Number(prev.ocr_used) || 0, Number(nextStats.ocr_used) || 0)
+                  : Number(prev.ocr_used) || Number(nextStats.ocr_used) || 0,
+                ai_requests_used: !isOcr
+                  ? Math.max(
+                      Number(prev.ai_requests_used) || 0,
+                      Number(nextStats.ai_requests_used) || 0
+                    )
+                  : Number(prev.ai_requests_used) || Number(nextStats.ai_requests_used) || 0,
+              };
+            }
+            return nextStats;
+          });
+          window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+        }
+      });
+    };
+
+    const handleFeatureRefund = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        feature_name?: FeatureUsageName;
+        request_id?: string;
+        reason?: string;
+      }>)?.detail;
+      const featureName = detail?.feature_name;
+      const requestId = String(detail?.request_id || "").trim();
+      if (!featureName || !requestId) return;
+
+      const activeClient = clientRef.current;
+      const activeUser = userRef.current;
+      if (!activeClient || !activeUser) return;
+
+      const targetUid = activeUser.id;
+      enqueueUserUsageTask(targetUid, async () => {
+        const res = await refundFeatureUsageToSupabase(
+          activeClient,
+          targetUid,
+          featureName,
+          requestId,
+          detail?.reason || "execution_failed"
+        );
+        if (res.refunded && res.updatedStats && userRef.current?.id === targetUid) {
+          pendingSyncSourceRef.current = "usage_mutation";
+          setUsageStats(res.updatedStats);
+          window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+        }
+      });
     };
 
     const handleAccountChanged = () => {
@@ -466,9 +575,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     };
 
     window.addEventListener(FEATURE_USAGE_EVENT, handleFeatureUsage);
+    window.addEventListener(FEATURE_USAGE_REFUND_EVENT, handleFeatureRefund);
     window.addEventListener("budgetflows:account-changed", handleAccountChanged);
     return () => {
       window.removeEventListener(FEATURE_USAGE_EVENT, handleFeatureUsage);
+      window.removeEventListener(FEATURE_USAGE_REFUND_EVENT, handleFeatureRefund);
       window.removeEventListener("budgetflows:account-changed", handleAccountChanged);
     };
   }, []);
@@ -766,6 +877,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     if (userRef.current?.id === activeUser.id) {
+      pendingSyncSourceRef.current = "trial_start";
       setProfile(res.profile);
       setProfileError(null);
       if (res.usageStats) {
@@ -788,6 +900,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         isLoading: false,
         error: null,
         simulatedPlan: nextRole === "ADMIN" ? simulatedPlan : null,
+        syncSource: "trial_start",
       });
     }
 
@@ -898,6 +1011,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     const stillFetchingInitialProfile = Boolean(user && !profile && !profileError);
+    const syncSource = pendingSyncSourceRef.current;
+    pendingSyncSourceRef.current = "hydration";
     syncSupabaseSubscriptionSnapshot({
       uid: user.id,
       role: userRole,
@@ -907,6 +1022,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       isLoading: isLoading || isProfileLoading || stillFetchingInitialProfile,
       error: !profile ? profileError : null,
       simulatedPlan: activeSimulatedPlan,
+      syncSource,
     });
   }, [
     user?.id,

@@ -1300,7 +1300,7 @@ export const CloudSyncProvider: React.FC<{
       ) {
         return false;
       }
-      return effectiveEntitlement === "PREMIUM" || effectiveEntitlement === "TRIAL";
+      return effectiveEntitlement === "PREMIUM";
     }
     return canUseGoogleDriveBackup(unifiedIdentity.effectiveUid);
   }, [

@@ -1,0 +1,253 @@
+name: Secure Supabase Database Backup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Dump, Encrypt & Verify Supabase Backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup official Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Validate secrets and prepare isolated temporary directories
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_BACKUP_ENCRYPTION_KEY: ${{ secrets.SUPABASE_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::Missing required GitHub secret: SUPABASE_DB_URL"
+            exit 1
+          fi
+
+          if [ -z "${SUPABASE_BACKUP_ENCRYPTION_KEY:-}" ]; then
+            echo "::error::Missing required GitHub secret: SUPABASE_BACKUP_ENCRYPTION_KEY"
+            exit 1
+          fi
+
+          if [ "${#SUPABASE_BACKUP_ENCRYPTION_KEY}" -lt 16 ]; then
+            echo "::error::SUPABASE_BACKUP_ENCRYPTION_KEY must be at least 16 characters."
+            exit 1
+          fi
+
+          WORK_DIR="$(mktemp -d "${RUNNER_TEMP}/bf365-backup-work.XXXXXX")"
+          ARTIFACT_DIR="$(mktemp -d "${RUNNER_TEMP}/bf365-backup-artifact.XXXXXX")"
+          chmod 700 "$WORK_DIR" "$ARTIFACT_DIR"
+
+          BACKUP_TS="$(date -u +%Y%m%dT%H%M%SZ)"
+          ENCRYPTED_ARCHIVE="${ARTIFACT_DIR}/budget-force-365-supabase-backup-${BACKUP_TS}.tar.gz.enc"
+
+          {
+            echo "WORK_DIR=${WORK_DIR}"
+            echo "ARTIFACT_DIR=${ARTIFACT_DIR}"
+            echo "BACKUP_TS=${BACKUP_TS}"
+            echo "ENCRYPTED_ARCHIVE=${ENCRYPTED_ARCHIVE}"
+          } >> "$GITHUB_ENV"
+
+          echo "Prepared isolated temporary directories."
+
+      - name: Verify database connectivity
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          if command -v psql >/dev/null 2>&1; then
+            if ! psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -Atqc "SELECT 1;" >/dev/null 2>&1; then
+              echo "::error::Database connection failed. Ensure SUPABASE_DB_URL points to your IPv4 Supabase Session Pooler connection string and credentials are valid."
+              exit 1
+            fi
+            echo "Database connection check succeeded."
+          else
+            echo "::notice::psql not found on runner; Supabase CLI will validate database connectivity during dump."
+          fi
+
+      - name: Create modular database dumps (roles, schema, data)
+        shell: bash
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+
+          cleanup_on_error() {
+            rm -rf -- "${WORK_DIR:-}"
+          }
+          trap cleanup_on_error ERR
+
+          echo "Exporting cluster roles..."
+          supabase db dump --db-url "$SUPABASE_DB_URL" --role-only -f "${WORK_DIR}/roles.sql" >/dev/null
+
+          echo "Exporting database schema, RLS policies, functions, and triggers..."
+          supabase db dump --db-url "$SUPABASE_DB_URL" -f "${WORK_DIR}/schema.sql" >/dev/null
+
+          echo "Exporting public & authentication table data (excluding internal auth.schema_migrations)..."
+          supabase db dump --db-url "$SUPABASE_DB_URL" --data-only --use-copy --schema public,auth -x auth.schema_migrations -f "${WORK_DIR}/data.sql" >/dev/null
+
+      - name: Verify SQL dumps exist and are non-empty
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          for file_name in roles.sql schema.sql data.sql; do
+            file_path="${WORK_DIR}/${file_name}"
+            if [ ! -f "$file_path" ] || [ ! -s "$file_path" ]; then
+              echo "::error::Expected database dump ${file_name} is missing or empty."
+              exit 1
+            fi
+            size_bytes="$(wc -c < "$file_path" | tr -d '[:space:]')"
+            echo "Verified ${file_name} (${size_bytes} bytes)"
+          done
+
+          if ! grep -qiE "CREATE TABLE|CREATE POLICY|CREATE (OR REPLACE )?FUNCTION|CREATE TRIGGER" "${WORK_DIR}/schema.sql"; then
+            echo "::error::schema.sql failed structural verification (expected schema/policy/function/trigger DDL)."
+            exit 1
+          fi
+
+          if ! grep -qiE "^(COPY |INSERT INTO )" "${WORK_DIR}/data.sql"; then
+            echo "::error::data.sql failed data verification (expected COPY/INSERT statements)."
+            exit 1
+          fi
+
+          echo "All three SQL dumps passed structural and non-empty verification."
+
+      - name: Archive, encrypt with AES-256-GCM, and wipe plaintext dumps
+        shell: bash
+        env:
+          SUPABASE_BACKUP_ENCRYPTION_KEY: ${{ secrets.SUPABASE_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+
+          cleanup_on_error() {
+            rm -rf -- "${WORK_DIR:-}"
+          }
+          trap cleanup_on_error ERR
+
+          tar -C "${WORK_DIR}" -czf "${WORK_DIR}/backup.tar.gz" roles.sql schema.sql data.sql
+
+          if [ ! -s "${WORK_DIR}/backup.tar.gz" ]; then
+            echo "::error::Compressed archive creation failed or produced an empty file."
+            exit 1
+          fi
+
+          node .github/scripts/backup-crypto.mjs encrypt "${WORK_DIR}/backup.tar.gz" "${ENCRYPTED_ARCHIVE}"
+
+          if [ ! -f "${ENCRYPTED_ARCHIVE}" ] || [ ! -s "${ENCRYPTED_ARCHIVE}" ]; then
+            echo "::error::Encryption failed: encrypted archive missing or empty."
+            exit 1
+          fi
+
+          # Immediately remove all plaintext temporary SQL dumps and intermediate tarball
+          rm -rf -- "${WORK_DIR}"
+
+          enc_bytes="$(wc -c < "${ENCRYPTED_ARCHIVE}" | tr -d '[:space:]')"
+          echo "Encrypted archive created (${enc_bytes} bytes) and plaintext working directory deleted."
+
+      - name: Verify encrypted archive decryption & archive integrity
+        shell: bash
+        env:
+          SUPABASE_BACKUP_ENCRYPTION_KEY: ${{ secrets.SUPABASE_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          if [ -e "${WORK_DIR}" ]; then
+            echo "::error::Plaintext working directory still exists after encryption."
+            exit 1
+          fi
+
+          # Confirm artifact directory contains ONLY the encrypted archive
+          artifact_count="$(find "${ARTIFACT_DIR}" -maxdepth 1 -type f | wc -l | tr -d '[:space:]')"
+          if [ "$artifact_count" -ne 1 ]; then
+            echo "::error::Artifact directory must contain exactly 1 encrypted file (found ${artifact_count})."
+            exit 1
+          fi
+
+          if ! head -c 11 "${ENCRYPTED_ARCHIVE}" | grep -qx "BF365BKUPv1"; then
+            echo "::error::Encrypted archive header verification failed."
+            exit 1
+          fi
+
+          # Ensure no stray unencrypted dumps exist in the repository checkout directory
+          if find "${GITHUB_WORKSPACE}" -maxdepth 2 -type f \( -name "roles.sql" -o -name "schema.sql" -o -name "data.sql" -o -name "backup.tar.gz" \) | grep -q .; then
+            echo "::error::Unexpected plaintext backup file detected in workspace."
+            exit 1
+          fi
+
+          # Stream-decrypt directly in memory pipe into `tar -tvzf -` (no plaintext written to disk)
+          tar_listing="$(node .github/scripts/backup-crypto.mjs decrypt "${ENCRYPTED_ARCHIVE}" - | tar -tvzf -)"
+
+          for required_entry in roles.sql schema.sql data.sql; do
+            entry_line="$(printf '%s\n' "$tar_listing" | grep -E "[[:space:]](\./)?${required_entry}$" || true)"
+            if [ -z "$entry_line" ]; then
+              echo "::error::Decrypted archive is missing ${required_entry}."
+              exit 1
+            fi
+            entry_size="$(printf '%s\n' "$entry_line" | awk '{print $3}')"
+            if [ -z "$entry_size" ] || [ "$entry_size" -le 0 ]; then
+              echo "::error::Decrypted entry ${required_entry} has zero byte size."
+              exit 1
+            fi
+            echo "Verified encrypted payload entry: ${required_entry} (${entry_size} bytes inside archive)"
+          done
+
+          echo "Encrypted backup authenticated decryption and content check passed."
+
+      - name: Ensure plaintext cleanup (always)
+        if: always()
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          if [ -n "${WORK_DIR:-}" ] && [ -e "${WORK_DIR}" ]; then
+            rm -rf -- "${WORK_DIR}"
+          fi
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: budget-force-365-supabase-backup
+          path: ${{ env.ARTIFACT_DIR }}
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Cleanup encrypted staging directory
+        if: always()
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          if [ -n "${ARTIFACT_DIR:-}" ] && [ -e "${ARTIFACT_DIR}" ]; then
+            rm -rf -- "${ARTIFACT_DIR}"
+          fi

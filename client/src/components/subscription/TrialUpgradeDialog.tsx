@@ -64,7 +64,6 @@ export const TrialUpgradeDialog: React.FC<TrialUpgradeDialogProps> = ({
     t("subscription.trialPrompt.itemAiAnalysis"),
     t("subscription.trialPrompt.itemMonthlyReviews"),
     t("subscription.trialPrompt.itemHomeInventory"),
-    t("subscription.trialPrompt.itemGoogleDriveBackup"),
   ];
 
   const handleStartTrial = async () => {

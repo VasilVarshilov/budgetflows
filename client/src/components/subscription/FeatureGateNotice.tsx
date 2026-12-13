@@ -118,7 +118,6 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
         t("subscription.trialPrompt.itemAiAnalysis"),
         t("subscription.trialPrompt.itemMonthlyReviews"),
         t("subscription.trialPrompt.itemHomeInventory"),
-        t("subscription.trialPrompt.itemGoogleDriveBackup"),
       ];
 
   const handleStartTrial = async () => {

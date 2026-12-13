@@ -2425,7 +2425,7 @@ const AppContent: React.FC = () => {
         </div>
       </nav>
 
-      {/* Google Drive Backup Restore & Conflict Resolution Modal (Premium / Trial only) */}
+      {/* Google Drive Backup Restore & Conflict Resolution Modal (Premium & Admin Unrestricted only) */}
       {isGoogleDriveBackupEntitled &&
         canUseGoogleDriveRestore() &&
         syncConflict &&
@@ -2582,7 +2582,7 @@ const AppContent: React.FC = () => {
           </div>
         )}
 
-      {/* Fallback Auto-Detected Google Drive Backup Restore Offer (Premium / Trial only) */}
+      {/* Fallback Auto-Detected Google Drive Backup Restore Offer (Premium & Admin Unrestricted only) */}
       {isGoogleDriveBackupEntitled &&
         canUseGoogleDriveRestore() &&
         !syncConflict &&

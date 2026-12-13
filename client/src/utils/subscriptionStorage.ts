@@ -93,6 +93,9 @@ export const PLAN_DEFINITIONS: Record<UserPlan, PlanEntitlements> = {
     periodKind: "trial_7_days",
     features: {
       ...ALL_FEATURES_ENABLED,
+      archiveImport: false,
+      googleDriveBackup: false,
+      googleDriveRestore: false,
     },
   },
   BASIC: {
@@ -172,6 +175,8 @@ let dynamicLimitOverrides: Partial<
  * Authoritative in-memory authenticated session state populated strictly from SupabaseAuthContext.
  * Never persisted as an admin trust flag in localStorage and never overridden by stale cross-UID caches.
  */
+export const FEATURE_USAGE_REFUND_EVENT = "budgetflows:feature-usage-refund";
+
 interface AuthenticatedEntitlementSession {
   supabaseUid: string;
   role: UserRole;
@@ -182,9 +187,53 @@ interface AuthenticatedEntitlementSession {
   error: string | null;
   simulatedPlan: UserPlan | null;
   mirrorUids: string[];
+  pendingOcrRequestIds: string[];
+  pendingAiRequestIds: string[];
 }
 
 let authenticatedEntitlementSession: AuthenticatedEntitlementSession | null = null;
+const processedLocalUsageRequestIds = new Set<string>();
+
+function createUsageRequestId(): string {
+  try {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+      return `req_${crypto.randomUUID()}`;
+    }
+  } catch {
+    // ignore fallback
+  }
+  return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function rememberLocalRequestId(reqId: string): void {
+  if (processedLocalUsageRequestIds.size >= 500) {
+    const oldest = processedLocalUsageRequestIds.values().next().value;
+    if (oldest !== undefined) processedLocalUsageRequestIds.delete(oldest);
+  }
+  processedLocalUsageRequestIds.add(reqId);
+}
+
+export function markFeatureUsageCommitted(
+  requestId: string | null | undefined,
+  kind?: "ocr" | "ai"
+): void {
+  if (!requestId || !authenticatedEntitlementSession) return;
+  authenticatedEntitlementSession = {
+    ...authenticatedEntitlementSession,
+    pendingOcrRequestIds:
+      !kind || kind === "ocr"
+        ? authenticatedEntitlementSession.pendingOcrRequestIds.filter(
+            (id) => id !== requestId
+          )
+        : authenticatedEntitlementSession.pendingOcrRequestIds,
+    pendingAiRequestIds:
+      !kind || kind === "ai"
+        ? authenticatedEntitlementSession.pendingAiRequestIds.filter(
+            (id) => id !== requestId
+          )
+        : authenticatedEntitlementSession.pendingAiRequestIds,
+  };
+}
 
 export function resolveEffectiveEntitlement(params: {
   role?: UserRole | string | null;
@@ -357,6 +406,7 @@ export function syncSupabaseSubscriptionSnapshot(params: {
   error?: string | null;
   simulatedPlan?: UserPlan | null;
   mirrorUids?: string[];
+  syncSource?: "hydration" | "usage_mutation" | "admin_reset" | "trial_start";
 }): SubscriptionRecord {
   if (params.limitsMap) {
     const nextOverrides: Partial<
@@ -384,16 +434,15 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     null,
     targetUid
   );
+  const prevAuthSession =
+    authenticatedEntitlementSession?.supabaseUid === targetUid
+      ? authenticatedEntitlementSession
+      : null;
   const now = new Date();
   const nowIso = now.toISOString();
 
   const nextPlan = normalizePlanValue(params.effectivePlanState.effectivePlan);
-  const nextOcrUsed = params.usageStats
-    ? Math.max(0, Math.floor(Number(params.usageStats.ocr_used) || 0))
-    : Math.max(0, Math.floor(Number(existing?.ocr_used) || 0));
-  const nextAiUsed = params.usageStats
-    ? Math.max(0, Math.floor(Number(params.usageStats.ai_requests_used) || 0))
-    : Math.max(0, Math.floor(Number(existing?.ai_requests_used) || 0));
+  const syncSource = params.syncSource || "hydration";
   const nextTrialUsed = Boolean(params.effectivePlanState.trialUsed);
   const nextTrialStart =
     params.effectivePlanState.trialStartDate ||
@@ -402,10 +451,60 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     params.effectivePlanState.trialEndDate ||
     (nextTrialUsed ? existing?.trial_end_date || "" : "");
   const nextResetDate =
-    params.usageStats?.usage_reset_date ||
-    existing?.usage_reset_date ||
-    nextTrialEnd ||
-    addOneMonthClamped(now).toISOString();
+    nextPlan === "TRIAL" && nextTrialEnd
+      ? nextTrialEnd
+      : params.usageStats?.usage_reset_date ||
+        existing?.usage_reset_date ||
+        nextTrialEnd ||
+        addOneMonthClamped(now).toISOString();
+
+  const rawIncomingOcr = params.usageStats
+    ? Math.max(0, Math.floor(Number(params.usageStats.ocr_used) || 0))
+    : prevAuthSession
+    ? prevAuthSession.record.ocr_used
+    : Math.max(0, Math.floor(Number(existing?.ocr_used) || 0));
+  const rawIncomingAi = params.usageStats
+    ? Math.max(0, Math.floor(Number(params.usageStats.ai_requests_used) || 0))
+    : prevAuthSession
+    ? prevAuthSession.record.ai_requests_used
+    : Math.max(0, Math.floor(Number(existing?.ai_requests_used) || 0));
+
+  const sameIsoInstant = (a?: string | null, b?: string | null): boolean => {
+    const cleanA = String(a || "").trim();
+    const cleanB = String(b || "").trim();
+    if (!cleanA && !cleanB) return true;
+    if (cleanA === cleanB) return true;
+    const msA = Date.parse(cleanA);
+    const msB = Date.parse(cleanB);
+    return Number.isFinite(msA) && Number.isFinite(msB) && msA === msB;
+  };
+
+  const samePeriodAsPrev =
+    Boolean(prevAuthSession) &&
+    prevAuthSession!.record.user_plan === nextPlan &&
+    (nextPlan === "TRIAL"
+      ? sameIsoInstant(prevAuthSession!.record.trial_start_date, nextTrialStart)
+      : sameIsoInstant(prevAuthSession!.record.usage_reset_date, nextResetDate));
+
+  // Protect in-flight optimistic increments against stale out-of-order hydration reads
+  const shouldKeepPending = syncSource === "hydration" && samePeriodAsPrev;
+  const pendingOcrIds =
+    syncSource === "admin_reset" || syncSource === "trial_start"
+      ? []
+      : prevAuthSession?.pendingOcrRequestIds || [];
+  const pendingAiIds =
+    syncSource === "admin_reset" || syncSource === "trial_start"
+      ? []
+      : prevAuthSession?.pendingAiRequestIds || [];
+
+  const nextOcrUsed =
+    shouldKeepPending && pendingOcrIds.length > 0 && prevAuthSession
+      ? Math.max(rawIncomingOcr, prevAuthSession.record.ocr_used)
+      : rawIncomingOcr;
+  const nextAiUsed =
+    shouldKeepPending && pendingAiIds.length > 0 && prevAuthSession
+      ? Math.max(rawIncomingAi, prevAuthSession.record.ai_requests_used)
+      : rawIncomingAi;
 
   const baseRecord = ensureAndSyncSubscription(targetUid);
   const nextRecord: SubscriptionRecord = {
@@ -460,12 +559,21 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     supabaseUid: targetUid,
     role: verifiedRole,
     effectivePlanState: params.effectivePlanState,
-    usageStats: params.usageStats,
+    usageStats: params.usageStats
+      ? {
+          ...params.usageStats,
+          ocr_used: nextOcrUsed,
+          ai_requests_used: nextAiUsed,
+          usage_reset_date: nextResetDate,
+        }
+      : prevAuthSession?.usageStats ?? null,
     record: nextRecord,
     isLoading: Boolean(params.isLoading),
     error: params.error ?? null,
     simulatedPlan: normalizedSimPlan,
     mirrorUids: Array.from(candidateMirrors),
+    pendingOcrRequestIds: pendingOcrIds,
+    pendingAiRequestIds: pendingAiIds,
   };
 
   // Skip persisting temporary synthetic BASIC during loading or error states
@@ -758,6 +866,7 @@ export function reconcileSubscriptionLifecycle(
   let nextPlan: UserPlan = user_plan;
 
   // 1. Check 7-day Trial expiration (downgrades to BASIC automatically unless upgraded)
+  //    While active on TRIAL, usage quota spans the full 7-day window and MUST NEVER reset at calendar month boundaries.
   if (nextPlan === "TRIAL" && trialEndDate && now.getTime() >= trialEndDate.getTime()) {
     nextPlan = "BASIC";
     trial_used = true;
@@ -768,6 +877,11 @@ export function reconcileSubscriptionLifecycle(
       resetDate = addOneMonthClamped(resetDate);
     }
     changed = true;
+  } else if (nextPlan === "TRIAL" && trialEndDate) {
+    if (resetDate.getTime() !== trialEndDate.getTime()) {
+      resetDate = trialEndDate;
+      changed = true;
+    }
   } else if (nextPlan !== "TRIAL" && now.getTime() >= resetDate.getTime()) {
     // 2. Automatic monthly usage reset when usage_reset_date is reached
     while (resetDate.getTime() <= now.getTime()) {
@@ -1562,8 +1676,13 @@ function recordMonthlyUsageAnalytics(
 
 export function consumeOcrUsage(
   specificUid?: string,
-  now: Date = new Date()
-): FeatureAccessCheckResult & { consumed: boolean; record: SubscriptionRecord } {
+  now: Date = new Date(),
+  options?: { requestId?: string; metadata?: Record<string, unknown> }
+): FeatureAccessCheckResult & {
+  consumed: boolean;
+  record: SubscriptionRecord;
+  requestId?: string;
+} {
   const useSession = doesUidUseAuthSession(specificUid) && authenticatedEntitlementSession;
   const targetUid = useSession
     ? authenticatedEntitlementSession!.supabaseUid
@@ -1576,6 +1695,45 @@ export function consumeOcrUsage(
     return { ...access, consumed: false, record: current };
   }
 
+  const requestId =
+    options?.requestId && options.requestId.trim()
+      ? options.requestId.trim()
+      : createUsageRequestId();
+
+  // Idempotent guard: duplicate invocation with same requestId never increments twice
+  if (processedLocalUsageRequestIds.has(`${targetUid}:${requestId}`)) {
+    const entitlements = getEffectivePlanEntitlements(current.user_plan);
+    if (snapshot.isAdminUnrestricted) {
+      return {
+        allowed: true,
+        consumed: true,
+        plan: current.user_plan,
+        effectiveEntitlement: "ADMIN_UNRESTRICTED",
+        isAdminUnrestricted: true,
+        used: current.ocr_used,
+        limit: Number.POSITIVE_INFINITY,
+        remaining: Number.POSITIVE_INFINITY,
+        record: current,
+        requestId,
+      };
+    }
+    return {
+      allowed: true,
+      consumed: true,
+      plan: current.user_plan,
+      effectiveEntitlement: current.user_plan,
+      isAdminUnrestricted: false,
+      used: current.ocr_used,
+      limit: entitlements.ocrLimit,
+      remaining: Math.max(0, entitlements.ocrLimit - current.ocr_used),
+      record: current,
+      requestId,
+    };
+  }
+
+  rememberLocalRequestId(`${targetUid}:${requestId}`);
+
+  // Single-counter increment ONLY: never modify ai_requests_used
   const nextRecord: SubscriptionRecord = {
     ...current,
     ocr_used: current.ocr_used + 1,
@@ -1596,6 +1754,10 @@ export function consumeOcrUsage(
             ocr_used: nextRecord.ocr_used,
           }
         : null,
+      pendingOcrRequestIds: [
+        ...authenticatedEntitlementSession.pendingOcrRequestIds,
+        requestId,
+      ],
     };
     authenticatedEntitlementSession.mirrorUids.forEach((u) => {
       userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, authenticatedEntitlementSession!.record, u);
@@ -1607,7 +1769,9 @@ export function consumeOcrUsage(
   recordMonthlyUsageAnalytics(targetUid, "ocr", "ocr_scan", now);
   dispatchSubscriptionUpdated(targetUid, nextRecord);
   dispatchFeatureUsageEvent("OCR_SCAN", {
+    ...(options?.metadata || {}),
     source: "ocr_scan",
+    request_id: requestId,
     plan: nextRecord.user_plan,
     effectiveEntitlement: snapshot.effectiveEntitlement,
     isAdminUnrestricted: snapshot.isAdminUnrestricted,
@@ -1624,6 +1788,7 @@ export function consumeOcrUsage(
       limit: Number.POSITIVE_INFINITY,
       remaining: Number.POSITIVE_INFINITY,
       record: nextRecord,
+      requestId,
     };
   }
 
@@ -1638,14 +1803,20 @@ export function consumeOcrUsage(
     limit: entitlements.ocrLimit,
     remaining: Math.max(0, entitlements.ocrLimit - nextRecord.ocr_used),
     record: nextRecord,
+    requestId,
   };
 }
 
 export function consumeAiUsage(
   feature: AiFeatureCategory = "ai_chat",
   specificUid?: string,
-  now: Date = new Date()
-): FeatureAccessCheckResult & { consumed: boolean; record: SubscriptionRecord } {
+  now: Date = new Date(),
+  options?: { requestId?: string; metadata?: Record<string, unknown> }
+): FeatureAccessCheckResult & {
+  consumed: boolean;
+  record: SubscriptionRecord;
+  requestId?: string;
+} {
   const useSession = doesUidUseAuthSession(specificUid) && authenticatedEntitlementSession;
   const targetUid = useSession
     ? authenticatedEntitlementSession!.supabaseUid
@@ -1658,6 +1829,45 @@ export function consumeAiUsage(
     return { ...access, consumed: false, record: current };
   }
 
+  const requestId =
+    options?.requestId && options.requestId.trim()
+      ? options.requestId.trim()
+      : createUsageRequestId();
+
+  // Idempotent guard: duplicate invocation with same requestId never increments twice
+  if (processedLocalUsageRequestIds.has(`${targetUid}:${requestId}`)) {
+    const entitlements = getEffectivePlanEntitlements(current.user_plan);
+    if (snapshot.isAdminUnrestricted) {
+      return {
+        allowed: true,
+        consumed: true,
+        plan: current.user_plan,
+        effectiveEntitlement: "ADMIN_UNRESTRICTED",
+        isAdminUnrestricted: true,
+        used: current.ai_requests_used,
+        limit: Number.POSITIVE_INFINITY,
+        remaining: Number.POSITIVE_INFINITY,
+        record: current,
+        requestId,
+      };
+    }
+    return {
+      allowed: true,
+      consumed: true,
+      plan: current.user_plan,
+      effectiveEntitlement: current.user_plan,
+      isAdminUnrestricted: false,
+      used: current.ai_requests_used,
+      limit: entitlements.aiLimit,
+      remaining: Math.max(0, entitlements.aiLimit - current.ai_requests_used),
+      record: current,
+      requestId,
+    };
+  }
+
+  rememberLocalRequestId(`${targetUid}:${requestId}`);
+
+  // Single-counter increment ONLY: never modify ocr_used
   const nextRecord: SubscriptionRecord = {
     ...current,
     ai_requests_used: current.ai_requests_used + 1,
@@ -1678,6 +1888,10 @@ export function consumeAiUsage(
             ai_requests_used: nextRecord.ai_requests_used,
           }
         : null,
+      pendingAiRequestIds: [
+        ...authenticatedEntitlementSession.pendingAiRequestIds,
+        requestId,
+      ],
     };
     authenticatedEntitlementSession.mirrorUids.forEach((u) => {
       userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, authenticatedEntitlementSession!.record, u);
@@ -1689,7 +1903,9 @@ export function consumeAiUsage(
   recordMonthlyUsageAnalytics(targetUid, "ai", feature, now);
   dispatchSubscriptionUpdated(targetUid, nextRecord);
   dispatchFeatureUsageEvent(mapAiCategoryToUsageFeatureName(feature), {
+    ...(options?.metadata || {}),
     category: feature,
+    request_id: requestId,
     plan: nextRecord.user_plan,
     effectiveEntitlement: snapshot.effectiveEntitlement,
     isAdminUnrestricted: snapshot.isAdminUnrestricted,
@@ -1706,6 +1922,7 @@ export function consumeAiUsage(
       limit: Number.POSITIVE_INFINITY,
       remaining: Number.POSITIVE_INFINITY,
       record: nextRecord,
+      requestId,
     };
   }
 
@@ -1720,7 +1937,96 @@ export function consumeAiUsage(
     limit: entitlements.aiLimit,
     remaining: Math.max(0, entitlements.aiLimit - nextRecord.ai_requests_used),
     record: nextRecord,
+    requestId,
   };
+}
+
+export function refundFeatureUsageLocal(
+  kind: "ocr" | "ai",
+  requestId: string,
+  options?: {
+    feature?: AiFeatureCategory;
+    specificUid?: string;
+    reason?: string;
+    now?: Date;
+  }
+): { refunded: boolean; record: SubscriptionRecord } {
+  const now = options?.now ?? new Date();
+  const useSession =
+    doesUidUseAuthSession(options?.specificUid) && authenticatedEntitlementSession;
+  const targetUid = useSession
+    ? authenticatedEntitlementSession!.supabaseUid
+    : resolveTargetUid(options?.specificUid);
+  const current = useSession
+    ? authenticatedEntitlementSession!.record
+    : ensureAndSyncSubscription(targetUid, now);
+
+  const cleanReqId = String(requestId || "").trim();
+  if (!cleanReqId) {
+    return { refunded: false, record: current };
+  }
+
+  processedLocalUsageRequestIds.delete(`${targetUid}:${cleanReqId}`);
+
+  const nextRecord: SubscriptionRecord = {
+    ...current,
+    ...(kind === "ocr"
+      ? { ocr_used: Math.max(0, current.ocr_used - 1) }
+      : { ai_requests_used: Math.max(0, current.ai_requests_used - 1) }),
+    updated_at: now.toISOString(),
+  };
+
+  if (useSession && authenticatedEntitlementSession) {
+    authenticatedEntitlementSession = {
+      ...authenticatedEntitlementSession,
+      record: nextRecord,
+      usageStats: authenticatedEntitlementSession.usageStats
+        ? {
+            ...authenticatedEntitlementSession.usageStats,
+            ...(kind === "ocr"
+              ? { ocr_used: nextRecord.ocr_used }
+              : { ai_requests_used: nextRecord.ai_requests_used }),
+          }
+        : null,
+      pendingOcrRequestIds:
+        kind === "ocr"
+          ? authenticatedEntitlementSession.pendingOcrRequestIds.filter(
+              (id) => id !== cleanReqId
+            )
+          : authenticatedEntitlementSession.pendingOcrRequestIds,
+      pendingAiRequestIds:
+        kind === "ai"
+          ? authenticatedEntitlementSession.pendingAiRequestIds.filter(
+              (id) => id !== cleanReqId
+            )
+          : authenticatedEntitlementSession.pendingAiRequestIds,
+    };
+    authenticatedEntitlementSession.mirrorUids.forEach((u) => {
+      userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, u);
+    });
+  } else {
+    userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
+  }
+
+  dispatchSubscriptionUpdated(targetUid, nextRecord);
+
+  if (typeof window !== "undefined") {
+    const featureName =
+      kind === "ocr"
+        ? "OCR_SCAN"
+        : mapAiCategoryToUsageFeatureName(options?.feature || "ai_chat");
+    window.dispatchEvent(
+      new CustomEvent(FEATURE_USAGE_REFUND_EVENT, {
+        detail: {
+          feature_name: featureName,
+          request_id: cleanReqId,
+          reason: options?.reason || "execution_failed",
+        },
+      })
+    );
+  }
+
+  return { refunded: true, record: nextRecord };
 }
 
 /**

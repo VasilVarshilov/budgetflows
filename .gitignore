@@ -24,3 +24,13 @@ service-account*.json
 !*.example.json
 !firebase-applet-config.example.json
 !client/src/firebase-config.example.json
+
+# Prevent accidental commit of database backups or dumps
+*.tar.gz
+*.sql.gz
+*.enc
+roles.sql
+schema.sql
+data.sql
+backup.tar.gz
+

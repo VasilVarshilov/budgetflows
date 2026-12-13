@@ -48,8 +48,33 @@ function getExtraAdminAllowlist(): string {
   }
 }
 
+function normalizeAnalyticsFeatureName(rawName: unknown): string {
+  const upper = String(rawName || "").trim().toUpperCase();
+  if (!upper) return "";
+  if (upper === "OCR_SCAN" || upper === "OCR" || upper === "RECEIPT_OCR") {
+    return "OCR_SCAN";
+  }
+  if (upper === "AI_CHAT" || upper === "CHAT") {
+    return "AI_CHAT";
+  }
+  if (
+    upper === "AI_MONTHLY_REVIEW" ||
+    upper === "MONTHLY_REVIEW" ||
+    upper === "MONTHLY_FINANCIAL_REVIEW"
+  ) {
+    return "AI_MONTHLY_REVIEW";
+  }
+  if (upper === "AI_ANALYSIS" || upper === "FINANCIAL_ANALYSIS") {
+    return "AI_ANALYSIS";
+  }
+  if (upper === "INVENTORY_AI" || upper === "HOME_INVENTORY_AI") {
+    return "INVENTORY_AI";
+  }
+  return upper;
+}
+
 function formatFeatureLabel(featureName: string): string {
-  switch (featureName) {
+  switch (normalizeAnalyticsFeatureName(featureName)) {
     case "OCR_SCAN":
       return "Receipt OCR Scans";
     case "AI_CHAT":
@@ -122,12 +147,14 @@ function detectDeviceFromNavigator(
   };
 }
 
-async function requireSupabaseAdmin(): Promise<{
+async function requireSupabaseAdmin(
+  clientOverride?: SupabaseClient
+): Promise<{
   supabase: SupabaseClient;
   adminUser: User;
   adminRole: UserRole;
 }> {
-  const supabase = await getSupabaseClientAsync();
+  const supabase = clientOverride || (await getSupabaseClientAsync());
   if (!supabase) {
     throw new Error("Supabase client is not configured.");
   }
@@ -359,8 +386,10 @@ async function fetchTargetProfileOrRecover(
 /**
  * Fetches full Admin Portal overview directly from Supabase (no Express / Node backend required).
  */
-export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
-  const { supabase, adminUser } = await requireSupabaseAdmin();
+export async function fetchAdminOverview(
+  clientOverride?: SupabaseClient
+): Promise<AdminOverviewResponse> {
+  const { supabase, adminUser } = await requireSupabaseAdmin(clientOverride);
   const warnings: string[] = [];
 
   const [
@@ -437,12 +466,25 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       "id, user_id, requested_plan, status, created_at",
       warnings
     ),
-    safeSelectRows<Record<string, any>>(
-      supabase,
-      "feature_usage_logs",
-      "id, user_id, feature_name, created_at",
-      warnings
-    ),
+    (async (): Promise<Record<string, any>[]> => {
+      // Read full rows so optional `status`, `request_id`, `usage_period`, and `metadata` are loaded when present.
+      const primary = await supabase
+        .from("feature_usage_logs")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(5000);
+      if (!primary.error) {
+        return (primary.data || []) as Record<string, any>[];
+      }
+      const coreLogs = await supabase
+        .from("feature_usage_logs")
+        .select("id, user_id, feature_name, created_at");
+      if (!coreLogs.error) {
+        return (coreLogs.data || []) as Record<string, any>[];
+      }
+      warnings.push(`feature_usage_logs: ${primary.error.message}`);
+      return [];
+    })(),
     safeSelectRows<Record<string, any>>(
       supabase,
       "cloud_sync_metadata",
@@ -556,9 +598,37 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
     dailyTrendMap.set(key, { ocrScans: 0, aiRequests: 0 });
   }
 
+  const seenFeatureLogRequestKeys = new Set<string>();
   for (const logRow of featureLogsRows) {
+    const rawStatus = String(logRow?.status || "completed").trim().toLowerCase();
+    if (
+      rawStatus === "refunded" ||
+      rawStatus === "blocked" ||
+      rawStatus === "failed"
+    ) {
+      continue;
+    }
+
     const uid = normalizeUid(logRow?.user_id);
-    const fname = String(logRow?.feature_name || "");
+    const meta =
+      logRow?.metadata && typeof logRow.metadata === "object"
+        ? (logRow.metadata as Record<string, unknown>)
+        : null;
+    const rawRequestId =
+      typeof logRow?.request_id === "string" && logRow.request_id.trim()
+        ? logRow.request_id.trim()
+        : typeof meta?.request_id === "string" && meta.request_id.trim()
+        ? meta.request_id.trim()
+        : "";
+    if (uid && rawRequestId) {
+      const dedupeKey = `${uid}:${rawRequestId}`;
+      if (seenFeatureLogRequestKeys.has(dedupeKey)) {
+        continue;
+      }
+      seenFeatureLogRequestKeys.add(dedupeKey);
+    }
+
+    const fname = normalizeAnalyticsFeatureName(logRow?.feature_name);
     const createdAt = logRow?.created_at ? String(logRow.created_at) : "";
     if (fname) {
       featureCounts.set(fname, (featureCounts.get(fname) || 0) + 1);
@@ -578,7 +648,7 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
       const bucket = dailyTrendMap.get(dayKey);
       if (bucket) {
         if (fname === "OCR_SCAN") bucket.ocrScans += 1;
-        else bucket.aiRequests += 1;
+        else if (fname) bucket.aiRequests += 1;
       }
     }
   }
@@ -742,11 +812,13 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
 
     const ocrFromLogs = perUserFeatureCounts.get(uidKey)?.ocr || 0;
     const aiFromLogs = perUserFeatureCounts.get(uidKey)?.ai || 0;
-    const ocrUsed = Math.max(Number(usage?.ocr_used ?? 0) || 0, ocrFromLogs);
-    const aiRequestsUsed = Math.max(
-      Number(usage?.ai_requests_used ?? 0) || 0,
-      aiFromLogs
-    );
+    // Prefer authoritative usage_stats counters when a row exists (so admin resets -> 0 accurately)
+    const ocrUsed = usage
+      ? Math.max(0, Number(usage.ocr_used ?? 0) || 0)
+      : ocrFromLogs;
+    const aiRequestsUsed = usage
+      ? Math.max(0, Number(usage.ai_requests_used ?? 0) || 0)
+      : aiFromLogs;
 
     const lastLogin =
       (authEntry?.last_sign_in_at ? String(authEntry.last_sign_in_at) : null) ||
@@ -864,8 +936,14 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
   const totalAiChat = featureCounts.get("AI_CHAT") || 0;
   const totalAiAnalysis = featureCounts.get("AI_ANALYSIS") || 0;
 
-  const totalOcrFromStats = users.reduce((sum, u) => sum + u.ocrUsed, 0);
-  const totalAiFromStats = users.reduce((sum, u) => sum + u.aiRequestsUsed, 0);
+  const totalOcrFromStats = Array.from(usageMap.values()).reduce(
+    (sum, row) => sum + Math.max(0, Number(row?.ocr_used ?? 0) || 0),
+    0
+  );
+  const totalAiFromStats = Array.from(usageMap.values()).reduce(
+    (sum, row) => sum + Math.max(0, Number(row?.ai_requests_used ?? 0) || 0),
+    0
+  );
   const totalAiFromLogs =
     totalMonthlyReviews + totalInventoryAiRequests + totalAiChat + totalAiAnalysis;
 
@@ -904,16 +982,22 @@ export async function fetchAdminOverview(): Promise<AdminOverviewResponse> {
   }));
 
   const mostActiveUsers = users
-    .map((u) => ({
-      userId: u.id,
-      email: u.email,
-      displayName: u.displayName,
-      plan: u.plan,
-      ocrUsage: u.ocrUsed,
-      aiUsage: u.aiRequestsUsed,
-      totalUsage: u.ocrUsed + u.aiRequestsUsed,
-      lastActivity: u.lastFeatureActivityAt || u.lastLogin,
-    }))
+    .map((u) => {
+      const uidKey = normalizeUid(u.id);
+      const logCounts = perUserFeatureCounts.get(uidKey);
+      const ocrUsage = Math.max(u.ocrUsed, logCounts?.ocr || 0);
+      const aiUsage = Math.max(u.aiRequestsUsed, logCounts?.ai || 0);
+      return {
+        userId: u.id,
+        email: u.email,
+        displayName: u.displayName,
+        plan: u.plan,
+        ocrUsage,
+        aiUsage,
+        totalUsage: ocrUsage + aiUsage,
+        lastActivity: u.lastFeatureActivityAt || u.lastLogin,
+      };
+    })
     .filter((u) => u.totalUsage > 0 || Boolean(u.lastActivity))
     .sort((a, b) => {
       if (b.totalUsage !== a.totalUsage) return b.totalUsage - a.totalUsage;
@@ -1076,7 +1160,10 @@ export async function updateAdminUserPlan(
   }
 
   if (payload.resetUsage) {
-    const nextResetDate = new Date(Date.now() + 30 * DAY_MS).toISOString();
+    const nextResetDate =
+      nextPlan === "TRIAL" && typeof updatePayload.trial_end === "string"
+        ? updatePayload.trial_end
+        : new Date(Date.now() + 30 * DAY_MS).toISOString();
     await upsertUsageStatsResilient(supabase, {
       user_id: userId,
       ocr_used: 0,
@@ -1235,9 +1322,12 @@ export async function resetAdminUserUsage(
   const nextOcrUsed = scope === "ocr" || scope === "all" ? 0 : prevOcrUsed;
   const nextAiUsed = scope === "ai" || scope === "all" ? 0 : prevAiUsed;
   const nowIso = new Date().toISOString();
+  const isTargetTrial = normalizePlan(targetProfile.plan) === "TRIAL";
   const usageResetDate =
-    existingUsage?.usage_reset_date ||
-    new Date(Date.now() + 30 * DAY_MS).toISOString();
+    isTargetTrial && targetProfile.trial_end
+      ? String(targetProfile.trial_end)
+      : existingUsage?.usage_reset_date ||
+        new Date(Date.now() + 30 * DAY_MS).toISOString();
 
   const upsertPayload = {
     user_id: userId,

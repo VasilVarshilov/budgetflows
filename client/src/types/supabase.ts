@@ -54,6 +54,9 @@ export interface FeatureUsageLogEntry {
   user_id: string;
   feature_name: FeatureUsageName;
   created_at: string;
+  request_id?: string | null;
+  usage_period?: string | null;
+  status?: "completed" | "refunded" | "blocked" | "failed" | string;
   metadata?: Record<string, unknown> | null;
 }
 
