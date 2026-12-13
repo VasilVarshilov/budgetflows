@@ -81,6 +81,27 @@ jobs:
             exit 1
           fi
 
+          artifacts_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${BACKUP_RUN_ID}/artifacts")"
+          artifact_state="$(printf '%s' "$artifacts_json" | node -e "
+            const d = JSON.parse(require('fs').readFileSync(0,'utf8'));
+            const a = (d.artifacts || []).find(item => item.name === 'budget-force-365-supabase-backup');
+            if (!a) { console.log('missing'); }
+            else if (a.expired) { console.log('expired'); }
+            else { console.log('ok:' + a.id + ':' + a.size_in_bytes); }
+          ")"
+
+          if [ "$artifact_state" = "missing" ]; then
+            echo "::error::Artifact 'budget-force-365-supabase-backup' was not found in run ${BACKUP_RUN_ID}."
+            exit 1
+          fi
+
+          if [ "$artifact_state" = "expired" ]; then
+            echo "::error::Artifact 'budget-force-365-supabase-backup' in run ${BACKUP_RUN_ID} has expired."
+            exit 1
+          fi
+
+          echo "Confirmed artifact 'budget-force-365-supabase-backup' exists in run ${BACKUP_RUN_ID} (${artifact_state})."
+
           ARTIFACT_DIR="$(mktemp -d "${RUNNER_TEMP}/bf365-restore-artifact.XXXXXX")"
           WORK_DIR="$(mktemp -d "${RUNNER_TEMP}/bf365-restore-work.XXXXXX")"
           SB_LOCAL_DIR="$(mktemp -d "${RUNNER_TEMP}/bf365-sb-local.XXXXXX")"
@@ -101,6 +122,8 @@ jobs:
         with:
           name: budget-force-365-supabase-backup
           run-id: ${{ inputs.backup_run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
           path: ${{ env.ARTIFACT_DIR }}
 
       - name: Decrypt and verify encrypted backup archive
