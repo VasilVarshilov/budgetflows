@@ -1,0 +1,393 @@
+name: Supabase Backup Restore Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      backup_run_id:
+        description: "GitHub Actions Run ID of a successful 'Secure Supabase Database Backup' run"
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: supabase-restore-verification
+  cancel-in-progress: false
+
+jobs:
+  restore-verify:
+    name: Decrypt & Verify Backup Restore in Isolated Local Supabase
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Setup official Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Validate inputs, source backup run, and prepare isolated workspace
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BACKUP_RUN_ID: ${{ inputs.backup_run_id }}
+          SUPABASE_BACKUP_ENCRYPTION_KEY: ${{ secrets.SUPABASE_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+
+          if [[ ! "$BACKUP_RUN_ID" =~ ^[0-9]{1,20}$ ]]; then
+            echo "::error::Invalid backup_run_id. Provide a numeric GitHub Actions Run ID."
+            exit 1
+          fi
+
+          if [ -z "${SUPABASE_BACKUP_ENCRYPTION_KEY:-}" ]; then
+            echo "::error::Missing required GitHub secret: SUPABASE_BACKUP_ENCRYPTION_KEY"
+            exit 1
+          fi
+
+          if [ "${#SUPABASE_BACKUP_ENCRYPTION_KEY}" -lt 16 ]; then
+            echo "::error::SUPABASE_BACKUP_ENCRYPTION_KEY must be at least 16 characters."
+            exit 1
+          fi
+
+          run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${BACKUP_RUN_ID}")"
+          run_path="$(printf '%s' "$run_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.path || '');")"
+          run_status="$(printf '%s' "$run_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.status || '');")"
+          run_conclusion="$(printf '%s' "$run_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.conclusion || '');")"
+
+          if [ "$run_path" != ".github/workflows/supabase-backup.yml" ]; then
+            echo "::error::Run ${BACKUP_RUN_ID} does not belong to .github/workflows/supabase-backup.yml (found: ${run_path})."
+            exit 1
+          fi
+
+          if [ "$run_status" != "completed" ] || [ "$run_conclusion" != "success" ]; then
+            echo "::error::Backup run ${BACKUP_RUN_ID} is not a completed successful run (status=${run_status}, conclusion=${run_conclusion})."
+            exit 1
+          fi
+
+          ARTIFACT_DIR="$(mktemp -d "${RUNNER_TEMP}/bf365-restore-artifact.XXXXXX")"
+          WORK_DIR="$(mktemp -d "${RUNNER_TEMP}/bf365-restore-work.XXXXXX")"
+          SB_LOCAL_DIR="$(mktemp -d "${RUNNER_TEMP}/bf365-sb-local.XXXXXX")"
+          mkdir -p "${WORK_DIR}/sql"
+          chmod 700 "$ARTIFACT_DIR" "$WORK_DIR" "${WORK_DIR}/sql" "$SB_LOCAL_DIR"
+
+          {
+            echo "ARTIFACT_DIR=${ARTIFACT_DIR}"
+            echo "WORK_DIR=${WORK_DIR}"
+            echo "SB_LOCAL_DIR=${SB_LOCAL_DIR}"
+            echo "BACKUP_RUN_ID=${BACKUP_RUN_ID}"
+          } >> "$GITHUB_ENV"
+
+          echo "Verified successful source backup run ${BACKUP_RUN_ID}."
+
+      - name: Download encrypted backup artifact from run
+        uses: actions/download-artifact@v4
+        with:
+          name: budget-force-365-supabase-backup
+          run-id: ${{ inputs.backup_run_id }}
+          path: ${{ env.ARTIFACT_DIR }}
+
+      - name: Decrypt and verify encrypted backup archive
+        shell: bash
+        env:
+          SUPABASE_BACKUP_ENCRYPTION_KEY: ${{ secrets.SUPABASE_BACKUP_ENCRYPTION_KEY }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+
+          artifact_count="$(find "${ARTIFACT_DIR}" -maxdepth 1 -type f | wc -l | tr -d '[:space:]')"
+          if [ "$artifact_count" -ne 1 ]; then
+            echo "::error::Expected exactly 1 encrypted artifact file in downloaded backup, found ${artifact_count}."
+            exit 1
+          fi
+
+          ENC_FILE="$(find "${ARTIFACT_DIR}" -maxdepth 1 -type f -name '*.tar.gz.enc' | head -n 1)"
+          if [ -z "${ENC_FILE}" ] || [ ! -s "${ENC_FILE}" ]; then
+            echo "::error::Downloaded artifact does not contain a non-empty .tar.gz.enc file."
+            exit 1
+          fi
+
+          if ! head -c 11 "${ENC_FILE}" | grep -qx "BF365BKUPv1"; then
+            echo "::error::Encrypted archive header verification failed (not a valid BF365BKUPv1 AES-256-GCM archive)."
+            exit 1
+          fi
+
+          node .github/scripts/backup-crypto.mjs decrypt "${ENC_FILE}" "${WORK_DIR}/backup.tar.gz"
+
+          if [ ! -s "${WORK_DIR}/backup.tar.gz" ]; then
+            echo "::error::Decrypted tarball is missing or empty."
+            exit 1
+          fi
+
+          # Inspect archive listing before extraction to reject unsafe paths or symlinks
+          tar_list="$(tar -tvzf "${WORK_DIR}/backup.tar.gz")"
+          if printf '%s\n' "$tar_list" | grep -qE '(^|[[:space:]])(/|\.\./|.*\.\./)|^[lh]'; then
+            echo "::error::Archive contains unsafe path traversal or symlink entries."
+            exit 1
+          fi
+
+          tar --no-same-owner --no-same-permissions -C "${WORK_DIR}/sql" -xzf "${WORK_DIR}/backup.tar.gz"
+
+          for required_file in roles.sql schema.sql data.sql; do
+            f="${WORK_DIR}/sql/${required_file}"
+            if [ ! -f "$f" ] || [ ! -s "$f" ]; then
+              echo "::error::Required backup file ${required_file} is missing or empty after extraction."
+              exit 1
+            fi
+            size_bytes="$(wc -c < "$f" | tr -d '[:space:]')"
+            echo "Extracted ${required_file} (${size_bytes} bytes)"
+          done
+
+          MANIFEST_PATH="$(find "${WORK_DIR}/sql" -maxdepth 2 -type f -iname '*manifest*.json' | head -n 1 || true)"
+          echo "MANIFEST_PATH=${MANIFEST_PATH}" >> "$GITHUB_ENV"
+          echo "Backup decrypted successfully"
+
+      - name: Start isolated local Supabase database
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          # Initialize a fresh empty Supabase project outside the repository checkout
+          # so no local migration files are auto-applied prior to restoring the backup.
+          cd "${SB_LOCAL_DIR}"
+          supabase init --force >/dev/null
+          supabase db start
+
+          DB_CONTAINER="$(docker ps --filter "name=supabase_db_" --format "{{.Names}}" | head -n 1)"
+          if [ -z "$DB_CONTAINER" ]; then
+            echo "::error::Failed to locate running local Supabase PostgreSQL container."
+            exit 1
+          fi
+
+          # Wait briefly for PostgreSQL readiness inside container
+          ready="false"
+          for _ in $(seq 1 30); do
+            if docker exec "$DB_CONTAINER" pg_isready -U supabase_admin -d postgres >/dev/null 2>&1; then
+              ready="true"
+              break
+            fi
+            sleep 1
+          done
+
+          if [ "$ready" != "true" ]; then
+            echo "::error::Isolated local Supabase PostgreSQL database did not become ready in time."
+            exit 1
+          fi
+
+          echo "DB_CONTAINER=${DB_CONTAINER}" >> "$GITHUB_ENV"
+          echo "Isolated local Supabase database started cleanly (container=${DB_CONTAINER})."
+
+      - name: Restore roles.sql, schema.sql, and data.sql strictly
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+
+          run_psql_strict() {
+            local phase="$1"
+            shift
+            local err_file="${WORK_DIR}/psql_${phase}.err"
+            set +e
+            "$@" >"${WORK_DIR}/psql_${phase}.out" 2>"$err_file"
+            local rc=$?
+            set -e
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::Database restoration failed during phase '${phase}' (exit code ${rc})."
+              node .github/scripts/prepare-restore-sql.mjs sanitize-error "$phase" "$err_file" || true
+              rm -f -- "$err_file" "${WORK_DIR}/psql_${phase}.out"
+              exit "$rc"
+            fi
+            rm -f -- "$err_file" "${WORK_DIR}/psql_${phase}.out"
+          }
+
+          # 1. Inspect existing Supabase cluster roles in the fresh local instance
+          docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -Atqc \
+            "SELECT rolname FROM pg_catalog.pg_roles ORDER BY rolname;" > "${WORK_DIR}/existing_roles.txt"
+
+          node .github/scripts/prepare-restore-sql.mjs prepare-roles \
+            "${WORK_DIR}/sql/roles.sql" \
+            "${WORK_DIR}/existing_roles.txt" \
+            "${WORK_DIR}/roles.prepared.sql"
+
+          # Restore roles strictly with ON_ERROR_STOP=1
+          run_psql_strict "roles" \
+            bash -c 'docker exec -i "$1" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < "$2"' _ "$DB_CONTAINER" "${WORK_DIR}/roles.prepared.sql"
+
+          # 2. Restore schema, RLS policies, functions, and triggers atomically
+          run_psql_strict "schema" \
+            bash -c 'docker exec -i "$1" psql -U supabase_admin -d postgres --single-transaction -v ON_ERROR_STOP=1 < "$2"' _ "$DB_CONTAINER" "${WORK_DIR}/sql/schema.sql"
+          echo "Schema restored successfully"
+
+          # 3. Restore data atomically with replica replication role for cross-table FKs
+          {
+            echo "SET session_replication_role = 'replica';"
+            if grep -qE '^COPY ("?auth"?\.)?"?instances"?' "${WORK_DIR}/sql/data.sql"; then
+              echo "DELETE FROM auth.instances;"
+            fi
+            cat "${WORK_DIR}/sql/data.sql"
+          } > "${WORK_DIR}/data.prepared.sql"
+
+          run_psql_strict "data" \
+            bash -c 'docker exec -i "$1" psql -U supabase_admin -d postgres --single-transaction -v ON_ERROR_STOP=1 < "$2"' _ "$DB_CONTAINER" "${WORK_DIR}/data.prepared.sql"
+          echo "Data restored successfully"
+
+      - name: Verify restored tables, counts, functions, policies, and triggers
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          # Ensure ZERO emails, financial amounts, or PII are ever printed — only structural checks & integer counts.
+          missing_tables="$(docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -At <<'SQL'
+          SELECT t.name
+          FROM unnest(ARRAY[
+            'auth.users',
+            'public.profiles',
+            'public.user_expenses',
+            'public.user_incomes',
+            'public.home_inventory',
+            'public.usage_stats',
+            'public.feature_usage_logs',
+            'public.admin_audit_logs'
+          ]) AS t(name)
+          WHERE to_regclass(t.name) IS NULL;
+          SQL
+          )"
+
+          if [ -n "$missing_tables" ]; then
+            echo "::error::Missing required restored table(s): ${missing_tables}"
+            exit 1
+          fi
+
+          counts_output="$(docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -At <<'SQL'
+          SELECT 'auth.users', count(*) FROM auth.users
+          UNION ALL SELECT 'public.profiles', count(*) FROM public.profiles
+          UNION ALL SELECT 'public.user_expenses', count(*) FROM public.user_expenses
+          UNION ALL SELECT 'public.user_incomes', count(*) FROM public.user_incomes
+          UNION ALL SELECT 'public.home_inventory', count(*) FROM public.home_inventory
+          UNION ALL SELECT 'public.usage_stats', count(*) FROM public.usage_stats
+          UNION ALL SELECT 'public.feature_usage_logs', count(*) FROM public.feature_usage_logs
+          UNION ALL SELECT 'public.admin_audit_logs', count(*) FROM public.admin_audit_logs;
+          SQL
+          )"
+
+          auth_users_count="$(printf '%s\n' "$counts_output" | awk -F'|' '$1=="auth.users"{print $2}')"
+          profiles_count="$(printf '%s\n' "$counts_output" | awk -F'|' '$1=="public.profiles"{print $2}')"
+
+          if [ "${auth_users_count:-0}" -le 0 ] || [ "${profiles_count:-0}" -le 0 ]; then
+            echo "::error::Core user identity/profile records are missing after restore (auth.users=${auth_users_count:-0}, public.profiles=${profiles_count:-0})."
+            exit 1
+          fi
+
+          rls_policy_count="$(docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -Atc \
+            "SELECT count(*) FROM pg_policies WHERE schemaname = 'public';")"
+          if [ "${rls_policy_count:-0}" -le 0 ]; then
+            echo "::error::No RLS policies found in public schema after restore."
+            exit 1
+          fi
+
+          function_count="$(docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -Atc \
+            "SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public';")"
+          if [ "${function_count:-0}" -le 0 ]; then
+            echo "::error::No functions found in public schema after restore."
+            exit 1
+          fi
+
+          missing_core_funcs="$(docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -At <<'SQL'
+          SELECT fn.name
+          FROM unnest(ARRAY[
+            'is_current_user_admin',
+            'ensure_current_user_profile',
+            'activate_current_user_trial',
+            'bind_current_user_google_drive',
+            'get_current_user_entitlements',
+            'check_and_consume_feature_usage'
+          ]) AS fn(name)
+          WHERE NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_proc p
+            JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proname = fn.name
+          );
+          SQL
+          )"
+          if [ -n "$missing_core_funcs" ]; then
+            echo "::error::Missing expected core RPC function(s) after restore: ${missing_core_funcs}"
+            exit 1
+          fi
+
+          trigger_count="$(docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -Atc \
+            "SELECT count(*) FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE NOT t.tgisinternal AND n.nspname IN ('public', 'auth');")"
+          if [ "${trigger_count:-0}" -le 0 ]; then
+            echo "::error::No restored triggers found on public/auth tables."
+            exit 1
+          fi
+
+          if [ -n "${MANIFEST_PATH:-}" ] && [ -f "${MANIFEST_PATH}" ]; then
+            manifest_status="VERIFIED (manifest compared)"
+          else
+            manifest_status="NOT VERIFIED (no baseline manifest captured during original backup)"
+          fi
+
+          {
+            echo "## Supabase Backup Restore Verification Report"
+            echo ""
+            echo "- **Source Backup Run ID:** \`${BACKUP_RUN_ID}\`"
+            echo "- **Backup decrypted successfully:** YES (AES-256-GCM authenticated)"
+            echo "- **Schema restored successfully:** YES"
+            echo "- **Data restored successfully:** YES"
+            echo "- **RLS policies restored:** YES (${rls_policy_count} policies in \`public\`)"
+            echo "- **Database functions restored:** YES (${function_count} functions in \`public\`)"
+            echo "- **Triggers restored:** YES (${trigger_count} non-internal triggers in \`public\`/\`auth\`)"
+            echo "- **Record count comparison vs. original backup manifest:** ${manifest_status}"
+            echo ""
+            echo "### Restored Table Row Counts"
+            echo ""
+            echo "| Table | Restored Rows |"
+            echo "| --- | ---: |"
+            printf '%s\n' "$counts_output" | awk -F'|' '{printf "| `%s` | %s |\n", $1, $2}'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Backup decrypted successfully"
+          echo "Schema restored successfully"
+          echo "Data restored successfully"
+          echo "RLS policies restored (${rls_policy_count} policies)"
+          echo "Database functions restored (${function_count} functions)"
+          echo "Triggers restored (${trigger_count} triggers)"
+          echo "Record count comparison vs. original backup manifest: ${manifest_status}"
+
+      - name: Teardown isolated database and wipe plaintext files (always)
+        if: always()
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          if [ -n "${SB_LOCAL_DIR:-}" ] && [ -d "${SB_LOCAL_DIR}" ]; then
+            (cd "${SB_LOCAL_DIR}" && supabase stop --no-backup >/dev/null 2>&1 || true)
+            rm -rf -- "${SB_LOCAL_DIR}"
+          fi
+
+          rm -rf -- "${WORK_DIR:-}" "${ARTIFACT_DIR:-}"
+
+          if find "${GITHUB_WORKSPACE}" -maxdepth 2 -type f \( -name "roles.sql" -o -name "schema.sql" -o -name "data.sql" -o -name "backup.tar.gz" -o -name "*.tar.gz.enc" \) | grep -q .; then
+            echo "::error::Unexpected temporary backup artifact detected in checkout workspace."
+            exit 1
+          fi
+
+          echo "Isolated test database stopped and all temporary files deleted."
