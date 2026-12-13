@@ -34,7 +34,11 @@ jobs:
       - name: Setup official Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: "2.122.1"
+
+      - name: Verify Supabase CLI installation
+        shell: bash
+        run: supabase --version
 
       - name: Validate inputs, source backup run, and prepare isolated workspace
         shell: bash
