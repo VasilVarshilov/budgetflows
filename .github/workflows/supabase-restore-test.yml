@@ -34,7 +34,7 @@ jobs:
       - name: Setup official Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: "2.122.1"
+          version: "3.6.0"
 
       - name: Verify Supabase CLI installation
         shell: bash
@@ -260,6 +260,18 @@ jobs:
             bash -c 'docker exec -i "$1" psql -U supabase_admin -d postgres --single-transaction -v ON_ERROR_STOP=1 < "$2"' _ "$DB_CONTAINER" "${WORK_DIR}/sql/schema.sql"
           echo "Schema restored successfully"
 
+          # Verify local Auth & public schema compatibility with all COPY headers in data.sql
+          auth_latest_mig="$(docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -Atc \
+            "SELECT coalesce(max(version), 'none') FROM auth.schema_migrations;")"
+          echo "Local Supabase Auth latest schema migration: ${auth_latest_mig}"
+
+          docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -At -F $'\t' -c \
+            "SELECT table_schema, table_name, column_name FROM information_schema.columns WHERE table_schema IN ('auth', 'public') ORDER BY 1, 2, 3;" > "${WORK_DIR}/db_columns.tsv"
+
+          node .github/scripts/prepare-restore-sql.mjs verify-copy-schema \
+            "${WORK_DIR}/sql/data.sql" \
+            "${WORK_DIR}/db_columns.tsv"
+
           # 3. Restore data atomically with replica replication role for cross-table FKs
           {
             echo "SET session_replication_role = 'replica';"
@@ -284,6 +296,8 @@ jobs:
           SELECT t.name
           FROM unnest(ARRAY[
             'auth.users',
+            'auth.identities',
+            'auth.custom_oauth_providers',
             'public.profiles',
             'public.user_expenses',
             'public.user_incomes',
@@ -301,8 +315,17 @@ jobs:
             exit 1
           fi
 
+          has_client_auth_method="$(docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -Atc \
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'auth' AND table_name = 'custom_oauth_providers' AND column_name = 'client_auth_method';")"
+          if [ "${has_client_auth_method:-0}" -ne 1 ]; then
+            echo "::error::Column auth.custom_oauth_providers.client_auth_method is missing in restored database."
+            exit 1
+          fi
+
           counts_output="$(docker exec -i "$DB_CONTAINER" psql -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -At <<'SQL'
           SELECT 'auth.users', count(*) FROM auth.users
+          UNION ALL SELECT 'auth.identities', count(*) FROM auth.identities
+          UNION ALL SELECT 'auth.custom_oauth_providers', count(*) FROM auth.custom_oauth_providers
           UNION ALL SELECT 'public.profiles', count(*) FROM public.profiles
           UNION ALL SELECT 'public.user_expenses', count(*) FROM public.user_expenses
           UNION ALL SELECT 'public.user_incomes', count(*) FROM public.user_incomes

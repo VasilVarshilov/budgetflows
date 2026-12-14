@@ -133,12 +133,142 @@ function sanitizeError(phase, stderrPath) {
   console.error(safe || `[restore-test:${phase}] SQL execution failed.`);
 }
 
+function normalizePgIdent(token) {
+  const trimmed = String(token || "").trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).replace(/""/g, '"');
+  }
+  return trimmed.toLowerCase();
+}
+
+function splitPgIdentList(rawList) {
+  const items = [];
+  let current = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < rawList.length; i++) {
+    const ch = rawList[i];
+    if (ch === '"') {
+      if (inQuotes && rawList[i + 1] === '"') {
+        current += '""';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+        current += ch;
+      }
+    } else if (ch === "," && !inQuotes) {
+      if (current.trim()) items.push(normalizePgIdent(current));
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  if (current.trim()) items.push(normalizePgIdent(current));
+  return items;
+}
+
+function parseCopyHeader(line) {
+  const m = line.match(
+    /^\s*COPY\s+("(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)\.("(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)\s*\((.+)\)\s+FROM\s+stdin;\s*$/i
+  );
+  if (!m) return null;
+  return {
+    schema: normalizePgIdent(m[1]),
+    table: normalizePgIdent(m[2]),
+    columns: splitPgIdentList(m[3]),
+  };
+}
+
+function verifyCopySchema(dataSqlPath, dbColumnsTsvPath) {
+  const dbColumnsRaw = fs.readFileSync(dbColumnsTsvPath, "utf8");
+  const existingColsByTable = new Map();
+
+  for (const line of dbColumnsRaw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const parts = line.split("\t");
+    if (parts.length < 3) continue;
+    const key = `${parts[0]}.${parts[1]}`;
+    if (!existingColsByTable.has(key)) {
+      existingColsByTable.set(key, new Set());
+    }
+    existingColsByTable.get(key).add(parts[2]);
+  }
+
+  const dataSql = fs.readFileSync(dataSqlPath, "utf8");
+  const missing = [];
+  let tableCount = 0;
+  let columnCount = 0;
+  let sawCustomOAuthClientAuthMethod = false;
+  let inCopyData = false;
+
+  for (const line of dataSql.split(/\r?\n/)) {
+    if (inCopyData) {
+      if (line === "\\.") {
+        inCopyData = false;
+      }
+      continue;
+    }
+
+    if (/^\s*COPY\s+/i.test(line)) {
+      const parsed = parseCopyHeader(line);
+      if (/FROM\s+stdin;\s*$/i.test(line)) {
+        inCopyData = true;
+      }
+      if (!parsed) continue;
+
+      tableCount++;
+      const fqTable = `${parsed.schema}.${parsed.table}`;
+      const dbCols = existingColsByTable.get(fqTable);
+      if (!dbCols) {
+        missing.push(`${fqTable} (table missing in local DB)`);
+        continue;
+      }
+
+      for (const col of parsed.columns) {
+        columnCount++;
+        if (!dbCols.has(col)) {
+          missing.push(`${fqTable}.${col}`);
+        } else if (fqTable === "auth.custom_oauth_providers" && col === "client_auth_method") {
+          sawCustomOAuthClientAuthMethod = true;
+        }
+      }
+    }
+  }
+
+  if (tableCount === 0) {
+    console.error("[restore-test:schema-check] No COPY statements found in data.sql.");
+    process.exit(1);
+  }
+
+  if (missing.length > 0) {
+    console.error(
+      `[restore-test:schema-check] Incompatible local DB schema for data.sql (${missing.length} missing object(s)):\n` +
+        missing.slice(0, 30).map((item) => `  - ${item}`).join("\n")
+    );
+    process.exit(1);
+  }
+
+  const customOAuthCols = existingColsByTable.get("auth.custom_oauth_providers");
+  if (!customOAuthCols || !customOAuthCols.has("client_auth_method")) {
+    console.error(
+      "[restore-test:schema-check] auth.custom_oauth_providers is missing column client_auth_method in local DB."
+    );
+    process.exit(1);
+  }
+
+  console.log(
+    `Verified COPY schema compatibility across ${tableCount} tables (${columnCount} columns; auth.custom_oauth_providers.client_auth_method present${sawCustomOAuthClientAuthMethod ? " and matched in data.sql" : ""}).`
+  );
+}
+
 const [, , cmd, ...args] = process.argv;
 if (cmd === "prepare-roles" && args.length === 3) {
   prepareRolesSql(args[0], args[1], args[2]);
 } else if (cmd === "sanitize-error" && args.length === 2) {
   sanitizeError(args[0], args[1]);
+} else if (cmd === "verify-copy-schema" && args.length === 2) {
+  verifyCopySchema(args[0], args[1]);
 } else {
-  console.error("Usage: prepare-restore-sql.mjs <prepare-roles|sanitize-error> ...");
+  console.error("Usage: prepare-restore-sql.mjs <prepare-roles|sanitize-error|verify-copy-schema> ...");
   process.exit(1);
 }
