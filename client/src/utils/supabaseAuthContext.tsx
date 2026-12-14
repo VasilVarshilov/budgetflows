@@ -15,6 +15,7 @@ import {
   exitAdminSubscriptionSimulation,
   FEATURE_USAGE_REFUND_EVENT,
   markFeatureUsageCommitted,
+  SERVER_USAGE_SYNCED_EVENT,
   setAdminSubscriptionSimulation,
   syncSupabaseSubscriptionSnapshot,
 } from "./subscriptionStorage";
@@ -570,16 +571,41 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       });
     };
 
+    const handleServerUsageSynced = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        targetUid?: string;
+        usageStats?: SupabaseUsageStatsRow | null;
+      }>)?.detail;
+      const syncedStats = detail?.usageStats;
+      if (!syncedStats || !userRef.current) return;
+      if (detail?.targetUid && detail.targetUid !== userRef.current.id) return;
+
+      pendingSyncSourceRef.current = "usage_mutation";
+      setUsageStats((prev) => ({
+        ...(prev || {
+          user_id: userRef.current!.id,
+          ocr_used: 0,
+          ai_requests_used: 0,
+          usage_reset_date: syncedStats.usage_reset_date,
+        }),
+        ...syncedStats,
+        user_id: userRef.current!.id,
+      }));
+      window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+    };
+
     const handleAccountChanged = () => {
       setAccountMirrorTick((t) => t + 1);
     };
 
     window.addEventListener(FEATURE_USAGE_EVENT, handleFeatureUsage);
     window.addEventListener(FEATURE_USAGE_REFUND_EVENT, handleFeatureRefund);
+    window.addEventListener(SERVER_USAGE_SYNCED_EVENT, handleServerUsageSynced);
     window.addEventListener("budgetflows:account-changed", handleAccountChanged);
     return () => {
       window.removeEventListener(FEATURE_USAGE_EVENT, handleFeatureUsage);
       window.removeEventListener(FEATURE_USAGE_REFUND_EVENT, handleFeatureRefund);
+      window.removeEventListener(SERVER_USAGE_SYNCED_EVENT, handleServerUsageSynced);
       window.removeEventListener("budgetflows:account-changed", handleAccountChanged);
     };
   }, []);

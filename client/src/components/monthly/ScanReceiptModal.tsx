@@ -79,7 +79,13 @@ import {
 import {
   checkOcrAccess,
   consumeOcrUsage,
+  syncServerConsumedOcrUsage,
 } from "@/utils/subscriptionStorage";
+import {
+  getSupabaseClientAsync,
+  isSupabaseConfigured,
+} from "@/utils/supabaseClient";
+import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
 
 export interface OCRReceiptResult {
   merchantName: string;
@@ -791,6 +797,11 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
   onExpenseCreated,
 }) => {
   const { language, t } = useI18n();
+  const {
+    isConfigured: supabaseAuthConfigured,
+    session: supabaseSession,
+    refreshAccountState,
+  } = useSupabaseAuth();
   const [step, setStep] = useState<"upload" | "preview" | "scanning" | "review">("upload");
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [imageMeta, setImageMeta] = useState<{
@@ -1158,11 +1169,66 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
 
   // OCR Workflow (Original-resolution Tesseract bul+eng -> Deterministic BG Parser -> Gemini AI Enrichment)
   const runScanWorkflow = async (prepared: PreparedReceiptImage) => {
+    const hasSupabase = supabaseAuthConfigured || isSupabaseConfigured();
+
+    const resolveSupabaseAccessToken = async (
+      forceRefresh: boolean = false
+    ): Promise<string | null> => {
+      if (!hasSupabase) return null;
+      try {
+        const client = await getSupabaseClientAsync();
+        if (client) {
+          if (forceRefresh) {
+            const { data } = await client.auth.refreshSession();
+            if (data.session?.access_token) {
+              return data.session.access_token;
+            }
+            return null;
+          }
+          const {
+            data: { session: currentSession },
+          } = await client.auth.getSession();
+          const candidateSession = currentSession || supabaseSession;
+          if (candidateSession?.access_token) {
+            const expiresAtMs = (candidateSession.expires_at ?? 0) * 1000;
+            if (expiresAtMs > 0 && expiresAtMs <= Date.now() + 60_000) {
+              const { data: refreshed } = await client.auth.refreshSession();
+              if (refreshed.session?.access_token) {
+                return refreshed.session.access_token;
+              }
+            }
+            return candidateSession.access_token;
+          }
+        }
+      } catch {
+        // fallback below
+      }
+      return !forceRefresh && supabaseSession?.access_token
+        ? supabaseSession.access_token
+        : null;
+    };
+
+    let activeAccessToken = hasSupabase ? await resolveSupabaseAccessToken(false) : null;
+    if (hasSupabase && !activeAccessToken) {
+      setErrorMessage(t("ocr.authRequiredErr"));
+      setStep("preview");
+      return;
+    }
+
     const ocrAccess = checkOcrAccess();
     if (!ocrAccess.allowed) {
-      setErrorMessage(
-        ocrAccess.messageKey ? t(ocrAccess.messageKey) : t("subscription.errors.monthlyLimitReached")
-      );
+      let friendlyDeniedMsg = ocrAccess.messageKey
+        ? t(ocrAccess.messageKey)
+        : t("ocr.monthlyLimitReachedErr");
+      if (ocrAccess.reason === "plan_restricted") {
+        friendlyDeniedMsg = t("ocr.planRestrictedErr");
+      } else if (ocrAccess.reason === "limit_reached") {
+        friendlyDeniedMsg =
+          ocrAccess.effectiveEntitlement === "TRIAL" || ocrAccess.plan === "TRIAL"
+            ? t("ocr.trialLimitReachedErr")
+            : t("ocr.monthlyLimitReachedErr");
+      }
+      setErrorMessage(friendlyDeniedMsg);
       setStep("preview");
       return;
     }
@@ -1614,10 +1680,22 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
     const clientPlatform = detectPlatformType();
     const requestMethod = "POST";
 
+    const scanRequestId = (() => {
+      try {
+        if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+          return `ocr_${crypto.randomUUID()}`;
+        }
+      } catch {
+        // ignore fallback
+      }
+      return `ocr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    })();
+
     let requestBodyStr = "";
     let jsonPayloadBytes = 0;
     try {
       requestBodyStr = JSON.stringify({
+        request_id: scanRequestId,
         imageBase64: prepared.base64,
         mimeType: prepared.mimeType,
         ocrText: ocrRawText,
@@ -1641,13 +1719,18 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
         `[Gemini OCR] Gemini fallback triggered | category=${failure.category} | reason=${failure.technicalDetail}`
       );
       if (scanRunIdRef.current !== runId) return;
+      abortControllerRef.current = null;
+      if (hasSupabase) {
+        setErrorMessage(t("ocr.workerUnavailableErr"));
+        setStep("preview");
+        return;
+      }
       setAiUnavailable(true);
       setAiFallbackMode(failure.fallbackMode);
-      setAiFallbackReason(failure.friendlyMessage);
-      setAiFallbackDetail(failure.technicalDetail);
+      setAiFallbackReason(t("ocr.workerUnavailableErr"));
+      setAiFallbackDetail(null);
       setAiSucceeded(false);
       setAiSourceBadge(t("ocr.localOcrFallbackBadge"));
-      abortControllerRef.current = null;
       setStep("review");
       return;
     }
@@ -1680,6 +1763,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
     const overallDeadlineMs = Date.now() + CLIENT_AI_TIMEOUT_MS;
     const maxClientAttempts = 2;
     let shouldMoveToReview = true;
+    let serverHandledQuota = false;
 
     try {
       for (let clientAttempt = 0; clientAttempt < maxClientAttempts; clientAttempt++) {
@@ -1712,10 +1796,16 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
             "gemini_res",
             `[Gemini OCR] Gemini fallback triggered | category=${timeoutFailure.category} | reason=${timeoutFailure.technicalDetail}`
           );
+          if (hasSupabase) {
+            shouldMoveToReview = false;
+            setErrorMessage(t("ocr.workerUnavailableErr"));
+            setStep("preview");
+            break;
+          }
           setAiUnavailable(true);
           setAiFallbackMode(timeoutFailure.fallbackMode);
-          setAiFallbackReason(timeoutFailure.friendlyMessage);
-          setAiFallbackDetail(timeoutFailure.technicalDetail);
+          setAiFallbackReason(t("ocr.workerUnavailableErr"));
+          setAiFallbackDetail(null);
           setAiSucceeded(false);
           setAiSourceBadge(t("ocr.localOcrFallbackBadge"));
           break;
@@ -1735,15 +1825,26 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
         try {
           currentStage = "REQUEST_SEND";
           uploadStartMs = performance.now();
+          if (hasSupabase && !activeAccessToken) {
+            clearTimeout(timeoutTimer);
+            shouldMoveToReview = false;
+            setErrorMessage(t("ocr.authRequiredErr"));
+            setStep("preview");
+            break;
+          }
+          const requestHeaders: Record<string, string> = {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream, application/json",
+          };
+          if (activeAccessToken) {
+            requestHeaders.Authorization = `Bearer ${activeAccessToken}`;
+          }
           const response = await fetch(ocrEndpoint, {
             method: requestMethod,
             mode: "cors",
             credentials: "omit",
             cache: "no-store",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "text/event-stream, application/json",
-            },
+            headers: requestHeaders,
             signal: controller.signal,
             body: requestBodyStr,
           });
@@ -1876,16 +1977,28 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   category: streamParseFailure.category,
                   reason: streamParseFailure.technicalDetail,
                 });
+                if (hasSupabase) {
+                  shouldMoveToReview = false;
+                  setErrorMessage(t("ocr.workerUnavailableErr"));
+                  setStep("preview");
+                  break;
+                }
                 setAiUnavailable(true);
                 setAiFallbackMode(streamParseFailure.fallbackMode);
-                setAiFallbackReason(streamParseFailure.friendlyMessage);
-                setAiFallbackDetail(streamParseFailure.technicalDetail);
+                setAiFallbackReason(t("ocr.workerUnavailableErr"));
+                setAiFallbackDetail(null);
                 setAiSucceeded(false);
                 setAiSourceBadge(t("ocr.localOcrFallbackBadge"));
                 break;
               }
               if (!json) {
                 clearTimeout(timeoutTimer);
+                if (hasSupabase) {
+                  shouldMoveToReview = false;
+                  setErrorMessage(t("ocr.workerUnavailableErr"));
+                  setStep("preview");
+                  break;
+                }
                 const missingResultFailure = resolveAiFailureDetails({
                   errorCategory: "network_error",
                   errorCode: "NETWORK_ERROR",
@@ -1894,8 +2007,8 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                 });
                 setAiUnavailable(true);
                 setAiFallbackMode(missingResultFailure.fallbackMode);
-                setAiFallbackReason(missingResultFailure.friendlyMessage);
-                setAiFallbackDetail(missingResultFailure.technicalDetail);
+                setAiFallbackReason(t("ocr.workerUnavailableErr"));
+                setAiFallbackDetail(null);
                 setAiSucceeded(false);
                 setAiSourceBadge(t("ocr.localOcrFallbackBadge"));
                 break;
@@ -1929,10 +2042,16 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   "gemini_res",
                   `[Gemini OCR] Gemini fallback triggered | category=${parseFailure.category} | reason=${parseFailure.technicalDetail}`
                 );
+                if (hasSupabase) {
+                  shouldMoveToReview = false;
+                  setErrorMessage(t("ocr.workerUnavailableErr"));
+                  setStep("preview");
+                  break;
+                }
                 setAiUnavailable(true);
                 setAiFallbackMode(parseFailure.fallbackMode);
-                setAiFallbackReason(parseFailure.friendlyMessage);
-                setAiFallbackDetail(parseFailure.technicalDetail);
+                setAiFallbackReason(t("ocr.workerUnavailableErr"));
+                setAiFallbackDetail(null);
                 setAiSucceeded(false);
                 setAiSourceBadge(t("ocr.localOcrFallbackBadge"));
                 break;
@@ -1981,7 +2100,88 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
               json
             );
 
+            // Handle authentication / entitlement / quota rejections strictly before OCR review
+            if (
+              response.status === 401 ||
+              serverErrorCode === "AUTH_REQUIRED" ||
+              serverErrorCode === "INVALID_TOKEN"
+            ) {
+              if (clientAttempt === 0 && hasSupabase) {
+                const refreshedToken = await resolveSupabaseAccessToken(true);
+                if (refreshedToken) {
+                  activeAccessToken = refreshedToken;
+                  abortControllerRef.current = null;
+                  continue;
+                }
+              }
+              shouldMoveToReview = false;
+              setErrorMessage(t("ocr.authRequiredErr"));
+              setStep("preview");
+              break;
+            }
+
+            if (
+              response.status === 403 ||
+              serverErrorCode === "PLAN_RESTRICTED" ||
+              serverErrorCode === "CORS_ORIGIN_FORBIDDEN"
+            ) {
+              shouldMoveToReview = false;
+              if (serverErrorCode === "CORS_ORIGIN_FORBIDDEN") {
+                setErrorMessage(t("ocr.workerUnavailableErr"));
+              } else {
+                setErrorMessage(t("ocr.planRestrictedErr"));
+                void refreshAccountState();
+              }
+              setStep("preview");
+              break;
+            }
+
+            if (
+              response.status === 429 ||
+              serverErrorCode === "LIMIT_REACHED" ||
+              serverErrorCode === "RATE_LIMIT_EXCEEDED"
+            ) {
+              if (json.usage) {
+                serverHandledQuota = true;
+                syncServerConsumedOcrUsage({
+                  ocrUsed: json.usage.used,
+                  usageStats: json.usage.usage_stats,
+                  requestId: scanRequestId,
+                  refunded: Boolean(json.usage.refunded),
+                  recordAnalytics: false,
+                });
+              }
+              shouldMoveToReview = false;
+              if (serverErrorCode === "RATE_LIMIT_EXCEEDED") {
+                setErrorMessage(t("ocr.workerUnavailableErr"));
+              } else {
+                const isTrialPlan =
+                  String(
+                    json.usage?.effective_entitlement ||
+                      ocrAccess.effectiveEntitlement ||
+                      ""
+                  ).toUpperCase() === "TRIAL";
+                setErrorMessage(
+                  isTrialPlan
+                    ? t("ocr.trialLimitReachedErr")
+                    : t("ocr.monthlyLimitReachedErr")
+                );
+              }
+              setStep("preview");
+              break;
+            }
+
         if (json.success && json.data) {
+          serverHandledQuota = true;
+          if (json.usage) {
+            syncServerConsumedOcrUsage({
+              ocrUsed: json.usage.used,
+              usageStats: json.usage.usage_stats,
+              requestId: scanRequestId,
+              refunded: false,
+              recordAnalytics: true,
+            });
+          }
           const gData = json.data;
           const rawAiCurrency = gData.currency || localCurrency || "€";
           const resolvedCurrency =
@@ -2521,12 +2721,31 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                 isTransientWorkerFailure &&
                 !serverAlreadyTriedModels &&
                 clientAttempt < maxClientAttempts - 1 &&
-                overallDeadlineMs - Date.now() > 35000
+                overallDeadlineMs - Date.now() > 35000 &&
+                !json.usage?.refunded
               ) {
                 abortControllerRef.current = null;
                 setScanStatusMessage(t("ocr.aiRetryStatus"));
                 await sleepClient(1800);
                 continue;
+              }
+
+              if (json.usage) {
+                serverHandledQuota = true;
+                syncServerConsumedOcrUsage({
+                  ocrUsed: json.usage.used,
+                  usageStats: json.usage.usage_stats,
+                  requestId: scanRequestId,
+                  refunded: Boolean(json.usage.refunded),
+                  recordAnalytics: false,
+                });
+              }
+
+              if (hasSupabase && !json.usage?.refunded) {
+                shouldMoveToReview = false;
+                setErrorMessage(t("ocr.workerUnavailableErr"));
+                setStep("preview");
+                break;
               }
 
               const failure = resolveAiFailureDetails({
@@ -2557,10 +2776,13 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                 `[Gemini OCR] Gemini fallback triggered | category=${failure.category} | mode=${failure.fallbackMode} | reason=${failure.technicalDetail}`
               );
 
+              if (hasSupabase && json.usage?.refunded) {
+                setErrorMessage(t("ocr.workerUnavailableErr"));
+              }
               setAiUnavailable(true);
               setAiFallbackMode(failure.fallbackMode);
-              setAiFallbackReason(failure.friendlyMessage);
-              setAiFallbackDetail(failure.technicalDetail);
+              setAiFallbackReason(t("ocr.workerUnavailableErr"));
+              setAiFallbackDetail(null);
               setAiSucceeded(false);
               setAiSourceBadge(t("ocr.localOcrFallbackBadge"));
               break;
@@ -2580,6 +2802,28 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
               `[Gemini OCR] Gemini error response (attempt=${clientAttempt + 1}) | Stage=JSON_PARSE | HTTP=${response.status} | Non-JSON ContentType=${contentType || "(empty)"}`
             );
 
+            if (response.status === 401) {
+              if (clientAttempt === 0 && hasSupabase) {
+                const refreshedToken = await resolveSupabaseAccessToken(true);
+                if (refreshedToken) {
+                  activeAccessToken = refreshedToken;
+                  abortControllerRef.current = null;
+                  continue;
+                }
+              }
+              shouldMoveToReview = false;
+              setErrorMessage(t("ocr.authRequiredErr"));
+              setStep("preview");
+              break;
+            }
+
+            if (response.status === 403 && hasSupabase) {
+              shouldMoveToReview = false;
+              setErrorMessage(t("ocr.planRestrictedErr"));
+              setStep("preview");
+              break;
+            }
+
             if (
               response.status >= 500 &&
               clientAttempt < maxClientAttempts - 1 &&
@@ -2589,6 +2833,13 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
               setScanStatusMessage(t("ocr.aiRetryStatus"));
               await sleepClient(1800);
               continue;
+            }
+
+            if (hasSupabase) {
+              shouldMoveToReview = false;
+              setErrorMessage(t("ocr.workerUnavailableErr"));
+              setStep("preview");
+              break;
             }
 
             const nonJsonFailure = resolveAiFailureDetails({
@@ -2701,10 +2952,17 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
             `[Gemini OCR] Gemini fallback triggered | category=${netFailure.category} | reason=${netFailure.technicalDetail}`
           );
 
+          if (hasSupabase) {
+            shouldMoveToReview = false;
+            setErrorMessage(t("ocr.workerUnavailableErr"));
+            setStep("preview");
+            break;
+          }
+
           setAiUnavailable(true);
           setAiFallbackMode(netFailure.fallbackMode);
-          setAiFallbackReason(netFailure.friendlyMessage);
-          setAiFallbackDetail(netFailure.technicalDetail);
+          setAiFallbackReason(t("ocr.workerUnavailableErr"));
+          setAiFallbackDetail(null);
           setAiSucceeded(false);
           setAiSourceBadge(t("ocr.localOcrFallbackBadge"));
           break;
@@ -2715,7 +2973,9 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
       abortControllerRef.current = null;
       setAiProgress(null);
       if (shouldMoveToReview && scanRunIdRef.current === runId) {
-        consumeOcrUsage();
+        if (!serverHandledQuota && !hasSupabase) {
+          consumeOcrUsage();
+        }
         setStep("review");
       }
     }

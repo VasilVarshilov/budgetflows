@@ -1,3 +1,6 @@
 # Copy to .dev.vars for local `npx wrangler dev` testing (never commit .dev.vars)
 GEMINI_API_KEY=
 GEMINI_BACKUP_MODELS=
+SUPABASE_URL=
+SUPABASE_PUBLISHABLE_KEY=
+ALLOWED_ORIGIN=https://vasilvarshilov.github.io,http://localhost:3000,http://localhost:5173

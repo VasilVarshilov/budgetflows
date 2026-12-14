@@ -1,0 +1,377 @@
+name: Deploy Cloudflare Worker (budgetflows)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-worker-budgetflows-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy-worker:
+    name: Validate, Deploy & Verify Cloudflare Worker (budgetflows)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install root dependencies
+        shell: bash
+        run: npm ci
+
+      - name: Install Cloudflare Worker dependencies
+        shell: bash
+        run: npm --prefix cloudflare-worker ci
+
+      - name: Verify Wrangler configuration & production Worker identity
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          node -e '
+            const fs = require("node:fs");
+            const assert = require("node:assert/strict");
+
+            const tomlRaw = fs.readFileSync("cloudflare-worker/wrangler.toml", "utf8");
+            const nonCommentLines = tomlRaw
+              .split(/\r?\n/)
+              .map((line) => line.replace(/#.*$/, "").trim())
+              .filter(Boolean);
+            const activeToml = nonCommentLines.join("\n");
+
+            const nameMatch = activeToml.match(/^name\s*=\s*"([^"]+)"/m);
+            assert(nameMatch, "Missing Worker name in cloudflare-worker/wrangler.toml");
+            assert.equal(
+              nameMatch[1],
+              "budgetflows",
+              `Production Worker name must be "budgetflows" (found "${nameMatch[1]}")`
+            );
+
+            assert(
+              /^compatibility_date\s*=\s*"2025-01-01"/m.test(activeToml),
+              "Missing or unexpected compatibility_date in cloudflare-worker/wrangler.toml"
+            );
+
+            assert(
+              !/GEMINI_API_KEY|SUPABASE_SECRET_KEY|SUPABASE_SERVICE_ROLE_KEY/i.test(activeToml),
+              "Secrets must NEVER be defined in cloudflare-worker/wrangler.toml"
+            );
+
+            const prodVarsSectionMatch = activeToml.match(/\[vars\]([\s\S]*?)(?=\n\[|$)/);
+            assert(prodVarsSectionMatch, "Missing [vars] section in cloudflare-worker/wrangler.toml");
+            const prodVars = prodVarsSectionMatch[1];
+
+            assert(
+              /^ALLOWED_ORIGIN\s*=\s*"https:\/\/vasilvarshilov\.github\.io"$/m.test(prodVars),
+              "Production ALLOWED_ORIGIN must be https://vasilvarshilov.github.io"
+            );
+            assert(
+              /^SUPABASE_URL\s*=\s*"https:\/\/hktgmelzlpzhmlurhzwu\.supabase\.co"$/m.test(prodVars),
+              "Production SUPABASE_URL must be https://hktgmelzlpzhmlurhzwu.supabase.co"
+            );
+            const pubKeyMatch = prodVars.match(/^SUPABASE_PUBLISHABLE_KEY\s*=\s*"([^"]+)"$/m);
+            assert(pubKeyMatch && pubKeyMatch[1].startsWith("sb_publishable_"), "Missing valid SUPABASE_PUBLISHABLE_KEY in [vars]");
+
+            assert(
+              /name\s*=\s*"OCR_IP_RATE_LIMITER"[\s\S]*?limit\s*=\s*30[\s\S]*?period\s*=\s*60/.test(activeToml),
+              "Missing OCR_IP_RATE_LIMITER (30 requests / 60s) rate limit binding"
+            );
+            assert(
+              /name\s*=\s*"OCR_RATE_LIMITER"[\s\S]*?limit\s*=\s*20[\s\S]*?period\s*=\s*60/.test(activeToml),
+              "Missing OCR_RATE_LIMITER (20 requests / 60s) rate limit binding"
+            );
+
+            const pagesWorkflow = fs.readFileSync(".github/workflows/pages.yml", "utf8");
+            assert(
+              pagesWorkflow.includes("https://budgetflows.vasil-varshilov13.workers.dev"),
+              "Expected production Worker endpoint https://budgetflows.vasil-varshilov13.workers.dev in .github/workflows/pages.yml"
+            );
+
+            console.log("Verified Wrangler configuration for production Worker: budgetflows");
+          '
+
+      - name: Run Worker TypeScript typecheck
+        shell: bash
+        run: npm --prefix cloudflare-worker run typecheck
+
+      - name: Run Worker security & OCR regression tests
+        shell: bash
+        run: npx tsx script/verify-worker-security.ts
+
+      - name: Run Worker dry-run build
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          npm --prefix cloudflare-worker run build
+          rm -rf cloudflare-worker/dist
+
+      - name: Validate Cloudflare GitHub Secrets
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "::error::Missing required GitHub Secret: CLOUDFLARE_API_TOKEN"
+            exit 1
+          fi
+
+          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "::error::Missing required GitHub Secret: CLOUDFLARE_ACCOUNT_ID"
+            exit 1
+          fi
+
+          echo "Verified CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID secrets are present."
+
+      - name: Prepare rollback snapshot & verify existing Worker state (read-only)
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          # Confirm production endpoint is reachable prior to deployment
+          pre_health_code="$(curl -sS -o /dev/null -w "%{http_code}" "https://budgetflows.vasil-varshilov13.workers.dev/api/ocr/health" || echo "000")"
+          echo "Pre-deployment health endpoint HTTP status: ${pre_health_code}"
+
+          # Verify GEMINI_API_KEY encrypted Secret binding exists on production Worker 'budgetflows' (prints secret names only)
+          secret_names_json="$(npx --prefix cloudflare-worker wrangler secret list --name budgetflows --format json)"
+          node -e '
+            const raw = process.argv[1];
+            const parsed = JSON.parse(raw);
+            const list = Array.isArray(parsed) ? parsed : [];
+            const hasGemini = list.some((entry) => entry && entry.name === "GEMINI_API_KEY");
+            if (!hasGemini) {
+              console.error("GEMINI_API_KEY secret is not present on Worker budgetflows.");
+              process.exit(1);
+            }
+            console.log("Verified encrypted GEMINI_API_KEY secret binding exists on Worker budgetflows.");
+          ' "$secret_names_json"
+
+          # Capture latest existing production deployment/version ID for manual rollback if needed
+          deployments_json="$(npx --prefix cloudflare-worker wrangler deployments list --name budgetflows --json 2>/dev/null || echo '[]')"
+          versions_json="$(npx --prefix cloudflare-worker wrangler versions list --name budgetflows --json 2>/dev/null || echo '[]')"
+
+          rollback_version_id="$(node -e '
+            const deploymentsRaw = process.argv[1];
+            const versionsRaw = process.argv[2];
+            const pickVersionId = (jsonStr) => {
+              try {
+                const parsed = JSON.parse(jsonStr);
+                const items = Array.isArray(parsed)
+                  ? parsed
+                  : Array.isArray(parsed?.deployments)
+                  ? parsed.deployments
+                  : Array.isArray(parsed?.versions)
+                  ? parsed.versions
+                  : Array.isArray(parsed?.result)
+                  ? parsed.result
+                  : [];
+                if (items.length === 0) return "";
+                const sorted = [...items].sort((a, b) => {
+                  const ta = Date.parse(a?.created_on || a?.metadata?.created_on || 0) || 0;
+                  const tb = Date.parse(b?.created_on || b?.metadata?.created_on || 0) || 0;
+                  return tb - ta;
+                });
+                const latest = sorted[0] || items[items.length - 1];
+                if (Array.isArray(latest?.versions) && latest.versions[0]?.version_id) {
+                  return String(latest.versions[0].version_id);
+                }
+                if (latest?.version_id) return String(latest.version_id);
+                if (latest?.id && /^[0-9a-f-]{16,}$/i.test(String(latest.id))) return String(latest.id);
+                return "";
+              } catch {
+                return "";
+              }
+            };
+            const vid = pickVersionId(deploymentsRaw) || pickVersionId(versionsRaw);
+            console.log(vid);
+          ' "$deployments_json" "$versions_json")"
+
+          if [ -z "${rollback_version_id}" ]; then
+            echo "::error::Could not determine an existing restorable Cloudflare Worker version/deployment for 'budgetflows'."
+            exit 1
+          fi
+
+          echo "PRE_DEPLOY_ROLLBACK_VERSION_ID=${rollback_version_id}" >> "$GITHUB_ENV"
+          echo "Recorded pre-deployment rollback target version ID for 'budgetflows': ${rollback_version_id}"
+
+      - name: Deploy Cloudflare Worker (budgetflows)
+        id: deploy_worker
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: cloudflare-worker
+          packageManager: npm
+
+      - name: Run post-deployment smoke tests (health, auth 401, CORS 403)
+        id: smoke_tests
+        if: steps.deploy_worker.outcome == 'success'
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          WORKER_BASE_URL="https://budgetflows.vasil-varshilov13.workers.dev"
+
+          # Allow a brief window for Cloudflare edge propagation before validating live responses
+          sleep 3
+
+          # 1. Post-deployment health check: GET /api/ocr/health -> HTTP 200 & expected JSON
+          health_status="000"
+          health_body=""
+          health_passed="false"
+
+          for attempt in 1 2 3 4 5 6; do
+            health_tmp="$(mktemp)"
+            health_status="$(curl -sS -o "$health_tmp" -w "%{http_code}" "${WORKER_BASE_URL}/api/ocr/health" || echo "000")"
+            health_body="$(cat "$health_tmp")"
+            rm -f "$health_tmp"
+
+            if [ "$health_status" = "200" ] && node -e '
+              const body = JSON.parse(process.argv[1]);
+              if (
+                body &&
+                body.ok === true &&
+                body.service === "budget-force-ocr" &&
+                body.status === "healthy" &&
+                !("hasApiKey" in body) &&
+                !("recentRequests" in body) &&
+                !("models" in body)
+              ) {
+                process.exit(0);
+              }
+              process.exit(1);
+            ' "$health_body" 2>/dev/null; then
+              health_passed="true"
+              break
+            fi
+
+            echo "Health check attempt ${attempt}/6 returned HTTP ${health_status}; waiting 5s..."
+            sleep 5
+          done
+
+          if [ "$health_passed" != "true" ]; then
+            echo "::error::Failed step: Post-Deployment Health Check | HTTP status: ${health_status} | Expected: HTTP 200 with {\"ok\":true,\"service\":\"budget-force-ocr\",\"status\":\"healthy\"} | Actual: ${health_body} | Deployment status: Worker deployed to budgetflows, smoke tests FAILED (production security NOT verified)."
+            {
+              echo "### Post-Deployment Smoke Test Failure"
+              echo "- **Failed step:** Post-Deployment Health Check (\`GET /api/ocr/health\`)"
+              echo "- **HTTP status:** \`${health_status}\`"
+              echo "- **Expected result:** \`HTTP 200\` with \`{\"ok\":true,\"service\":\"budget-force-ocr\",\"status\":\"healthy\"}\`"
+              echo "- **Actual result:** \`${health_body}\`"
+              echo "- **Deployment status:** Worker deployed to \`budgetflows\`, **smoke tests FAILED — production security is NOT verified.**"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "PASS: GET /api/ocr/health returned HTTP 200 with sanitized healthy JSON."
+
+          # 2. Authentication security check: POST /api/ocr/receipt without Authorization -> HTTP 401 AUTH_REQUIRED
+          auth_tmp="$(mktemp)"
+          auth_status="$(curl -sS -o "$auth_tmp" -w "%{http_code}" \
+            -X POST "${WORKER_BASE_URL}/api/ocr/receipt" \
+            -H "Origin: https://vasilvarshilov.github.io" \
+            -H "Content-Type: application/json" \
+            --data '{}' || echo "000")"
+          auth_body="$(cat "$auth_tmp")"
+          rm -f "$auth_tmp"
+
+          if [ "$auth_status" != "401" ] || ! node -e '
+            const body = JSON.parse(process.argv[1]);
+            if (body && body.error === "AUTH_REQUIRED" && body.errorCode === "AUTH_REQUIRED") {
+              process.exit(0);
+            }
+            process.exit(1);
+          ' "$auth_body" 2>/dev/null; then
+            echo "::error::Failed step: Authentication Security Check | HTTP status: ${auth_status} | Expected: HTTP 401 with errorCode=AUTH_REQUIRED | Actual: ${auth_body} | Deployment status: Worker deployed to budgetflows, smoke tests FAILED (production security NOT verified)."
+            {
+              echo "### Post-Deployment Smoke Test Failure"
+              echo "- **Failed step:** Authentication Security Check (\`POST /api/ocr/receipt\` without Authorization)"
+              echo "- **HTTP status:** \`${auth_status}\`"
+              echo "- **Expected result:** \`HTTP 401\` with \`AUTH_REQUIRED\`"
+              echo "- **Actual result:** \`${auth_body}\`"
+              echo "- **Deployment status:** Worker deployed to \`budgetflows\`, **smoke tests FAILED — production security is NOT verified.**"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "PASS: Unauthenticated POST /api/ocr/receipt returned HTTP 401 AUTH_REQUIRED."
+
+          # 3. CORS security check: POST /api/ocr/receipt with unauthorized Origin -> HTTP 403 CORS_ORIGIN_FORBIDDEN & no ACAO header
+          cors_headers_tmp="$(mktemp)"
+          cors_body_tmp="$(mktemp)"
+          cors_status="$(curl -sS -D "$cors_headers_tmp" -o "$cors_body_tmp" -w "%{http_code}" \
+            -X POST "${WORKER_BASE_URL}/api/ocr/receipt" \
+            -H "Origin: https://unauthorized-origin-check.example.com" \
+            -H "Content-Type: application/json" \
+            --data '{}' || echo "000")"
+          cors_headers="$(cat "$cors_headers_tmp")"
+          cors_body="$(cat "$cors_body_tmp")"
+          rm -f "$cors_headers_tmp" "$cors_body_tmp"
+
+          has_acao="false"
+          if printf '%s\n' "$cors_headers" | grep -qi "^access-control-allow-origin:"; then
+            has_acao="true"
+          fi
+
+          if [ "$cors_status" != "403" ] || [ "$has_acao" = "true" ] || ! node -e '
+            const body = JSON.parse(process.argv[1]);
+            if (body && body.error === "CORS_ORIGIN_FORBIDDEN" && body.errorCode === "CORS_ORIGIN_FORBIDDEN") {
+              process.exit(0);
+            }
+            process.exit(1);
+          ' "$cors_body" 2>/dev/null; then
+            echo "::error::Failed step: CORS Security Check | HTTP status: ${cors_status} | Access-Control-Allow-Origin present: ${has_acao} | Expected: HTTP 403 with CORS_ORIGIN_FORBIDDEN and no Access-Control-Allow-Origin header | Actual: ${cors_body} | Deployment status: Worker deployed to budgetflows, smoke tests FAILED (production security NOT verified)."
+            {
+              echo "### Post-Deployment Smoke Test Failure"
+              echo "- **Failed step:** CORS Security Check (\`POST /api/ocr/receipt\` with unauthorized Origin)"
+              echo "- **HTTP status:** \`${cors_status}\` (Access-Control-Allow-Origin present: \`${has_acao}\`)"
+              echo "- **Expected result:** \`HTTP 403\` with \`CORS_ORIGIN_FORBIDDEN\` and no \`Access-Control-Allow-Origin\` header"
+              echo "- **Actual result:** \`${cors_body}\`"
+              echo "- **Deployment status:** Worker deployed to \`budgetflows\`, **smoke tests FAILED — production security is NOT verified.**"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "PASS: Unauthorized Origin POST /api/ocr/receipt returned HTTP 403 CORS_ORIGIN_FORBIDDEN without Access-Control-Allow-Origin."
+
+      - name: Write deployment & rollback summary
+        if: always()
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          {
+            echo "## Cloudflare Worker Deployment Summary"
+            echo ""
+            echo "- **Target Worker:** \`budgetflows\`"
+            echo "- **Production Endpoint:** \`https://budgetflows.vasil-varshilov13.workers.dev\`"
+            echo "- **Deployment Outcome:** \`${{ steps.deploy_worker.outcome }}\`"
+            echo "- **Smoke Tests Outcome:** \`${{ steps.smoke_tests.outcome }}\`"
+            echo "- **Pre-Deployment Rollback Version ID:** \`${PRE_DEPLOY_ROLLBACK_VERSION_ID:-unavailable}\`"
+            echo ""
+            echo "### Rollback Procedure (Manual Only)"
+            echo ""
+            echo "If production behavior or smoke verification fails, validate the previous working version and roll back manually:"
+            echo ""
+            echo "\`\`\`bash"
+            echo "npx --prefix cloudflare-worker wrangler deployments list --name budgetflows"
+            echo "npx --prefix cloudflare-worker wrangler rollback ${PRE_DEPLOY_ROLLBACK_VERSION_ID:-<PREVIOUS_VERSION_ID>} --name budgetflows -m \"Rollback after failed deploy verification\""
+            echo "\`\`\`"
+          } >> "$GITHUB_STEP_SUMMARY"

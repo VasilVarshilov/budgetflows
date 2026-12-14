@@ -102,7 +102,8 @@ export async function registerRoutes(
     const isAuthenticatedNamespace =
       reqPath.startsWith("/admin") ||
       reqPath.startsWith("/auth") ||
-      reqPath.startsWith("/device");
+      reqPath.startsWith("/device") ||
+      reqPath.startsWith("/ocr");
 
     if (isAuthenticatedNamespace) {
       const origin = String(req.headers.origin || "");
@@ -119,7 +120,7 @@ export async function registerRoutes(
             originHost === "localhost" ||
             originHost === "127.0.0.1" ||
             originHost.endsWith(".run.app") ||
-            originHost.endsWith(".github.io") ||
+            originHost === "vasilvarshilov.github.io" ||
             (Boolean(appHostname) && originHost === appHostname) ||
             (Boolean(reqHostname) && originHost === reqHostname);
         } catch {
@@ -137,60 +138,25 @@ export async function registerRoutes(
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept");
     if (req.method === "OPTIONS") {
+      if (isAuthenticatedNamespace && req.headers.origin && !res.getHeader("Access-Control-Allow-Origin")) {
+        return res.status(403).json({
+          success: false,
+          error: "CORS_ORIGIN_FORBIDDEN",
+          errorCode: "CORS_ORIGIN_FORBIDDEN",
+          message: "Origin not allowed.",
+        });
+      }
       return res.status(204).end();
     }
     return next();
   });
 
-  // Safe diagnostic endpoint to verify API reachability & GEMINI_API_KEY presence (without exposing secrets)
-  app.get("/api/ocr/health", async (req, res) => {
-    const backupModels =
-      process.env.GEMINI_BACKUP_MODELS || process.env.GEMINI_RECEIPT_BACKUP_MODELS;
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    let discoveredModels: Array<{
-      name: string;
-      displayName?: string;
-      supportedGenerationMethods?: string[];
-      inputTokenLimit?: number;
-      outputTokenLimit?: number;
-    }> | undefined;
-    let discoverError: string | undefined;
-
-    if (req.query?.discover === "1" && apiKey) {
-      try {
-        const listRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}&pageSize=100`,
-          { headers: { "User-Agent": "aistudio-build" } }
-        );
-        const listJson: any = await listRes.json();
-        if (listRes.ok && Array.isArray(listJson?.models)) {
-          discoveredModels = listJson.models
-            .filter((m: any) =>
-              Array.isArray(m?.supportedGenerationMethods) &&
-              m.supportedGenerationMethods.includes("generateContent")
-            )
-            .map((m: any) => ({
-              name: String(m.name || "").replace(/^models\//, ""),
-              displayName: m.displayName,
-              supportedGenerationMethods: m.supportedGenerationMethods,
-              inputTokenLimit: m.inputTokenLimit,
-              outputTokenLimit: m.outputTokenLimit,
-            }));
-        } else {
-          discoverError = listJson?.error?.message || `HTTP ${listRes.status}`;
-        }
-      } catch (err: any) {
-        discoverError = err?.message || "Failed to query models";
-      }
-    }
-
+  // Sanitized health check endpoint (no model/config/request log disclosure)
+  app.get("/api/ocr/health", (_req, res) => {
     return res.json({
       ok: true,
-      service: "receipt-ocr-gemini",
-      hasApiKey: Boolean(apiKey),
-      models: resolveGeminiReceiptModels(backupModels),
-      ...(discoveredModels ? { discoveredModels } : {}),
-      ...(discoverError ? { discoverError } : {}),
+      service: "budget-force-ocr",
+      status: "healthy",
     });
   });
 
@@ -481,9 +447,297 @@ export async function registerRoutes(
   // Admin Portal Phase 1 & Device Tracking APIs
   registerAdminRoutes(app);
 
-  // OCR Receipt analysis endpoint using shared 2-pass Gemini multi-model fallback chain + configured GEMINI_BACKUP_MODELS
+  // Authenticated + Quota-Enforced OCR Receipt analysis endpoint
   app.post("/api/ocr/receipt", async (req, res) => {
-    const { imageBase64, mimeType, ocrText, stream } = req.body || {};
+    if (req.headers.origin && !res.getHeader("Access-Control-Allow-Origin")) {
+      return res.status(403).json({
+        success: false,
+        error: "CORS_ORIGIN_FORBIDDEN",
+        errorCode: "CORS_ORIGIN_FORBIDDEN",
+        message: "Origin not allowed.",
+      });
+    }
+
+    const authHeader = String(req.headers.authorization || "");
+    const bearerMatch = authHeader.match(/^Bearer\s+(\S+)$/i);
+    const token = bearerMatch?.[1]?.trim() || "";
+    if (!token || token.length > 8192) {
+      return res.status(401).json({
+        success: false,
+        error: "AUTH_REQUIRED",
+        errorCode: "AUTH_REQUIRED",
+        workerErrorCode: "AUTH_REQUIRED",
+        message: "Authentication required.",
+      });
+    }
+
+    const supabaseUrl = (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "")
+      .trim()
+      .replace(/\/+$/, "");
+    const publishableKey = (
+      process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+      process.env.VITE_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_PUBLISHABLE_KEY ||
+      ""
+    ).trim();
+
+    if (!supabaseUrl || !publishableKey) {
+      return res.status(503).json({
+        success: false,
+        error: "AUTH_SERVICE_UNAVAILABLE",
+        errorCode: "AUTH_SERVICE_UNAVAILABLE",
+        workerErrorCode: "AUTH_SERVICE_UNAVAILABLE",
+        message: "Receipt scanning service is temporarily unavailable.",
+      });
+    }
+
+    // Verify JWT authentically via Supabase Auth
+    try {
+      const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+        method: "GET",
+        headers: {
+          apikey: publishableKey,
+          Authorization: `Bearer ${token}`,
+          Accept: "application/json",
+        },
+      });
+      if (userRes.status === 401 || userRes.status === 403) {
+        return res.status(401).json({
+          success: false,
+          error: "INVALID_TOKEN",
+          errorCode: "INVALID_TOKEN",
+          workerErrorCode: "INVALID_TOKEN",
+          message: "Invalid or expired authentication token.",
+        });
+      }
+      if (!userRes.ok) {
+        return res.status(503).json({
+          success: false,
+          error: "AUTH_SERVICE_UNAVAILABLE",
+          errorCode: "AUTH_SERVICE_UNAVAILABLE",
+          workerErrorCode: "AUTH_SERVICE_UNAVAILABLE",
+          message: "Receipt scanning service is temporarily unavailable.",
+        });
+      }
+      const verifiedUser: any = await userRes.json();
+      if (!verifiedUser?.id) {
+        return res.status(401).json({
+          success: false,
+          error: "INVALID_TOKEN",
+          errorCode: "INVALID_TOKEN",
+          workerErrorCode: "INVALID_TOKEN",
+          message: "Invalid or expired authentication token.",
+        });
+      }
+    } catch {
+      return res.status(503).json({
+        success: false,
+        error: "AUTH_SERVICE_UNAVAILABLE",
+        errorCode: "AUTH_SERVICE_UNAVAILABLE",
+        workerErrorCode: "AUTH_SERVICE_UNAVAILABLE",
+        message: "Receipt scanning service is temporarily unavailable.",
+      });
+    }
+
+    const body = req.body;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return res.status(400).json({
+        success: false,
+        error: "INVALID_JSON",
+        errorCode: "INVALID_JSON",
+        workerErrorCode: "INVALID_JSON",
+        message: "Request body must be a JSON object.",
+      });
+    }
+
+    const { imageBase64, mimeType, ocrText, stream } = body as Record<string, unknown>;
+    const rawReqId =
+      (body as Record<string, unknown>).request_id !== undefined
+        ? (body as Record<string, unknown>).request_id
+        : (body as Record<string, unknown>).requestId;
+
+    let requestId = "";
+    if (rawReqId !== undefined) {
+      if (
+        typeof rawReqId !== "string" ||
+        rawReqId.trim().length < 3 ||
+        rawReqId.trim().length > 128 ||
+        !/^[A-Za-z0-9._:-]+$/.test(rawReqId.trim())
+      ) {
+        return res.status(400).json({
+          success: false,
+          error: "INVALID_REQUEST_ID",
+          errorCode: "INVALID_REQUEST_ID",
+          workerErrorCode: "INVALID_REQUEST_ID",
+          message: "Invalid request_id.",
+        });
+      }
+      requestId = rawReqId.trim();
+    } else {
+      requestId = `ocr_srv_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    }
+
+    const hasImage = typeof imageBase64 === "string" && imageBase64.trim().length > 0;
+    const hasOcrText = typeof ocrText === "string" && ocrText.trim().length > 0;
+    if (!hasImage && !hasOcrText) {
+      return res.status(400).json({
+        success: false,
+        error: "MISSING_DATA",
+        errorCode: "MISSING_DATA",
+        workerErrorCode: "MISSING_DATA",
+        message: "Missing receipt image or OCR text.",
+      });
+    }
+
+    if (typeof imageBase64 === "string" && imageBase64.length > 5_500_000) {
+      return res.status(413).json({
+        success: false,
+        error: "PAYLOAD_TOO_LARGE",
+        errorCode: "PAYLOAD_TOO_LARGE",
+        workerErrorCode: "PAYLOAD_TOO_LARGE",
+        message: "Receipt image exceeds maximum allowed size.",
+      });
+    }
+
+    // Atomically verify & consume 1 OCR_SCAN credit via user-scoped Supabase RPC
+    let rpcResult: any = null;
+    try {
+      const rpcRes = await fetch(`${supabaseUrl}/rest/v1/rpc/check_and_consume_feature_usage`, {
+        method: "POST",
+        headers: {
+          apikey: publishableKey,
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          p_feature_name: "OCR_SCAN",
+          p_consume: true,
+          p_request_id: requestId,
+          p_metadata: {
+            request_id: requestId,
+            source: "express_api",
+            has_image: hasImage,
+            has_ocr_text: hasOcrText,
+          },
+        }),
+      });
+      if (!rpcRes.ok) {
+        return res.status(rpcRes.status === 401 ? 401 : 503).json({
+          success: false,
+          error: rpcRes.status === 401 ? "INVALID_TOKEN" : "QUOTA_SERVICE_UNAVAILABLE",
+          errorCode: rpcRes.status === 401 ? "INVALID_TOKEN" : "QUOTA_SERVICE_UNAVAILABLE",
+          workerErrorCode: rpcRes.status === 401 ? "INVALID_TOKEN" : "QUOTA_SERVICE_UNAVAILABLE",
+          message: "Unable to verify OCR quota.",
+        });
+      }
+      rpcResult = await rpcRes.json();
+    } catch {
+      return res.status(503).json({
+        success: false,
+        error: "QUOTA_SERVICE_UNAVAILABLE",
+        errorCode: "QUOTA_SERVICE_UNAVAILABLE",
+        workerErrorCode: "QUOTA_SERVICE_UNAVAILABLE",
+        message: "Unable to verify OCR quota.",
+      });
+    }
+
+    const usageMeta = {
+      request_id: requestId,
+      effective_entitlement: String(rpcResult?.effective_entitlement || "BASIC"),
+      is_admin_unrestricted: Boolean(rpcResult?.is_admin_unrestricted),
+      used: Number(rpcResult?.used ?? rpcResult?.usage_stats?.ocr_used ?? 0),
+      limit: rpcResult?.limit ?? null,
+      remaining: rpcResult?.remaining ?? null,
+      consumed: Boolean(rpcResult?.consumed),
+      refunded: false,
+      usage_stats: rpcResult?.usage_stats
+        ? {
+            ocr_used: Number(rpcResult.usage_stats.ocr_used || 0),
+            ai_requests_used: Number(rpcResult.usage_stats.ai_requests_used || 0),
+            usage_reset_date: rpcResult.usage_stats.usage_reset_date ?? null,
+          }
+        : null,
+    };
+
+    if (!rpcResult?.allowed && !rpcResult?.is_admin_unrestricted) {
+      const reason = String(rpcResult?.reason || "");
+      const status =
+        reason === "limit_reached"
+          ? 429
+          : reason.startsWith("request_already_")
+          ? 409
+          : 403;
+      const errorCode =
+        reason === "limit_reached"
+          ? "LIMIT_REACHED"
+          : reason.startsWith("request_already_")
+          ? "REQUEST_ALREADY_PROCESSED"
+          : "PLAN_RESTRICTED";
+      return res.status(status).json({
+        success: false,
+        error: errorCode,
+        errorCode,
+        workerErrorCode: errorCode,
+        errorCategory: "subscription_quota",
+        message:
+          errorCode === "LIMIT_REACHED"
+            ? usageMeta.effective_entitlement === "TRIAL"
+              ? "Your trial receipt scanning limit has been reached."
+              : "Monthly receipt scanning limit reached."
+            : "Receipt scanning is available with Plus or Premium.",
+        usage: usageMeta,
+      });
+    }
+
+    if (rpcResult?.idempotent_replay) {
+      return res.status(409).json({
+        success: false,
+        error: "DUPLICATE_REQUEST_ID",
+        errorCode: "DUPLICATE_REQUEST_ID",
+        workerErrorCode: "DUPLICATE_REQUEST_ID",
+        message: "Duplicate request_id. Please start a new scan.",
+        usage: usageMeta,
+      });
+    }
+
+    if (!rpcResult?.consumed) {
+      return res.status(403).json({
+        success: false,
+        error: "QUOTA_CONSUME_FAILED",
+        errorCode: "QUOTA_CONSUME_FAILED",
+        workerErrorCode: "QUOTA_CONSUME_FAILED",
+        message: "Unable to verify OCR quota.",
+      });
+    }
+
+    const refundOnFailure = async (reason: string) => {
+      try {
+        const refRes = await fetch(`${supabaseUrl}/rest/v1/rpc/refund_feature_usage`, {
+          method: "POST",
+          headers: {
+            apikey: publishableKey,
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({
+            p_request_id: requestId,
+            p_reason: reason.slice(0, 120),
+            p_feature_name: "OCR_SCAN",
+          }),
+        });
+        if (!refRes.ok) return { refunded: false };
+        const refJson: any = await refRes.json();
+        return {
+          refunded: Boolean(refJson?.refunded),
+          usage_stats: refJson?.usage_stats,
+        };
+      } catch {
+        return { refunded: false };
+      }
+    };
+
     const acceptHeader = String(req.headers.accept || "").toLowerCase();
     const wantsStream =
       acceptHeader.includes("text/event-stream") ||
@@ -500,7 +754,31 @@ export async function registerRoutes(
         mimeType,
         ocrText,
       });
-      return res.status(result.status).json(result.body);
+      if (Boolean((result.body as any)?.success)) {
+        return res.status(200).json({
+          ...(result.body as Record<string, unknown>),
+          usage: usageMeta,
+        });
+      }
+      const refundRes = await refundOnFailure(
+        String((result.body as any)?.errorCode || "gemini_execution_failed")
+      );
+      return res.status(503).json({
+        success: false,
+        error: "GEMINI_UNAVAILABLE",
+        errorCode: "GEMINI_UNAVAILABLE",
+        workerErrorCode: "GEMINI_UNAVAILABLE",
+        refunded: refundRes.refunded,
+        message: "Receipt scanning service is temporarily unavailable. Please try again.",
+        usage: {
+          ...usageMeta,
+          consumed: !refundRes.refunded,
+          refunded: refundRes.refunded,
+          used:
+            refundRes.usage_stats?.ocr_used ??
+            (refundRes.refunded ? Math.max(0, usageMeta.used - 1) : usageMeta.used),
+        },
+      });
     }
 
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -539,9 +817,42 @@ export async function registerRoutes(
         },
       });
 
-      if (!streamClosed && !res.writableEnded) {
-        res.write(`event: result\ndata: ${JSON.stringify(result.body)}\n\n`);
-        res.end();
+      if (Boolean((result.body as any)?.success)) {
+        if (!streamClosed && !res.writableEnded) {
+          res.write(
+            `event: result\ndata: ${JSON.stringify({
+              ...(result.body as Record<string, unknown>),
+              usage: usageMeta,
+            })}\n\n`
+          );
+          res.end();
+        }
+      } else {
+        const refundRes = await refundOnFailure(
+          String((result.body as any)?.errorCode || "gemini_execution_failed")
+        );
+        if (!streamClosed && !res.writableEnded) {
+          res.write(
+            `event: result\ndata: ${JSON.stringify({
+              success: false,
+              error: "GEMINI_UNAVAILABLE",
+              errorCode: "GEMINI_UNAVAILABLE",
+              workerErrorCode: "GEMINI_UNAVAILABLE",
+              refunded: refundRes.refunded,
+              message:
+                "Receipt scanning service is temporarily unavailable. Please try again.",
+              usage: {
+                ...usageMeta,
+                consumed: !refundRes.refunded,
+                refunded: refundRes.refunded,
+                used:
+                  refundRes.usage_stats?.ocr_used ??
+                  (refundRes.refunded ? Math.max(0, usageMeta.used - 1) : usageMeta.used),
+              },
+            })}\n\n`
+          );
+          res.end();
+        }
       }
     } finally {
       clearInterval(keepaliveInterval);

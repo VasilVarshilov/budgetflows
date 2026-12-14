@@ -1,12 +1,35 @@
-name = "budgetflows-ocr-api"
+name = "budgetflows"
 main = "src/index.ts"
 compatibility_date = "2025-01-01"
 workers_dev = true
 
 [vars]
 ALLOWED_ORIGIN = "https://vasilvarshilov.github.io"
+# Public Supabase project URL and publishable key used strictly for user-scoped JWT/RPC calls.
+# NEVER put SUPABASE_SECRET_KEY, SUPABASE_SERVICE_ROLE_KEY, or GEMINI_API_KEY here.
+SUPABASE_PUBLISHABLE_KEY = "sb_publishable_Z3_VmrEW4h8xMElhWa8Bvw_jaGpeEmN"
+SUPABASE_URL = "https://hktgmelzlpzhmlurhzwu.supabase.co"
+
+# Native Cloudflare Workers Rate Limiting bindings (Free-plan compatible, distributed per edge location)
+[[ratelimits]]
+name = "OCR_IP_RATE_LIMITER"
+namespace_id = "1001"
+
+[ratelimits.simple]
+limit = 30
+period = 60
+
+[[ratelimits]]
+name = "OCR_RATE_LIMITER"
+namespace_id = "1002"
+
+[ratelimits.simple]
+limit = 20
+period = 60
 
 [previews]
 
 [previews.vars]
-ALLOWED_ORIGIN = "https://vasilvarshilov.github.io"
+ALLOWED_ORIGIN = "https://vasilvarshilov.github.io,http://localhost:3000,http://localhost:5173"
+SUPABASE_PUBLISHABLE_KEY = "sb_publishable_Z3_VmrEW4h8xMElhWa8Bvw_jaGpeEmN"
+SUPABASE_URL = "https://hktgmelzlpzhmlurhzwu.supabase.co"

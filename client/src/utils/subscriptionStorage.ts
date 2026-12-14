@@ -32,6 +32,7 @@ import {
 export const TRIAL_DURATION_DAYS = 7;
 export const SUBSCRIPTION_UPDATED_EVENT = "homebudget:subscription-updated";
 export const FEATURE_USAGE_EVENT = "budgetflows:feature-usage";
+export const SERVER_USAGE_SYNCED_EVENT = "budgetflows:server-usage-synced";
 
 /**
  * Enforce plan entitlements, trial expiration, and OCR/AI monthly limits before execution.
@@ -1805,6 +1806,126 @@ export function consumeOcrUsage(
     record: nextRecord,
     requestId,
   };
+}
+
+export function syncServerConsumedOcrUsage(params: {
+  ocrUsed?: number;
+  usageStats?: {
+    ocr_used?: number;
+    ai_requests_used?: number;
+    usage_reset_date?: string | null;
+  } | null;
+  requestId?: string | null;
+  refunded?: boolean;
+  recordAnalytics?: boolean;
+  specificUid?: string;
+  now?: Date;
+}): SubscriptionRecord {
+  const now = params.now ?? new Date();
+  const useSession =
+    doesUidUseAuthSession(params.specificUid) && authenticatedEntitlementSession;
+  const targetUid = useSession
+    ? authenticatedEntitlementSession!.supabaseUid
+    : resolveTargetUid(params.specificUid);
+  const current = useSession
+    ? authenticatedEntitlementSession!.record
+    : ensureAndSyncSubscription(targetUid, now);
+
+  const rawOcr =
+    params.usageStats?.ocr_used !== undefined
+      ? Number(params.usageStats.ocr_used)
+      : params.ocrUsed !== undefined
+      ? Number(params.ocrUsed)
+      : current.ocr_used;
+  const nextOcrUsed =
+    Number.isFinite(rawOcr) && rawOcr >= 0 ? Math.floor(rawOcr) : current.ocr_used;
+
+  const rawAi =
+    params.usageStats?.ai_requests_used !== undefined
+      ? Number(params.usageStats.ai_requests_used)
+      : current.ai_requests_used;
+  const nextAiUsed =
+    Number.isFinite(rawAi) && rawAi >= 0
+      ? Math.floor(rawAi)
+      : current.ai_requests_used;
+
+  const nextResetDate =
+    typeof params.usageStats?.usage_reset_date === "string" &&
+    params.usageStats.usage_reset_date.trim()
+      ? params.usageStats.usage_reset_date.trim()
+      : current.usage_reset_date;
+
+  const cleanReqId =
+    typeof params.requestId === "string" ? params.requestId.trim() : "";
+
+  const nextRecord: SubscriptionRecord = {
+    ...current,
+    ocr_used: nextOcrUsed,
+    ai_requests_used: nextAiUsed,
+    usage_reset_date: nextResetDate,
+    updated_at: now.toISOString(),
+  };
+
+  let nextStatsPayload: SupabaseUsageStatsRow | null = null;
+
+  if (useSession && authenticatedEntitlementSession) {
+    nextStatsPayload = {
+      ...(authenticatedEntitlementSession.usageStats || {}),
+      user_id: targetUid,
+      ocr_used: nextOcrUsed,
+      ai_requests_used: nextAiUsed,
+      usage_reset_date: nextResetDate,
+      updated_at: now.toISOString(),
+    };
+    authenticatedEntitlementSession = {
+      ...authenticatedEntitlementSession,
+      record: nextRecord,
+      usageStats: nextStatsPayload,
+      pendingOcrRequestIds: cleanReqId
+        ? authenticatedEntitlementSession.pendingOcrRequestIds.filter(
+            (id) => id !== cleanReqId
+          )
+        : authenticatedEntitlementSession.pendingOcrRequestIds,
+    };
+    authenticatedEntitlementSession.mirrorUids.forEach((u) => {
+      userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, u);
+    });
+  } else {
+    userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
+  }
+
+  if (params.recordAnalytics && !params.refunded) {
+    const analyticsDedupKey = cleanReqId
+      ? `${targetUid}:server_ocr:${cleanReqId}`
+      : null;
+    if (!analyticsDedupKey || !processedLocalUsageRequestIds.has(analyticsDedupKey)) {
+      if (analyticsDedupKey) {
+        rememberLocalRequestId(analyticsDedupKey);
+      }
+      recordMonthlyUsageAnalytics(targetUid, "ocr", "ocr_scan", now);
+    }
+  }
+
+  dispatchSubscriptionUpdated(targetUid, nextRecord);
+
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(SERVER_USAGE_SYNCED_EVENT, {
+        detail: {
+          targetUid,
+          usageStats: nextStatsPayload ?? {
+            user_id: targetUid,
+            ocr_used: nextOcrUsed,
+            ai_requests_used: nextAiUsed,
+            usage_reset_date: nextResetDate,
+            updated_at: now.toISOString(),
+          },
+        },
+      })
+    );
+  }
+
+  return nextRecord;
 }
 
 export function consumeAiUsage(
