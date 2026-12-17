@@ -118,7 +118,7 @@ jobs:
           echo "Verified successful source backup run ${BACKUP_RUN_ID}."
 
       - name: Download encrypted backup artifact from run
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: budget-force-365-supabase-backup
           run-id: ${{ inputs.backup_run_id }}
