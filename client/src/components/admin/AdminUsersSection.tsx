@@ -14,6 +14,7 @@ import type { UserRole } from "@shared/adminAccess";
 
 interface AdminUsersSectionProps {
   users: AdminUserRecord[];
+  freeCommunityMode?: boolean;
   onSelectUser: (user: AdminUserRecord) => void;
 }
 
@@ -148,6 +149,7 @@ function renderDeviceMiniIcon(deviceLabel: string | null) {
 
 export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
   users,
+  freeCommunityMode = false,
   onSelectUser,
 }) => {
   const [search, setSearch] = useState("");
@@ -368,6 +370,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                     <th className="py-3 px-3">Created</th>
                     <th className="py-3 px-3">Trial End</th>
                     <th className="py-3 px-3">Last Login</th>
+                    {freeCommunityMode && <th className="py-3 px-3">Community OCR</th>}
                     <th className="py-3 px-3">Devices</th>
                     <th className="py-3 px-4">Cloud Sync</th>
                   </tr>
@@ -401,6 +404,11 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                       <td className="py-3 px-3 whitespace-nowrap tabular-nums text-slate-600 dark:text-slate-300">
                         {formatDateTime(u.lastLogin)}
                       </td>
+                      {freeCommunityMode && (
+                        <td className="py-3 px-3 whitespace-nowrap tabular-nums text-slate-700 dark:text-slate-200 font-medium">
+                          {u.communityOcrDailyUsed ?? 0}d · {u.communityOcrMonthlyUsed ?? 0}m
+                        </td>
+                      )}
                       <td className="py-3 px-3 whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 tabular-nums">
                           {renderDeviceMiniIcon(u.lastActiveDevice)}
@@ -482,6 +490,16 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                       {u.lastActiveDevice ? ` · ${u.lastActiveDevice}` : ""}
                     </span>
                   </div>
+                  {freeCommunityMode && (
+                    <div className="col-span-2">
+                      <span className="text-slate-500 dark:text-slate-400 block">
+                        Community OCR (Today / Month UTC)
+                      </span>
+                      <span className="tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+                        {u.communityOcrDailyUsed ?? 0} today · {u.communityOcrMonthlyUsed ?? 0} month
+                      </span>
+                    </div>
+                  )}
                 </div>
               </button>
             ))}

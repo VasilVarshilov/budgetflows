@@ -2,6 +2,7 @@ import type { SupabaseClient, User } from "@supabase/supabase-js";
 import type {
   AdminCloudSyncStatus,
   AdminOverviewResponse,
+  AdminRuntimeModeMonitoring,
   AdminUserRecord,
 } from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
@@ -38,6 +39,99 @@ function normalizePlan(raw: unknown): UserPlan {
     return upper;
   }
   return "BASIC";
+}
+
+function normalizeReasonCounts(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const result: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = String(k || "").trim();
+    const num = Number(v);
+    if (key && Number.isFinite(num) && num >= 0) {
+      result[key] = Math.trunc(num);
+    }
+  }
+  return result;
+}
+
+function parseOptionalPositiveInt(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.trunc(n);
+}
+
+function mapRuntimeOcrMonitoringRpcRow(
+  row: Record<string, unknown>
+): {
+  monitoring: AdminRuntimeModeMonitoring;
+  perUserCommunityMap: Map<string, { dailyUsed: number; monthlyUsed: number }>;
+} {
+  const runtimeConfigAvailable = Boolean(row.runtime_config_available);
+  const dailyLimit = parseOptionalPositiveInt(row.community_ocr_daily_limit);
+  const monthlyLimit = parseOptionalPositiveInt(row.community_ocr_monthly_limit);
+  const globalDailyLimit = parseOptionalPositiveInt(row.community_ocr_global_daily_limit);
+  const globalMonthlyLimit = parseOptionalPositiveInt(row.community_ocr_global_monthly_limit);
+  const globalDailyUsed = Math.max(
+    0,
+    Number(row.global_daily_ocr_used ?? row.daily_ocr_used ?? 0) || 0
+  );
+  const globalMonthlyUsed = Math.max(
+    0,
+    Number(row.global_monthly_ocr_used ?? row.monthly_ocr_used ?? 0) || 0
+  );
+  const globalDailyRemaining =
+    parseOptionalPositiveInt(row.global_daily_ocr_remaining) ??
+    (globalDailyLimit !== null ? Math.max(0, globalDailyLimit - globalDailyUsed) : null);
+  const globalMonthlyRemaining =
+    parseOptionalPositiveInt(row.global_monthly_ocr_remaining) ??
+    (globalMonthlyLimit !== null ? Math.max(0, globalMonthlyLimit - globalMonthlyUsed) : null);
+
+  const perUserCommunityMap = new Map<string, { dailyUsed: number; monthlyUsed: number }>();
+  if (Array.isArray(row.per_user_community_ocr)) {
+    for (const item of row.per_user_community_ocr) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      const uid = String(rec.user_id || "").trim().toLowerCase();
+      if (!uid) continue;
+      perUserCommunityMap.set(uid, {
+        dailyUsed: Math.max(0, Number(rec.daily_used ?? 0) || 0),
+        monthlyUsed: Math.max(0, Number(rec.monthly_used ?? 0) || 0),
+      });
+    }
+  }
+
+  return {
+    monitoring: {
+      runtimeConfigAvailable,
+      telemetryUnavailable: false,
+      errorMessage: runtimeConfigAvailable
+        ? null
+        : "Runtime OCR configuration row is missing or invalid. Fail-closed protection is active.",
+      freeCommunityMode: Boolean(row.free_community_mode),
+      communityOcrDailyLimit: dailyLimit,
+      communityOcrMonthlyLimit: monthlyLimit,
+      communityOcrGlobalDailyLimit: globalDailyLimit,
+      communityOcrGlobalMonthlyLimit: globalMonthlyLimit,
+      ocrEmergencyStop: Boolean(row.ocr_emergency_stop),
+      globalDailyOcrUsed: globalDailyUsed,
+      globalMonthlyOcrUsed: globalMonthlyUsed,
+      globalDailyOcrRemaining: globalDailyRemaining,
+      globalMonthlyOcrRemaining: globalMonthlyRemaining,
+      blockedDailyCount: Math.max(0, Number(row.blocked_daily_count ?? 0) || 0),
+      blockedMonthlyCount: Math.max(0, Number(row.blocked_monthly_count ?? 0) || 0),
+      blockedDailyByReason: normalizeReasonCounts(row.blocked_daily_by_reason),
+      blockedMonthlyByReason: normalizeReasonCounts(row.blocked_monthly_by_reason),
+      utcDayKey: String(
+        row.utc_day_key ?? row.daily_bucket_key ?? new Date().toISOString().slice(0, 10)
+      ),
+      utcMonthKey: String(
+        row.utc_month_key ?? row.monthly_bucket_key ?? new Date().toISOString().slice(0, 7)
+      ),
+      updatedAt: row.updated_at ? String(row.updated_at) : null,
+    },
+    perUserCommunityMap,
+  };
 }
 
 function getExtraAdminAllowlist(): string {
@@ -409,6 +503,7 @@ export async function fetchAdminOverview(
     shoppingCountMap,
     savingsGoalsCountMap,
     savingsTxCountMap,
+    runtimeMonitoringResult,
   ] = await Promise.all([
     (async (): Promise<AuthDirectoryEntry[]> => {
       try {
@@ -535,7 +630,78 @@ export async function fetchAdminOverview(
       warnings
     ),
     countUserIdsFromRelation(supabase, "savings_with_users", "user_savings", warnings),
+    (async (): Promise<{
+      monitoring: AdminRuntimeModeMonitoring;
+      perUserCommunityMap: Map<string, { dailyUsed: number; monthlyUsed: number }>;
+    }> => {
+      try {
+        const { data, error } = await supabase.rpc("admin_get_runtime_ocr_monitoring");
+        if (!error && data && typeof data === "object") {
+          return mapRuntimeOcrMonitoringRpcRow(data as Record<string, unknown>);
+        }
+        const errMessage =
+          error?.message || "Runtime OCR monitoring telemetry RPC is unavailable.";
+        warnings.push(`runtime_ocr_monitoring: ${errMessage}`);
+        return {
+          monitoring: {
+            runtimeConfigAvailable: false,
+            telemetryUnavailable: true,
+            errorMessage: errMessage,
+            freeCommunityMode: false,
+            communityOcrDailyLimit: null,
+            communityOcrMonthlyLimit: null,
+            communityOcrGlobalDailyLimit: null,
+            communityOcrGlobalMonthlyLimit: null,
+            ocrEmergencyStop: true,
+            globalDailyOcrUsed: 0,
+            globalMonthlyOcrUsed: 0,
+            globalDailyOcrRemaining: null,
+            globalMonthlyOcrRemaining: null,
+            blockedDailyCount: 0,
+            blockedMonthlyCount: 0,
+            blockedDailyByReason: {},
+            blockedMonthlyByReason: {},
+            utcDayKey: new Date().toISOString().slice(0, 10),
+            utcMonthKey: new Date().toISOString().slice(0, 7),
+            updatedAt: null,
+          },
+          perUserCommunityMap: new Map(),
+        };
+      } catch (err: any) {
+        const errMessage =
+          err?.message || "Runtime OCR monitoring telemetry RPC failed.";
+        warnings.push(`runtime_ocr_monitoring: ${errMessage}`);
+        return {
+          monitoring: {
+            runtimeConfigAvailable: false,
+            telemetryUnavailable: true,
+            errorMessage: errMessage,
+            freeCommunityMode: false,
+            communityOcrDailyLimit: null,
+            communityOcrMonthlyLimit: null,
+            communityOcrGlobalDailyLimit: null,
+            communityOcrGlobalMonthlyLimit: null,
+            ocrEmergencyStop: true,
+            globalDailyOcrUsed: 0,
+            globalMonthlyOcrUsed: 0,
+            globalDailyOcrRemaining: null,
+            globalMonthlyOcrRemaining: null,
+            blockedDailyCount: 0,
+            blockedMonthlyCount: 0,
+            blockedDailyByReason: {},
+            blockedMonthlyByReason: {},
+            utcDayKey: new Date().toISOString().slice(0, 10),
+            utcMonthKey: new Date().toISOString().slice(0, 7),
+            updatedAt: null,
+          },
+          perUserCommunityMap: new Map(),
+        };
+      }
+    })(),
   ]);
+
+  const runtimeModeMonitoring = runtimeMonitoringResult.monitoring;
+  const perUserCommunityMap = runtimeMonitoringResult.perUserCommunityMap;
 
   const profilesLoaded = profilesResult.loaded;
   const profilesRows = profilesResult.rows;
@@ -865,6 +1031,8 @@ export async function fetchAdminOverview(
       hasProfile,
       ocrUsed,
       aiRequestsUsed,
+      communityOcrDailyUsed: perUserCommunityMap.get(uidKey)?.dailyUsed ?? 0,
+      communityOcrMonthlyUsed: perUserCommunityMap.get(uidKey)?.monthlyUsed ?? 0,
       usageResetDate,
       lastFeatureActivityAt,
       currentDeviceCount,
@@ -1100,6 +1268,7 @@ export async function fetchAdminOverview(
       storageErrorUsers: storageErrorUsers.slice(0, 50),
     },
     auditLogs,
+    runtimeMode: runtimeModeMonitoring,
     warnings,
   };
 }
@@ -1572,6 +1741,61 @@ export async function decideAdminUpgradeRequest(
   return {
     ok: true,
     decision: nextRequestStatus,
+  };
+}
+
+export async function updateAdminRuntimeOcrConfig(payload: {
+  freeCommunityMode: boolean;
+  communityOcrDailyLimit: number;
+  communityOcrMonthlyLimit: number;
+  communityOcrGlobalDailyLimit: number;
+  communityOcrGlobalMonthlyLimit: number;
+  ocrEmergencyStop: boolean;
+  note?: string;
+}): Promise<{ ok: true; runtimeMode: AdminRuntimeModeMonitoring }> {
+  const { supabase } = await requireSupabaseAdmin();
+
+  const dailyLimit = Math.trunc(Number(payload.communityOcrDailyLimit));
+  const monthlyLimit = Math.trunc(Number(payload.communityOcrMonthlyLimit));
+  const globalDailyLimit = Math.trunc(Number(payload.communityOcrGlobalDailyLimit));
+  const globalMonthlyLimit = Math.trunc(Number(payload.communityOcrGlobalMonthlyLimit));
+
+  if (
+    !Number.isFinite(dailyLimit) ||
+    dailyLimit < 1 ||
+    dailyLimit > 10000 ||
+    !Number.isFinite(monthlyLimit) ||
+    monthlyLimit < 1 ||
+    monthlyLimit > 100000 ||
+    !Number.isFinite(globalDailyLimit) ||
+    globalDailyLimit < 1 ||
+    globalDailyLimit > 1000000 ||
+    !Number.isFinite(globalMonthlyLimit) ||
+    globalMonthlyLimit < 1 ||
+    globalMonthlyLimit > 10000000
+  ) {
+    throw new Error("All OCR quota limits must be positive integers within valid bounds.");
+  }
+
+  const { data, error } = await supabase.rpc("admin_update_runtime_ocr_config", {
+    p_free_community_mode: Boolean(payload.freeCommunityMode),
+    p_daily_limit: dailyLimit,
+    p_monthly_limit: monthlyLimit,
+    p_global_daily_limit: globalDailyLimit,
+    p_global_monthly_limit: globalMonthlyLimit,
+    p_emergency_stop: Boolean(payload.ocrEmergencyStop),
+    p_note: payload.note?.trim().slice(0, 300) || null,
+  });
+
+  if (error || !data || typeof data !== "object") {
+    throw new Error(
+      error?.message || "Failed updating runtime OCR configuration via Supabase RPC."
+    );
+  }
+
+  return {
+    ok: true,
+    runtimeMode: mapRuntimeOcrMonitoringRpcRow(data as Record<string, unknown>).monitoring,
   };
 }
 

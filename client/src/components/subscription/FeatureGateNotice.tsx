@@ -74,7 +74,37 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
     );
   }
 
+  const isCommunity = snapshot.freeCommunityMode && !snapshot.isSimulated;
+  const isServiceUnavailable = check.reason === "service_unavailable";
   const isLimitReached = check.reason === "limit_reached";
+
+  if (isServiceUnavailable) {
+    return (
+      <div
+        role="alert"
+        className={`rounded-2xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/90 dark:bg-rose-950/35 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-rose-900 dark:text-rose-200 ${className}`}
+      >
+        <div className="flex items-start gap-2.5 min-w-0">
+          <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 text-left">
+            <p className="text-xs sm:text-sm font-bold">
+              {t("ocr.serviceTemporarilyDisabledErr")}
+            </p>
+          </div>
+        </div>
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 text-xs font-semibold transition-colors cursor-pointer shrink-0"
+          >
+            {t("common.close")}
+          </button>
+        )}
+      </div>
+    );
+  }
+
   const isPremiumOnlyInventory =
     !isLimitReached &&
     check.messageKey === "subscription.errors.inventoryRequiresPremium";
@@ -87,14 +117,23 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
     ? effectivePlanState.trialUsed
     : snapshot.trialUsed;
   const canStartTrial =
+    !isCommunity &&
     !isLimitReached &&
     (isAuthenticated ? effectivePlanState.canStartTrial : snapshot.canStartTrial);
 
-  const message = check.messageKey
-    ? t(check.messageKey)
-    : isLimitReached
-    ? t("subscription.errors.monthlyLimitReached")
-    : t("subscription.errors.aiRequiresPlus");
+  const isDailyLimitDenied =
+    isLimitReached && check.denialCode === "daily_limit_reached";
+
+  const message =
+    isDailyLimitDenied
+      ? t("ocr.dailyLimitReachedErr")
+      : isCommunity && isLimitReached
+      ? t("ocr.freeLimitReachedErr")
+      : check.messageKey
+      ? t(check.messageKey)
+      : isLimitReached
+      ? t("subscription.errors.monthlyLimitReached")
+      : t("subscription.errors.aiRequiresPlus");
 
   const checklistItems = isPremiumOnlyInventory
     ? [
@@ -173,10 +212,16 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
               {message}
             </p>
             <p className="text-[11px] opacity-80 mt-0.5 tabular-nums">
-              {t("subscription.planLabel")}:{" "}
-              <span className="font-semibold">
-                {t(`subscription.plans.${check.plan}.name`)}
-              </span>
+              {isCommunity ? (
+                <span className="font-semibold">{t("subscription.freeCommunityEdition")}</span>
+              ) : (
+                <>
+                  {t("subscription.planLabel")}:{" "}
+                  <span className="font-semibold">
+                    {t(`subscription.plans.${check.plan}.name`)}
+                  </span>
+                </>
+              )}
               {Number.isFinite(check.limit) && check.limit > 0 && ` · ${check.used} / ${check.limit}`}
             </p>
             {trialError && (
@@ -188,7 +233,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
-          {canStartTrial && !trialUsed && (
+          {!isCommunity && canStartTrial && !trialUsed && (
             <button
               type="button"
               disabled={activatingTrial}
@@ -207,7 +252,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
               </span>
             </button>
           )}
-          {onOpenSubscriptionUsage && (
+          {!isCommunity && onOpenSubscriptionUsage && (
             <button
               type="button"
               onClick={onOpenSubscriptionUsage}
@@ -258,7 +303,11 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
       <div className="space-y-1.5 max-w-md mx-auto">
         <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
           <Sparkles className="w-3 h-3 text-indigo-500" />
-          <span>{t(`subscription.plans.${check.plan}.name`)}</span>
+          <span>
+            {isCommunity
+              ? t("subscription.freeCommunityEdition")
+              : t(`subscription.plans.${check.plan}.name`)}
+          </span>
           {Number.isFinite(check.limit) && check.limit > 0 && (
             <span className="tabular-nums">
               · {check.used} / {check.limit}
@@ -266,7 +315,9 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
           )}
         </span>
         <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-          {isPremiumOnlyInventory
+          {isCommunity
+            ? message
+            : isPremiumOnlyInventory
             ? t("subscription.premiumInventoryGate.title")
             : isPremiumOnlyGoogleDrive
             ? t("subscription.premiumGoogleDriveGate.title")
@@ -275,7 +326,15 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
             : message}
         </h3>
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-          {isLimitReached
+          {isDailyLimitDenied
+            ? t("subscription.technicalOcrDailyQuotaHint", {
+                count: Number.isFinite(check.limit) ? check.limit : 1,
+              })
+            : isCommunity && isLimitReached
+            ? t("subscription.technicalOcrQuotaHint", {
+                count: Number.isFinite(check.limit) ? check.limit : 30,
+              })
+            : isLimitReached
             ? t("subscription.errors.limitReachedHint")
             : isPremiumOnlyInventory
             ? t("subscription.premiumInventoryGate.subtitle")
@@ -314,7 +373,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
       )}
 
       <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
-        {canStartTrial && !trialUsed && (
+        {!isCommunity && canStartTrial && !trialUsed && (
           <button
             type="button"
             disabled={activatingTrial}
@@ -333,7 +392,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
             </span>
           </button>
         )}
-        {onOpenSubscriptionUsage && (
+        {!isCommunity && onOpenSubscriptionUsage && (
           <button
             type="button"
             onClick={onOpenSubscriptionUsage}

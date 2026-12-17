@@ -41,6 +41,14 @@ interface SubscriptionContextValue {
   analytics: UserAnalyticsSummary;
   effectiveEntitlement: EffectiveEntitlement;
   isAdminUnrestricted: boolean;
+  freeCommunityMode: boolean;
+  communityOcrDailyLimit: number | null;
+  communityOcrLimit: number | null;
+  communityOcrDailyUsed: number;
+  communityOcrMonthlyUsed: number;
+  communityOcrDailyRemaining: number | null;
+  communityOcrMonthlyRemaining: number | null;
+  ocrEmergencyStop: boolean;
   isEntitlementLoading: boolean;
   entitlementError: string | null;
   isSimulationActive: boolean;
@@ -85,7 +93,10 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     isSimulationActive,
     simulatedPlan,
     usageStats,
+    communityOcrUsage,
     limitsMap,
+    runtimeConfig,
+    runtimeConfigError,
     exitPlanSimulation,
   } = useSupabaseAuth();
 
@@ -120,7 +131,14 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     simulatedPlan,
     usageStats?.ocr_used,
     usageStats?.ai_requests_used,
+    communityOcrUsage,
     limitsMap,
+    runtimeConfig.freeCommunityMode,
+    runtimeConfig.communityOcrDailyLimit,
+    runtimeConfig.communityOcrMonthlyLimit,
+    runtimeConfig.ocrEmergencyStop,
+    runtimeConfig.runtimeConfigAvailable,
+    runtimeConfigError,
     refreshSubscription,
   ]);
 
@@ -214,6 +232,14 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
         analytics,
         effectiveEntitlement: snapshot.effectiveEntitlement,
         isAdminUnrestricted: snapshot.isAdminUnrestricted,
+        freeCommunityMode: snapshot.freeCommunityMode,
+        communityOcrDailyLimit: snapshot.communityOcrDailyLimit,
+        communityOcrLimit: snapshot.communityOcrLimit,
+        communityOcrDailyUsed: snapshot.communityOcrDailyUsed,
+        communityOcrMonthlyUsed: snapshot.communityOcrMonthlyUsed,
+        communityOcrDailyRemaining: snapshot.communityOcrDailyRemaining,
+        communityOcrMonthlyRemaining: snapshot.communityOcrMonthlyRemaining,
+        ocrEmergencyStop: snapshot.ocrEmergencyStop,
         isEntitlementLoading: snapshot.isEntitlementLoading,
         entitlementError: snapshot.entitlementError,
         isSimulationActive: snapshot.isSimulated,
@@ -257,6 +283,14 @@ export function useSubscription(): SubscriptionContextValue {
     analytics: getUserLifetimeAnalytics(),
     effectiveEntitlement: snapshot.effectiveEntitlement,
     isAdminUnrestricted: snapshot.isAdminUnrestricted,
+    freeCommunityMode: snapshot.freeCommunityMode,
+    communityOcrDailyLimit: snapshot.communityOcrDailyLimit,
+    communityOcrLimit: snapshot.communityOcrLimit,
+    communityOcrDailyUsed: snapshot.communityOcrDailyUsed,
+    communityOcrMonthlyUsed: snapshot.communityOcrMonthlyUsed,
+    communityOcrDailyRemaining: snapshot.communityOcrDailyRemaining,
+    communityOcrMonthlyRemaining: snapshot.communityOcrMonthlyRemaining,
+    ocrEmergencyStop: snapshot.ocrEmergencyStop,
     isEntitlementLoading: snapshot.isEntitlementLoading,
     entitlementError: snapshot.entitlementError,
     isSimulationActive: snapshot.isSimulated,

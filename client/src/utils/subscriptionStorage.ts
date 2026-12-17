@@ -18,6 +18,8 @@ import {
   UserPlan,
 } from "@/types/subscription";
 import type {
+  AppRuntimeConfig,
+  CommunityOcrUsageSnapshot,
   EffectivePlanState,
   SupabaseSubscriptionLimitRow,
   SupabaseUsageStatsRow,
@@ -187,6 +189,15 @@ interface AuthenticatedEntitlementSession {
   isLoading: boolean;
   error: string | null;
   simulatedPlan: UserPlan | null;
+  freeCommunityMode: boolean;
+  communityOcrDailyLimit: number | null;
+  communityOcrLimit: number | null;
+  communityOcrDailyUsed: number;
+  communityOcrMonthlyUsed: number;
+  communityOcrUtcDayKey: string;
+  communityOcrUtcMonthKey: string;
+  ocrEmergencyStop: boolean;
+  runtimeConfigError: string | null;
   mirrorUids: string[];
   pendingOcrRequestIds: string[];
   pendingAiRequestIds: string[];
@@ -397,6 +408,14 @@ export function exitAdminSubscriptionSimulation(isVerifiedAdmin: boolean = true)
   }
 }
 
+function getUtcDayKey(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+function getUtcMonthKey(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 7);
+}
+
 export function syncSupabaseSubscriptionSnapshot(params: {
   uid?: string;
   role?: UserRole;
@@ -406,6 +425,13 @@ export function syncSupabaseSubscriptionSnapshot(params: {
   isLoading?: boolean;
   error?: string | null;
   simulatedPlan?: UserPlan | null;
+  runtimeConfig?: AppRuntimeConfig | null;
+  communityOcrUsage?: CommunityOcrUsageSnapshot | null;
+  freeCommunityMode?: boolean;
+  communityOcrDailyLimit?: number | null;
+  communityOcrLimit?: number | null;
+  ocrEmergencyStop?: boolean;
+  runtimeConfigError?: string | null;
   mirrorUids?: string[];
   syncSource?: "hydration" | "usage_mutation" | "admin_reset" | "trial_start";
 }): SubscriptionRecord {
@@ -545,6 +571,96 @@ export function syncSupabaseSubscriptionSnapshot(params: {
       ? authenticatedEntitlementSession.simulatedPlan
       : null;
 
+  const parsePositiveIntOrNull = (val: unknown): number | null => {
+    if (val === null || val === undefined) return null;
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 1 ? Math.floor(n) : null;
+  };
+
+  const resolvedFreeCommunityMode =
+    typeof params.freeCommunityMode === "boolean"
+      ? params.freeCommunityMode
+      : params.runtimeConfig
+      ? Boolean(
+          params.runtimeConfig.runtimeConfigAvailable &&
+            params.runtimeConfig.freeCommunityMode
+        )
+      : false;
+  const resolvedCommunityOcrDailyLimit = parsePositiveIntOrNull(
+    params.communityOcrDailyLimit !== undefined
+      ? params.communityOcrDailyLimit
+      : params.communityOcrUsage?.dailyLimit !== undefined &&
+        params.communityOcrUsage?.dailyLimit !== null
+      ? params.communityOcrUsage.dailyLimit
+      : params.runtimeConfig
+      ? params.runtimeConfig.communityOcrDailyLimit
+      : null
+  );
+  const resolvedCommunityOcrLimit = parsePositiveIntOrNull(
+    params.communityOcrLimit !== undefined
+      ? params.communityOcrLimit
+      : params.communityOcrUsage?.monthlyLimit !== undefined &&
+        params.communityOcrUsage?.monthlyLimit !== null
+      ? params.communityOcrUsage.monthlyLimit
+      : params.runtimeConfig
+      ? params.runtimeConfig.communityOcrMonthlyLimit
+      : null
+  );
+  const resolvedOcrEmergencyStop =
+    typeof params.ocrEmergencyStop === "boolean"
+      ? params.ocrEmergencyStop
+      : params.runtimeConfig
+      ? Boolean(params.runtimeConfig.ocrEmergencyStop)
+      : false;
+  const resolvedRuntimeConfigError =
+    params.runtimeConfigError !== undefined
+      ? params.runtimeConfigError
+      : params.runtimeConfig && !params.runtimeConfig.runtimeConfigAvailable
+      ? "Runtime configuration unavailable."
+      : resolvedFreeCommunityMode &&
+        (resolvedCommunityOcrDailyLimit === null || resolvedCommunityOcrLimit === null)
+      ? "Community OCR limits are unavailable or invalid."
+      : null;
+
+  const currentUtcDayKey =
+    params.communityOcrUsage?.utcDayKey || getUtcDayKey(now);
+  const currentUtcMonthKey =
+    params.communityOcrUsage?.utcMonthKey || getUtcMonthKey(now);
+  const prevDayMatches =
+    Boolean(prevAuthSession) &&
+    prevAuthSession!.communityOcrUtcDayKey === currentUtcDayKey;
+  const prevMonthMatches =
+    Boolean(prevAuthSession) &&
+    prevAuthSession!.communityOcrUtcMonthKey === currentUtcMonthKey;
+
+  const incomingCommunityDailyUsed =
+    params.communityOcrUsage !== undefined && params.communityOcrUsage !== null
+      ? Math.max(0, Math.floor(Number(params.communityOcrUsage.dailyUsed) || 0))
+      : prevDayMatches
+      ? prevAuthSession!.communityOcrDailyUsed
+      : 0;
+  const incomingCommunityMonthlyUsed =
+    params.communityOcrUsage !== undefined && params.communityOcrUsage !== null
+      ? Math.max(0, Math.floor(Number(params.communityOcrUsage.monthlyUsed) || 0))
+      : prevMonthMatches
+      ? prevAuthSession!.communityOcrMonthlyUsed
+      : 0;
+
+  const nextCommunityOcrDailyUsed =
+    syncSource === "hydration" &&
+    prevDayMatches &&
+    pendingOcrIds.length > 0 &&
+    prevAuthSession
+      ? Math.max(incomingCommunityDailyUsed, prevAuthSession.communityOcrDailyUsed)
+      : incomingCommunityDailyUsed;
+  const nextCommunityOcrMonthlyUsed =
+    syncSource === "hydration" &&
+    prevMonthMatches &&
+    pendingOcrIds.length > 0 &&
+    prevAuthSession
+      ? Math.max(incomingCommunityMonthlyUsed, prevAuthSession.communityOcrMonthlyUsed)
+      : incomingCommunityMonthlyUsed;
+
   const sessionChanged =
     !authenticatedEntitlementSession ||
     authenticatedEntitlementSession.supabaseUid !== targetUid ||
@@ -552,6 +668,15 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     authenticatedEntitlementSession.isLoading !== Boolean(params.isLoading) ||
     authenticatedEntitlementSession.error !== (params.error ?? null) ||
     authenticatedEntitlementSession.simulatedPlan !== normalizedSimPlan ||
+    authenticatedEntitlementSession.freeCommunityMode !== resolvedFreeCommunityMode ||
+    authenticatedEntitlementSession.communityOcrDailyLimit !== resolvedCommunityOcrDailyLimit ||
+    authenticatedEntitlementSession.communityOcrLimit !== resolvedCommunityOcrLimit ||
+    authenticatedEntitlementSession.communityOcrDailyUsed !== nextCommunityOcrDailyUsed ||
+    authenticatedEntitlementSession.communityOcrMonthlyUsed !== nextCommunityOcrMonthlyUsed ||
+    authenticatedEntitlementSession.communityOcrUtcDayKey !== currentUtcDayKey ||
+    authenticatedEntitlementSession.communityOcrUtcMonthKey !== currentUtcMonthKey ||
+    authenticatedEntitlementSession.ocrEmergencyStop !== resolvedOcrEmergencyStop ||
+    authenticatedEntitlementSession.runtimeConfigError !== resolvedRuntimeConfigError ||
     authenticatedEntitlementSession.record.user_plan !== nextRecord.user_plan ||
     authenticatedEntitlementSession.record.ocr_used !== nextRecord.ocr_used ||
     authenticatedEntitlementSession.record.ai_requests_used !== nextRecord.ai_requests_used;
@@ -572,6 +697,15 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     isLoading: Boolean(params.isLoading),
     error: params.error ?? null,
     simulatedPlan: normalizedSimPlan,
+    freeCommunityMode: resolvedFreeCommunityMode,
+    communityOcrDailyLimit: resolvedCommunityOcrDailyLimit,
+    communityOcrLimit: resolvedCommunityOcrLimit,
+    communityOcrDailyUsed: nextCommunityOcrDailyUsed,
+    communityOcrMonthlyUsed: nextCommunityOcrMonthlyUsed,
+    communityOcrUtcDayKey: currentUtcDayKey,
+    communityOcrUtcMonthKey: currentUtcMonthKey,
+    ocrEmergencyStop: resolvedOcrEmergencyStop,
+    runtimeConfigError: resolvedRuntimeConfigError,
     mirrorUids: Array.from(candidateMirrors),
     pendingOcrRequestIds: pendingOcrIds,
     pendingAiRequestIds: pendingAiIds,
@@ -1016,7 +1150,67 @@ export function getSubscriptionSnapshot(
         }
       : baseRecord;
 
-    const entitlements = getEffectivePlanEntitlements(resolved.effectiveEntitlement);
+    const baseEntitlements = getEffectivePlanEntitlements(resolved.effectiveEntitlement);
+    const freeCommunityMode = Boolean(
+      authSess.freeCommunityMode && !resolved.isSimulated
+    );
+    const currentUtcDay = getUtcDayKey(now);
+    const currentUtcMonth = getUtcMonthKey(now);
+    const communityOcrDailyLimit = freeCommunityMode ? authSess.communityOcrDailyLimit : null;
+    const communityOcrLimit = freeCommunityMode ? authSess.communityOcrLimit : null;
+    const communityOcrDailyUsed =
+      freeCommunityMode && authSess.communityOcrUtcDayKey === currentUtcDay
+        ? authSess.communityOcrDailyUsed
+        : 0;
+    const communityOcrMonthlyUsed =
+      freeCommunityMode && authSess.communityOcrUtcMonthKey === currentUtcMonth
+        ? authSess.communityOcrMonthlyUsed
+        : 0;
+    const ocrEmergencyStop =
+      !resolved.isSimulated && Boolean(authSess.ocrEmergencyStop);
+    const hasRuntimeFailure =
+      !resolved.isSimulated && Boolean(authSess.runtimeConfigError);
+    const hasValidCommunityDailyLimit =
+      communityOcrDailyLimit !== null &&
+      Number.isFinite(communityOcrDailyLimit) &&
+      communityOcrDailyLimit >= 1;
+    const hasValidCommunityMonthlyLimit =
+      communityOcrLimit !== null &&
+      Number.isFinite(communityOcrLimit) &&
+      communityOcrLimit >= 1;
+    const hasValidCommunityLimits =
+      hasValidCommunityDailyLimit && hasValidCommunityMonthlyLimit;
+
+    const resolvedCommunityDailyLimitNum =
+      ocrEmergencyStop || hasRuntimeFailure || !hasValidCommunityLimits
+        ? 0
+        : Math.floor(communityOcrDailyLimit!);
+    const resolvedCommunityMonthlyLimitNum = resolved.isAdminUnrestricted
+      ? ocrEmergencyStop || hasRuntimeFailure
+        ? 0
+        : Number.POSITIVE_INFINITY
+      : ocrEmergencyStop || hasRuntimeFailure || !hasValidCommunityLimits
+      ? 0
+      : Math.floor(communityOcrLimit!);
+
+    const entitlements: PlanEntitlements = freeCommunityMode
+      ? {
+          plan: baseEntitlements.plan,
+          effectiveEntitlement: resolved.effectiveEntitlement,
+          isAdminUnrestricted: resolved.isAdminUnrestricted,
+          ocrLimit: resolvedCommunityMonthlyLimitNum,
+          aiLimit: Number.POSITIVE_INFINITY,
+          periodKind: resolved.isAdminUnrestricted ? "unlimited" : "monthly",
+          features: {
+            ...ALL_FEATURES_ENABLED,
+            ocrReceiptScanning:
+              !ocrEmergencyStop &&
+              !hasRuntimeFailure &&
+              (resolved.isAdminUnrestricted || resolvedCommunityMonthlyLimitNum > 0),
+          },
+        }
+      : baseEntitlements;
+
     const trialDaysRemaining = resolved.isSimulated
       ? resolved.effectivePlan === "TRIAL"
         ? TRIAL_DURATION_DAYS
@@ -1033,17 +1227,35 @@ export function getSubscriptionSnapshot(
       : authSess.effectivePlanState.isTrialExpired;
     const canStartTrial = resolved.isSimulated
       ? resolved.effectivePlan === "BASIC"
-      : resolved.isAdminUnrestricted
+      : freeCommunityMode || resolved.isAdminUnrestricted
       ? false
       : authSess.effectivePlanState.canStartTrial;
 
+    const communityOcrDailyRemaining = freeCommunityMode
+      ? resolved.isAdminUnrestricted
+        ? null
+        : Math.max(0, resolvedCommunityDailyLimitNum - communityOcrDailyUsed)
+      : null;
+    const communityOcrMonthlyRemaining = freeCommunityMode
+      ? resolved.isAdminUnrestricted
+        ? null
+        : Math.max(0, resolvedCommunityMonthlyLimitNum - communityOcrMonthlyUsed)
+      : null;
+
     const isUnlimited = resolved.isAdminUnrestricted;
-    const ocrRemaining = isUnlimited
-      ? Number.POSITIVE_INFINITY
-      : Math.max(0, entitlements.ocrLimit - record.ocr_used);
-    const aiRemaining = isUnlimited
-      ? Number.POSITIVE_INFINITY
-      : Math.max(0, entitlements.aiLimit - record.ai_requests_used);
+    const ocrRemaining =
+      entitlements.ocrLimit === Number.POSITIVE_INFINITY
+        ? Number.POSITIVE_INFINITY
+        : freeCommunityMode
+        ? Math.min(
+            communityOcrDailyRemaining ?? 0,
+            communityOcrMonthlyRemaining ?? 0
+          )
+        : Math.max(0, entitlements.ocrLimit - record.ocr_used);
+    const aiRemaining =
+      entitlements.aiLimit === Number.POSITIVE_INFINITY
+        ? Number.POSITIVE_INFINITY
+        : Math.max(0, entitlements.aiLimit - record.ai_requests_used);
 
     return {
       record,
@@ -1052,6 +1264,16 @@ export function getSubscriptionSnapshot(
       effectiveEntitlement: resolved.effectiveEntitlement,
       isAdminUnrestricted: resolved.isAdminUnrestricted,
       isUnlimited,
+      freeCommunityMode,
+      communityOcrDailyLimit,
+      communityOcrLimit,
+      communityOcrDailyUsed,
+      communityOcrMonthlyUsed,
+      communityOcrDailyRemaining,
+      communityOcrMonthlyRemaining,
+      communityOcrUtcDayKey: currentUtcDay,
+      communityOcrUtcMonthKey: currentUtcMonth,
+      ocrEmergencyStop,
       isSimulated: resolved.isSimulated,
       simulatedPlan: resolved.simulatedPlan,
       isEntitlementLoading: resolved.isAdminUnrestricted ? false : authSess.isLoading,
@@ -1092,6 +1314,16 @@ export function getSubscriptionSnapshot(
     effectiveEntitlement: record.user_plan,
     isAdminUnrestricted: false,
     isUnlimited: false,
+    freeCommunityMode: false,
+    communityOcrDailyLimit: null,
+    communityOcrLimit: null,
+    communityOcrDailyUsed: 0,
+    communityOcrMonthlyUsed: 0,
+    communityOcrDailyRemaining: null,
+    communityOcrMonthlyRemaining: null,
+    communityOcrUtcDayKey: getUtcDayKey(now),
+    communityOcrUtcMonthKey: getUtcMonthKey(now),
+    ocrEmergencyStop: false,
     isSimulated: false,
     simulatedPlan: null,
     isEntitlementLoading: false,
@@ -1146,6 +1378,50 @@ export function checkOcrAccess(
 ): FeatureAccessCheckResult {
   const snapshot = getSubscriptionSnapshot(specificUid, now);
   const { record, entitlements, effectiveEntitlement, isAdminUnrestricted } = snapshot;
+  const useSession = doesUidUseAuthSession(specificUid) && authenticatedEntitlementSession;
+  const runtimeConfigError = useSession
+    ? authenticatedEntitlementSession!.runtimeConfigError
+    : null;
+  const isLoadingAuthSession = useSession ? authenticatedEntitlementSession!.isLoading : false;
+
+  if (snapshot.isEntitlementLoading || isLoadingAuthSession) {
+    if (!isAdminUnrestricted) {
+      return {
+        allowed: false,
+        reason: "entitlement_loading",
+        messageKey: "subscription.loadingEntitlementDesc",
+        plan: record.user_plan,
+        effectiveEntitlement,
+        isAdminUnrestricted: false,
+        freeCommunityMode: snapshot.freeCommunityMode,
+        isLoading: true,
+        used: record.ocr_used,
+        limit: entitlements.ocrLimit,
+        remaining: 0,
+      };
+    }
+  }
+
+  if (!snapshot.isSimulated && (snapshot.ocrEmergencyStop || runtimeConfigError)) {
+    return {
+      allowed: false,
+      reason: "service_unavailable",
+      denialCode: snapshot.ocrEmergencyStop
+        ? "ocr_emergency_stop"
+        : "ocr_config_unavailable",
+      messageKey: "ocr.serviceTemporarilyDisabledErr",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted,
+      freeCommunityMode: snapshot.freeCommunityMode,
+      error: runtimeConfigError || "ocr_emergency_stop",
+      used: snapshot.freeCommunityMode
+        ? snapshot.communityOcrMonthlyUsed
+        : record.ocr_used,
+      limit: 0,
+      remaining: 0,
+    };
+  }
 
   if (isAdminUnrestricted) {
     return {
@@ -1153,24 +1429,14 @@ export function checkOcrAccess(
       plan: record.user_plan,
       effectiveEntitlement: "ADMIN_UNRESTRICTED",
       isAdminUnrestricted: true,
-      used: record.ocr_used,
+      freeCommunityMode: snapshot.freeCommunityMode,
+      used: snapshot.freeCommunityMode
+        ? snapshot.communityOcrMonthlyUsed
+        : record.ocr_used,
       limit: Number.POSITIVE_INFINITY,
       remaining: Number.POSITIVE_INFINITY,
-    };
-  }
-
-  if (snapshot.isEntitlementLoading) {
-    return {
-      allowed: false,
-      reason: "entitlement_loading",
-      messageKey: "subscription.loadingEntitlementDesc",
-      plan: record.user_plan,
-      effectiveEntitlement,
-      isAdminUnrestricted: false,
-      isLoading: true,
-      used: record.ocr_used,
-      limit: entitlements.ocrLimit,
-      remaining: 0,
+      dailyUsed: snapshot.communityOcrDailyUsed,
+      monthlyUsed: snapshot.communityOcrMonthlyUsed,
     };
   }
 
@@ -1182,8 +1448,11 @@ export function checkOcrAccess(
       plan: record.user_plan,
       effectiveEntitlement,
       isAdminUnrestricted: false,
+      freeCommunityMode: snapshot.freeCommunityMode,
       error: snapshot.entitlementError,
-      used: record.ocr_used,
+      used: snapshot.freeCommunityMode
+        ? snapshot.communityOcrMonthlyUsed
+        : record.ocr_used,
       limit: entitlements.ocrLimit,
       remaining: 0,
     };
@@ -1195,9 +1464,105 @@ export function checkOcrAccess(
       plan: record.user_plan,
       effectiveEntitlement,
       isAdminUnrestricted: false,
-      used: record.ocr_used,
+      freeCommunityMode: snapshot.freeCommunityMode,
+      used: snapshot.freeCommunityMode
+        ? snapshot.communityOcrMonthlyUsed
+        : record.ocr_used,
       limit: entitlements.ocrLimit,
-      remaining: Math.max(0, entitlements.ocrLimit - record.ocr_used),
+      remaining: snapshot.ocrRemaining,
+    };
+  }
+
+  if (snapshot.freeCommunityMode && !snapshot.isSimulated) {
+    const dailyLimit = snapshot.communityOcrDailyLimit ?? 0;
+    const monthlyLimit = snapshot.communityOcrLimit ?? 0;
+    const dailyUsed = snapshot.communityOcrDailyUsed;
+    const monthlyUsed = snapshot.communityOcrMonthlyUsed;
+
+    if (dailyLimit <= 0 || monthlyLimit <= 0 || !entitlements.features.ocrReceiptScanning) {
+      return {
+        allowed: false,
+        reason: "service_unavailable",
+        denialCode: "ocr_config_unavailable",
+        messageKey: "ocr.serviceTemporarilyDisabledErr",
+        plan: record.user_plan,
+        effectiveEntitlement,
+        isAdminUnrestricted: false,
+        freeCommunityMode: true,
+        used: monthlyUsed,
+        limit: 0,
+        remaining: 0,
+        dailyUsed,
+        dailyLimit: Math.max(0, dailyLimit),
+        dailyRemaining: 0,
+        monthlyUsed,
+        monthlyLimit: Math.max(0, monthlyLimit),
+        monthlyRemaining: 0,
+      };
+    }
+
+    const dailyRemaining = Math.max(0, dailyLimit - dailyUsed);
+    const monthlyRemaining = Math.max(0, monthlyLimit - monthlyUsed);
+
+    if (dailyUsed >= dailyLimit) {
+      return {
+        allowed: false,
+        reason: "limit_reached",
+        denialCode: "daily_limit_reached",
+        messageKey: "ocr.dailyLimitReachedErr",
+        plan: record.user_plan,
+        effectiveEntitlement,
+        isAdminUnrestricted: false,
+        freeCommunityMode: true,
+        used: dailyUsed,
+        limit: dailyLimit,
+        remaining: 0,
+        dailyUsed,
+        dailyLimit,
+        dailyRemaining: 0,
+        monthlyUsed,
+        monthlyLimit,
+        monthlyRemaining,
+      };
+    }
+
+    if (monthlyUsed >= monthlyLimit) {
+      return {
+        allowed: false,
+        reason: "limit_reached",
+        denialCode: "monthly_limit_reached",
+        messageKey: "ocr.freeLimitReachedErr",
+        plan: record.user_plan,
+        effectiveEntitlement,
+        isAdminUnrestricted: false,
+        freeCommunityMode: true,
+        used: monthlyUsed,
+        limit: monthlyLimit,
+        remaining: 0,
+        dailyUsed,
+        dailyLimit,
+        dailyRemaining,
+        monthlyUsed,
+        monthlyLimit,
+        monthlyRemaining: 0,
+      };
+    }
+
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      freeCommunityMode: true,
+      used: monthlyUsed,
+      limit: monthlyLimit,
+      remaining: Math.min(dailyRemaining, monthlyRemaining),
+      dailyUsed,
+      dailyLimit,
+      dailyRemaining,
+      monthlyUsed,
+      monthlyLimit,
+      monthlyRemaining,
     };
   }
 
@@ -1205,10 +1570,12 @@ export function checkOcrAccess(
     return {
       allowed: false,
       reason: "plan_restricted",
+      denialCode: "plan_restricted",
       messageKey: "subscription.errors.ocrRequiresPlus",
       plan: record.user_plan,
       effectiveEntitlement,
       isAdminUnrestricted: false,
+      freeCommunityMode: false,
       used: record.ocr_used,
       limit: entitlements.ocrLimit,
       remaining: 0,
@@ -1219,10 +1586,12 @@ export function checkOcrAccess(
     return {
       allowed: false,
       reason: "limit_reached",
+      denialCode: "monthly_limit_reached",
       messageKey: "subscription.errors.monthlyLimitReached",
       plan: record.user_plan,
       effectiveEntitlement,
       isAdminUnrestricted: false,
+      freeCommunityMode: false,
       used: record.ocr_used,
       limit: entitlements.ocrLimit,
       remaining: 0,
@@ -1234,6 +1603,7 @@ export function checkOcrAccess(
     plan: record.user_plan,
     effectiveEntitlement,
     isAdminUnrestricted: false,
+    freeCommunityMode: false,
     used: record.ocr_used,
     limit: entitlements.ocrLimit,
     remaining: Math.max(0, entitlements.ocrLimit - record.ocr_used),
@@ -1703,7 +2073,7 @@ export function consumeOcrUsage(
 
   // Idempotent guard: duplicate invocation with same requestId never increments twice
   if (processedLocalUsageRequestIds.has(`${targetUid}:${requestId}`)) {
-    const entitlements = getEffectivePlanEntitlements(current.user_plan);
+    const entitlements = snapshot.entitlements;
     if (snapshot.isAdminUnrestricted) {
       return {
         allowed: true,
@@ -1711,6 +2081,7 @@ export function consumeOcrUsage(
         plan: current.user_plan,
         effectiveEntitlement: "ADMIN_UNRESTRICTED",
         isAdminUnrestricted: true,
+        freeCommunityMode: snapshot.freeCommunityMode,
         used: current.ocr_used,
         limit: Number.POSITIVE_INFINITY,
         remaining: Number.POSITIVE_INFINITY,
@@ -1722,8 +2093,9 @@ export function consumeOcrUsage(
       allowed: true,
       consumed: true,
       plan: current.user_plan,
-      effectiveEntitlement: current.user_plan,
+      effectiveEntitlement: snapshot.effectiveEntitlement,
       isAdminUnrestricted: false,
+      freeCommunityMode: snapshot.freeCommunityMode,
       used: current.ocr_used,
       limit: entitlements.ocrLimit,
       remaining: Math.max(0, entitlements.ocrLimit - current.ocr_used),
@@ -1734,35 +2106,59 @@ export function consumeOcrUsage(
 
   rememberLocalRequestId(`${targetUid}:${requestId}`);
 
-  // Single-counter increment ONLY: never modify ai_requests_used
-  const nextRecord: SubscriptionRecord = {
-    ...current,
-    ocr_used: current.ocr_used + 1,
-    updated_at: now.toISOString(),
-  };
+  const isCommunityActive = Boolean(
+    snapshot.freeCommunityMode && !snapshot.isSimulated
+  );
+
+  // Single-counter increment ONLY:
+  // - In Free Community Mode, increment daily & monthly community counters WITHOUT touching commercial usage_stats.ocr_used
+  // - In commercial mode, increment record.ocr_used ONLY (never ai_requests_used)
+  const nextRecord: SubscriptionRecord = isCommunityActive
+    ? current
+    : {
+        ...current,
+        ocr_used: current.ocr_used + 1,
+        updated_at: now.toISOString(),
+      };
+
+  const nextCommunityDailyUsed = isCommunityActive
+    ? snapshot.communityOcrDailyUsed + 1
+    : snapshot.communityOcrDailyUsed;
+  const nextCommunityMonthlyUsed = isCommunityActive
+    ? snapshot.communityOcrMonthlyUsed + 1
+    : snapshot.communityOcrMonthlyUsed;
 
   if (useSession && authenticatedEntitlementSession) {
     authenticatedEntitlementSession = {
       ...authenticatedEntitlementSession,
-      record: {
-        ...authenticatedEntitlementSession.record,
-        ocr_used: nextRecord.ocr_used,
-        updated_at: nextRecord.updated_at,
-      },
-      usageStats: authenticatedEntitlementSession.usageStats
-        ? {
-            ...authenticatedEntitlementSession.usageStats,
+      record: isCommunityActive
+        ? authenticatedEntitlementSession.record
+        : {
+            ...authenticatedEntitlementSession.record,
             ocr_used: nextRecord.ocr_used,
-          }
-        : null,
+            updated_at: nextRecord.updated_at,
+          },
+      usageStats:
+        isCommunityActive || !authenticatedEntitlementSession.usageStats
+          ? authenticatedEntitlementSession.usageStats
+          : {
+              ...authenticatedEntitlementSession.usageStats,
+              ocr_used: nextRecord.ocr_used,
+            },
+      communityOcrDailyUsed: nextCommunityDailyUsed,
+      communityOcrMonthlyUsed: nextCommunityMonthlyUsed,
+      communityOcrUtcDayKey: getUtcDayKey(now),
+      communityOcrUtcMonthKey: getUtcMonthKey(now),
       pendingOcrRequestIds: [
         ...authenticatedEntitlementSession.pendingOcrRequestIds,
         requestId,
       ],
     };
-    authenticatedEntitlementSession.mirrorUids.forEach((u) => {
-      userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, authenticatedEntitlementSession!.record, u);
-    });
+    if (!isCommunityActive) {
+      authenticatedEntitlementSession.mirrorUids.forEach((u) => {
+        userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, authenticatedEntitlementSession!.record, u);
+      });
+    }
   } else {
     userStorage.setJSON(STORAGE_BASE_SUBSCRIPTION, nextRecord, targetUid);
   }
@@ -1785,24 +2181,45 @@ export function consumeOcrUsage(
       plan: nextRecord.user_plan,
       effectiveEntitlement: "ADMIN_UNRESTRICTED",
       isAdminUnrestricted: true,
-      used: nextRecord.ocr_used,
+      freeCommunityMode: isCommunityActive,
+      used: isCommunityActive ? nextCommunityMonthlyUsed : nextRecord.ocr_used,
       limit: Number.POSITIVE_INFINITY,
       remaining: Number.POSITIVE_INFINITY,
+      dailyUsed: nextCommunityDailyUsed,
+      monthlyUsed: nextCommunityMonthlyUsed,
       record: nextRecord,
       requestId,
     };
   }
 
-  const entitlements = getEffectivePlanEntitlements(nextRecord.user_plan);
+  const entitlements = snapshot.entitlements;
+  const dailyLim = snapshot.communityOcrDailyLimit ?? 0;
+  const monthlyLim = snapshot.communityOcrLimit ?? 0;
   return {
     allowed: true,
     consumed: true,
     plan: nextRecord.user_plan,
-    effectiveEntitlement: nextRecord.user_plan,
+    effectiveEntitlement: snapshot.effectiveEntitlement,
     isAdminUnrestricted: false,
-    used: nextRecord.ocr_used,
+    freeCommunityMode: isCommunityActive,
+    used: isCommunityActive ? nextCommunityMonthlyUsed : nextRecord.ocr_used,
     limit: entitlements.ocrLimit,
-    remaining: Math.max(0, entitlements.ocrLimit - nextRecord.ocr_used),
+    remaining: isCommunityActive
+      ? Math.min(
+          Math.max(0, dailyLim - nextCommunityDailyUsed),
+          Math.max(0, monthlyLim - nextCommunityMonthlyUsed)
+        )
+      : Math.max(0, entitlements.ocrLimit - nextRecord.ocr_used),
+    ...(isCommunityActive
+      ? {
+          dailyUsed: nextCommunityDailyUsed,
+          dailyLimit: dailyLim,
+          dailyRemaining: Math.max(0, dailyLim - nextCommunityDailyUsed),
+          monthlyUsed: nextCommunityMonthlyUsed,
+          monthlyLimit: monthlyLim,
+          monthlyRemaining: Math.max(0, monthlyLim - nextCommunityMonthlyUsed),
+        }
+      : {}),
     record: nextRecord,
     requestId,
   };
@@ -1810,6 +2227,13 @@ export function consumeOcrUsage(
 
 export function syncServerConsumedOcrUsage(params: {
   ocrUsed?: number;
+  freeCommunityMode?: boolean;
+  dailyUsed?: number;
+  dailyLimit?: number;
+  dailyRemaining?: number;
+  monthlyUsed?: number;
+  monthlyLimit?: number;
+  monthlyRemaining?: number;
   usageStats?: {
     ocr_used?: number;
     ai_requests_used?: number;
@@ -1830,6 +2254,113 @@ export function syncServerConsumedOcrUsage(params: {
   const current = useSession
     ? authenticatedEntitlementSession!.record
     : ensureAndSyncSubscription(targetUid, now);
+
+  const isCommunityServer =
+    typeof params.freeCommunityMode === "boolean"
+      ? params.freeCommunityMode
+      : Boolean(
+          useSession &&
+            authenticatedEntitlementSession!.freeCommunityMode &&
+            !authenticatedEntitlementSession!.simulatedPlan
+        );
+
+  const cleanReqId =
+    typeof params.requestId === "string" ? params.requestId.trim() : "";
+
+  if (isCommunityServer) {
+    const parseOptNonNeg = (val: unknown, fallback: number): number => {
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+    };
+    const parseOptPos = (val: unknown, fallback: number | null): number | null => {
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
+    };
+
+    const utcDayKey = getUtcDayKey(now);
+    const utcMonthKey = getUtcMonthKey(now);
+    const nextDailyUsed = parseOptNonNeg(
+      params.dailyUsed,
+      useSession ? authenticatedEntitlementSession!.communityOcrDailyUsed : 0
+    );
+    const nextMonthlyUsed = parseOptNonNeg(
+      params.monthlyUsed ?? params.ocrUsed,
+      useSession ? authenticatedEntitlementSession!.communityOcrMonthlyUsed : 0
+    );
+    const nextDailyLimit = parseOptPos(
+      params.dailyLimit,
+      useSession ? authenticatedEntitlementSession!.communityOcrDailyLimit : null
+    );
+    const nextMonthlyLimit = parseOptPos(
+      params.monthlyLimit,
+      useSession ? authenticatedEntitlementSession!.communityOcrLimit : null
+    );
+
+    if (useSession && authenticatedEntitlementSession) {
+      authenticatedEntitlementSession = {
+        ...authenticatedEntitlementSession,
+        communityOcrDailyUsed: nextDailyUsed,
+        communityOcrMonthlyUsed: nextMonthlyUsed,
+        communityOcrDailyLimit: nextDailyLimit,
+        communityOcrLimit: nextMonthlyLimit,
+        communityOcrUtcDayKey: utcDayKey,
+        communityOcrUtcMonthKey: utcMonthKey,
+        pendingOcrRequestIds: cleanReqId
+          ? authenticatedEntitlementSession.pendingOcrRequestIds.filter(
+              (id) => id !== cleanReqId
+            )
+          : authenticatedEntitlementSession.pendingOcrRequestIds,
+      };
+    }
+
+    if (params.recordAnalytics && !params.refunded) {
+      const analyticsDedupKey = cleanReqId
+        ? `${targetUid}:server_ocr:${cleanReqId}`
+        : null;
+      if (!analyticsDedupKey || !processedLocalUsageRequestIds.has(analyticsDedupKey)) {
+        if (analyticsDedupKey) {
+          rememberLocalRequestId(analyticsDedupKey);
+        }
+        recordMonthlyUsageAnalytics(targetUid, "ocr", "ocr_scan", now);
+      }
+    }
+
+    dispatchSubscriptionUpdated(targetUid, current);
+
+    if (typeof window !== "undefined") {
+      const communitySnapshot: CommunityOcrUsageSnapshot = {
+        freeCommunityMode: true,
+        dailyUsed: nextDailyUsed,
+        dailyLimit: nextDailyLimit,
+        dailyRemaining:
+          typeof params.dailyRemaining === "number" && Number.isFinite(params.dailyRemaining)
+            ? Math.max(0, Math.floor(params.dailyRemaining))
+            : nextDailyLimit !== null
+            ? Math.max(0, nextDailyLimit - nextDailyUsed)
+            : null,
+        monthlyUsed: nextMonthlyUsed,
+        monthlyLimit: nextMonthlyLimit,
+        monthlyRemaining:
+          typeof params.monthlyRemaining === "number" && Number.isFinite(params.monthlyRemaining)
+            ? Math.max(0, Math.floor(params.monthlyRemaining))
+            : nextMonthlyLimit !== null
+            ? Math.max(0, nextMonthlyLimit - nextMonthlyUsed)
+            : null,
+        utcDayKey,
+        utcMonthKey,
+      };
+      window.dispatchEvent(
+        new CustomEvent(SERVER_USAGE_SYNCED_EVENT, {
+          detail: {
+            targetUid,
+            communityOcrUsage: communitySnapshot,
+          },
+        })
+      );
+    }
+
+    return current;
+  }
 
   const rawOcr =
     params.usageStats?.ocr_used !== undefined
@@ -1854,9 +2385,6 @@ export function syncServerConsumedOcrUsage(params: {
     params.usageStats.usage_reset_date.trim()
       ? params.usageStats.usage_reset_date.trim()
       : current.usage_reset_date;
-
-  const cleanReqId =
-    typeof params.requestId === "string" ? params.requestId.trim() : "";
 
   const nextRecord: SubscriptionRecord = {
     ...current,
@@ -1957,7 +2485,7 @@ export function consumeAiUsage(
 
   // Idempotent guard: duplicate invocation with same requestId never increments twice
   if (processedLocalUsageRequestIds.has(`${targetUid}:${requestId}`)) {
-    const entitlements = getEffectivePlanEntitlements(current.user_plan);
+    const entitlements = snapshot.entitlements;
     if (snapshot.isAdminUnrestricted) {
       return {
         allowed: true,
@@ -1965,6 +2493,7 @@ export function consumeAiUsage(
         plan: current.user_plan,
         effectiveEntitlement: "ADMIN_UNRESTRICTED",
         isAdminUnrestricted: true,
+        freeCommunityMode: snapshot.freeCommunityMode,
         used: current.ai_requests_used,
         limit: Number.POSITIVE_INFINITY,
         remaining: Number.POSITIVE_INFINITY,
@@ -1976,11 +2505,15 @@ export function consumeAiUsage(
       allowed: true,
       consumed: true,
       plan: current.user_plan,
-      effectiveEntitlement: current.user_plan,
+      effectiveEntitlement: snapshot.effectiveEntitlement,
       isAdminUnrestricted: false,
+      freeCommunityMode: snapshot.freeCommunityMode,
       used: current.ai_requests_used,
       limit: entitlements.aiLimit,
-      remaining: Math.max(0, entitlements.aiLimit - current.ai_requests_used),
+      remaining:
+        entitlements.aiLimit === Number.POSITIVE_INFINITY
+          ? Number.POSITIVE_INFINITY
+          : Math.max(0, entitlements.aiLimit - current.ai_requests_used),
       record: current,
       requestId,
     };
@@ -2047,16 +2580,20 @@ export function consumeAiUsage(
     };
   }
 
-  const entitlements = getEffectivePlanEntitlements(nextRecord.user_plan);
+  const entitlements = snapshot.entitlements;
   return {
     allowed: true,
     consumed: true,
     plan: nextRecord.user_plan,
-    effectiveEntitlement: nextRecord.user_plan,
+    effectiveEntitlement: snapshot.effectiveEntitlement,
     isAdminUnrestricted: false,
+    freeCommunityMode: snapshot.freeCommunityMode,
     used: nextRecord.ai_requests_used,
     limit: entitlements.aiLimit,
-    remaining: Math.max(0, entitlements.aiLimit - nextRecord.ai_requests_used),
+    remaining:
+      entitlements.aiLimit === Number.POSITIVE_INFINITY
+        ? Number.POSITIVE_INFINITY
+        : Math.max(0, entitlements.aiLimit - nextRecord.ai_requests_used),
     record: nextRecord,
     requestId,
   };

@@ -23,6 +23,8 @@ export interface SupabaseProfileRow {
   google_drive_account_identifier?: string | null;
   google_drive_email?: string | null;
   google_drive_connected_at?: string | null;
+  terms_version?: string | null;
+  terms_accepted_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -76,8 +78,38 @@ export interface EffectivePlanState {
   trialEndDate: string | null;
 }
 
+export type AccountDeletionStatus =
+  | "ACTIVE"
+  | "DELETION_PENDING"
+  | "DELETING"
+  | "FAILED_RETRYABLE"
+  | "COMPLETED";
+
 export interface ProfileEnsureOutcome {
   profile: SupabaseProfileRow | null;
   error: string | null;
+  deletionLocked?: boolean;
+  deletionStatus?: AccountDeletionStatus;
+}
+
+export interface AppRuntimeConfig {
+  freeCommunityMode: boolean;
+  communityOcrDailyLimit: number | null;
+  communityOcrMonthlyLimit: number | null;
+  ocrEmergencyStop: boolean;
+  runtimeConfigAvailable: boolean;
+  updatedAt?: string | null;
+}
+
+export interface CommunityOcrUsageSnapshot {
+  freeCommunityMode: boolean;
+  dailyUsed: number;
+  dailyLimit: number | null;
+  dailyRemaining: number | null;
+  monthlyUsed: number;
+  monthlyLimit: number | null;
+  monthlyRemaining: number | null;
+  utcDayKey: string;
+  utcMonthKey: string;
 }
 

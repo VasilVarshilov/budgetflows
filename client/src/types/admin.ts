@@ -61,6 +61,8 @@ export interface AdminUserRecord {
   hasProfile: boolean;
   ocrUsed: number;
   aiRequestsUsed: number;
+  communityOcrDailyUsed?: number;
+  communityOcrMonthlyUsed?: number;
   usageResetDate: string | null;
   lastFeatureActivityAt: string | null;
   currentDeviceCount: number;
@@ -165,6 +167,29 @@ export interface AdminAuditLogEntry {
   details: Record<string, unknown> | null;
 }
 
+export interface AdminRuntimeModeMonitoring {
+  runtimeConfigAvailable: boolean;
+  telemetryUnavailable?: boolean;
+  errorMessage?: string | null;
+  freeCommunityMode: boolean;
+  communityOcrDailyLimit: number | null;
+  communityOcrMonthlyLimit: number | null;
+  communityOcrGlobalDailyLimit: number | null;
+  communityOcrGlobalMonthlyLimit: number | null;
+  ocrEmergencyStop: boolean;
+  globalDailyOcrUsed: number;
+  globalMonthlyOcrUsed: number;
+  globalDailyOcrRemaining: number | null;
+  globalMonthlyOcrRemaining: number | null;
+  blockedDailyCount: number;
+  blockedMonthlyCount: number;
+  blockedDailyByReason: Record<string, number>;
+  blockedMonthlyByReason: Record<string, number>;
+  utcDayKey: string;
+  utcMonthKey: string;
+  updatedAt: string | null;
+}
+
 export interface AdminOverviewResponse {
   ok: true;
   generatedAt: string;
@@ -175,4 +200,5 @@ export interface AdminOverviewResponse {
   cloudHealth: AdminCloudHealthSummary;
   auditLogs: AdminAuditLogEntry[];
   warnings: string[];
+  runtimeMode?: AdminRuntimeModeMonitoring;
 }

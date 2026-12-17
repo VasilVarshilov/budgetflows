@@ -543,6 +543,7 @@ export function registerAdminRoutes(app: Express): void {
         shoppingCountMap,
         savingsGoalsCountMap,
         savingsTxCountMap,
+        runtimeMonitoringResult,
       ] = await Promise.all([
         listAllAuthUsers(adminClient),
         (async (): Promise<{ rows: Record<string, any>[]; loaded: boolean }> => {
@@ -635,7 +636,207 @@ export function registerAdminRoutes(app: Express): void {
           warnings
         ),
         countUserIdsFromRelation(adminClient, "savings_with_users", "user_savings", warnings),
+        (async () => {
+          const nowUtc = new Date();
+          const dailyBucket = nowUtc.toISOString().slice(0, 10);
+          const monthlyBucket = nowUtc.toISOString().slice(0, 7);
+          const perUserCommunityMap = new Map<
+            string,
+            { dailyUsed: number; monthlyUsed: number }
+          >();
+
+          const makeUnavailable = (msg: string) => ({
+            monitoring: {
+              runtimeConfigAvailable: false,
+              telemetryUnavailable: true,
+              errorMessage: msg,
+              freeCommunityMode: false,
+              communityOcrDailyLimit: null,
+              communityOcrMonthlyLimit: null,
+              communityOcrGlobalDailyLimit: null,
+              communityOcrGlobalMonthlyLimit: null,
+              ocrEmergencyStop: true,
+              globalDailyOcrUsed: 0,
+              globalMonthlyOcrUsed: 0,
+              globalDailyOcrRemaining: null,
+              globalMonthlyOcrRemaining: null,
+              blockedDailyCount: 0,
+              blockedMonthlyCount: 0,
+              blockedDailyByReason: {},
+              blockedMonthlyByReason: {},
+              utcDayKey: dailyBucket,
+              utcMonthKey: monthlyBucket,
+              updatedAt: null,
+            },
+            perUserCommunityMap,
+          });
+
+          try {
+            const [
+              { data: cfg, error: cfgErr },
+              { data: counters },
+              blockedRes,
+              dailyUserRes,
+              monthlyUserRes,
+            ] = await Promise.all([
+              adminClient.from("app_runtime_config").select("*").eq("id", 1).maybeSingle(),
+              adminClient
+                .from("ocr_global_usage_counters")
+                .select("bucket_type, bucket_key, used_count")
+                .in("bucket_key", [dailyBucket, monthlyBucket]),
+              adminClient
+                .from("ocr_blocked_usage_counters")
+                .select("bucket_type, bucket_key, reason, blocked_count")
+                .in("bucket_key", [dailyBucket, monthlyBucket]),
+              adminClient
+                .from("community_ocr_daily_usage")
+                .select("user_id, used_count")
+                .eq("utc_day", dailyBucket),
+              adminClient
+                .from("community_ocr_monthly_usage")
+                .select("user_id, used_count")
+                .eq("utc_month", monthlyBucket),
+            ]);
+
+            if (cfgErr || !cfg) {
+              const errMsg = cfgErr?.message || "Runtime OCR configuration row missing.";
+              warnings.push(`runtime_ocr_monitoring: ${errMsg}`);
+              return makeUnavailable(errMsg);
+            }
+
+            if (!dailyUserRes.error && Array.isArray(dailyUserRes.data)) {
+              for (const row of dailyUserRes.data) {
+                const uid = normalizeUid((row as any).user_id);
+                if (!uid) continue;
+                const existing = perUserCommunityMap.get(uid) || {
+                  dailyUsed: 0,
+                  monthlyUsed: 0,
+                };
+                existing.dailyUsed = Math.max(0, Number((row as any).used_count ?? 0) || 0);
+                perUserCommunityMap.set(uid, existing);
+              }
+            }
+            if (!monthlyUserRes.error && Array.isArray(monthlyUserRes.data)) {
+              for (const row of monthlyUserRes.data) {
+                const uid = normalizeUid((row as any).user_id);
+                if (!uid) continue;
+                const existing = perUserCommunityMap.get(uid) || {
+                  dailyUsed: 0,
+                  monthlyUsed: 0,
+                };
+                existing.monthlyUsed = Math.max(0, Number((row as any).used_count ?? 0) || 0);
+                perUserCommunityMap.set(uid, existing);
+              }
+            }
+
+            const dailyRow = (counters || []).find(
+              (c: any) => c.bucket_type === "daily" && c.bucket_key === dailyBucket
+            );
+            const monthlyRow = (counters || []).find(
+              (c: any) => c.bucket_type === "monthly" && c.bucket_key === monthlyBucket
+            );
+
+            let blockedDailyCount = 0;
+            let blockedMonthlyCount = 0;
+            const blockedDailyByReason: Record<string, number> = {};
+            const blockedMonthlyByReason: Record<string, number> = {};
+
+            if (!blockedRes.error && Array.isArray(blockedRes.data)) {
+              for (const bRow of blockedRes.data) {
+                const bType = String((bRow as any).bucket_type || "");
+                const bKey = String((bRow as any).bucket_key || "");
+                const reason = String((bRow as any).reason || "").trim();
+                const cnt = Math.max(0, Number((bRow as any).blocked_count ?? 0) || 0);
+                if (bType === "daily" && bKey === dailyBucket && reason) {
+                  blockedDailyCount += cnt;
+                  blockedDailyByReason[reason] = (blockedDailyByReason[reason] || 0) + cnt;
+                } else if (bType === "monthly" && bKey === monthlyBucket && reason) {
+                  blockedMonthlyCount += cnt;
+                  blockedMonthlyByReason[reason] =
+                    (blockedMonthlyByReason[reason] || 0) + cnt;
+                }
+              }
+            }
+
+            const dailyLimit =
+              (cfg as any).community_ocr_daily_limit === null ||
+              (cfg as any).community_ocr_daily_limit === undefined
+                ? null
+                : Math.trunc(Number((cfg as any).community_ocr_daily_limit));
+            const monthlyLimit =
+              (cfg as any).community_ocr_monthly_limit === null ||
+              (cfg as any).community_ocr_monthly_limit === undefined
+                ? null
+                : Math.trunc(Number((cfg as any).community_ocr_monthly_limit));
+            const globalDailyLimit =
+              (cfg as any).community_ocr_global_daily_limit === null ||
+              (cfg as any).community_ocr_global_daily_limit === undefined
+                ? null
+                : Math.trunc(Number((cfg as any).community_ocr_global_daily_limit));
+            const globalMonthlyLimit =
+              (cfg as any).community_ocr_global_monthly_limit === null ||
+              (cfg as any).community_ocr_global_monthly_limit === undefined
+                ? null
+                : Math.trunc(Number((cfg as any).community_ocr_global_monthly_limit));
+
+            const limitsValid =
+              dailyLimit !== null &&
+              dailyLimit >= 1 &&
+              monthlyLimit !== null &&
+              monthlyLimit >= 1 &&
+              globalDailyLimit !== null &&
+              globalDailyLimit >= 1 &&
+              globalMonthlyLimit !== null &&
+              globalMonthlyLimit >= 1;
+
+            const globalDailyOcrUsed = Math.max(0, Number(dailyRow?.used_count ?? 0) || 0);
+            const globalMonthlyOcrUsed = Math.max(0, Number(monthlyRow?.used_count ?? 0) || 0);
+            const freeCommunityMode = Boolean((cfg as any).free_community_mode);
+            const runtimeConfigAvailable = !freeCommunityMode || limitsValid;
+
+            return {
+              monitoring: {
+                runtimeConfigAvailable,
+                telemetryUnavailable: false,
+                errorMessage: runtimeConfigAvailable
+                  ? null
+                  : "Runtime OCR limits are invalid; fail-closed protection active.",
+                freeCommunityMode,
+                communityOcrDailyLimit: dailyLimit,
+                communityOcrMonthlyLimit: monthlyLimit,
+                communityOcrGlobalDailyLimit: globalDailyLimit,
+                communityOcrGlobalMonthlyLimit: globalMonthlyLimit,
+                ocrEmergencyStop: Boolean((cfg as any).ocr_emergency_stop),
+                globalDailyOcrUsed,
+                globalMonthlyOcrUsed,
+                globalDailyOcrRemaining:
+                  globalDailyLimit !== null
+                    ? Math.max(0, globalDailyLimit - globalDailyOcrUsed)
+                    : null,
+                globalMonthlyOcrRemaining:
+                  globalMonthlyLimit !== null
+                    ? Math.max(0, globalMonthlyLimit - globalMonthlyOcrUsed)
+                    : null,
+                blockedDailyCount,
+                blockedMonthlyCount,
+                blockedDailyByReason,
+                blockedMonthlyByReason,
+                utcDayKey: dailyBucket,
+                utcMonthKey: monthlyBucket,
+                updatedAt: (cfg as any).updated_at ? String((cfg as any).updated_at) : null,
+              },
+              perUserCommunityMap,
+            };
+          } catch (err: any) {
+            const errMsg = err?.message || "Failed reading runtime OCR monitoring state.";
+            warnings.push(`runtime_ocr_monitoring: ${errMsg}`);
+            return makeUnavailable(errMsg);
+          }
+        })(),
       ]);
+
+      const runtimeModeMonitoring = runtimeMonitoringResult.monitoring;
+      const perUserCommunityMap = runtimeMonitoringResult.perUserCommunityMap;
 
       const profilesLoaded = profilesResult.loaded;
       const profilesRows = profilesResult.rows;
@@ -916,6 +1117,8 @@ export function registerAdminRoutes(app: Express): void {
           hasProfile,
           ocrUsed,
           aiRequestsUsed,
+          communityOcrDailyUsed: perUserCommunityMap.get(uidKey)?.dailyUsed ?? 0,
+          communityOcrMonthlyUsed: perUserCommunityMap.get(uidKey)?.monthlyUsed ?? 0,
           usageResetDate,
           lastFeatureActivityAt,
           currentDeviceCount,
@@ -1131,6 +1334,7 @@ export function registerAdminRoutes(app: Express): void {
           storageErrorUsers: storageErrorUsers.slice(0, 50),
         },
         auditLogs,
+        runtimeMode: runtimeModeMonitoring,
         warnings,
       });
     } catch (err: any) {
@@ -1744,6 +1948,142 @@ export function registerAdminRoutes(app: Express): void {
         ok: false,
         code: "UPGRADE_DECISION_ERROR",
         message: err?.message || "Failed processing upgrade request.",
+      });
+    }
+  });
+
+  // Admin Action: Update Runtime OCR Quotas, Free Community Mode & Emergency Stop
+  app.post("/api/admin/runtime-ocr-config", async (req, res) => {
+    const auth = await authenticateAdminRequest(req, res);
+    if (!auth) return;
+
+    const {
+      freeCommunityMode,
+      communityOcrDailyLimit,
+      communityOcrMonthlyLimit,
+      communityOcrGlobalDailyLimit,
+      communityOcrGlobalMonthlyLimit,
+      ocrEmergencyStop,
+      note,
+    } = req.body || {};
+
+    if (
+      typeof freeCommunityMode !== "boolean" ||
+      typeof ocrEmergencyStop !== "boolean"
+    ) {
+      return res.status(400).json({
+        ok: false,
+        code: "INVALID_BOOLEAN_FLAGS",
+        message: "Boolean flags freeCommunityMode and ocrEmergencyStop are required.",
+      });
+    }
+
+    const dailyLimit = Math.trunc(Number(communityOcrDailyLimit));
+    const monthlyLimit = Math.trunc(Number(communityOcrMonthlyLimit));
+    const globalDailyLimit = Math.trunc(Number(communityOcrGlobalDailyLimit));
+    const globalMonthlyLimit = Math.trunc(Number(communityOcrGlobalMonthlyLimit));
+
+    if (
+      !Number.isFinite(dailyLimit) ||
+      dailyLimit < 1 ||
+      dailyLimit > 10000 ||
+      !Number.isFinite(monthlyLimit) ||
+      monthlyLimit < 1 ||
+      monthlyLimit > 100000 ||
+      !Number.isFinite(globalDailyLimit) ||
+      globalDailyLimit < 1 ||
+      globalDailyLimit > 1000000 ||
+      !Number.isFinite(globalMonthlyLimit) ||
+      globalMonthlyLimit < 1 ||
+      globalMonthlyLimit > 10000000
+    ) {
+      return res.status(400).json({
+        ok: false,
+        code: "INVALID_OCR_LIMITS",
+        message: "All OCR quota limits must be positive integers within valid bounds.",
+      });
+    }
+
+    try {
+      const { adminClient, adminUser } = auth;
+      const { data: prevRow } = await adminClient
+        .from("app_runtime_config")
+        .select("*")
+        .eq("id", 1)
+        .maybeSingle();
+
+      const { data: nextRow, error: upsertErr } = await adminClient
+        .from("app_runtime_config")
+        .upsert(
+          {
+            id: 1,
+            free_community_mode: freeCommunityMode,
+            community_ocr_daily_limit: dailyLimit,
+            community_ocr_monthly_limit: monthlyLimit,
+            community_ocr_global_daily_limit: globalDailyLimit,
+            community_ocr_global_monthly_limit: globalMonthlyLimit,
+            ocr_emergency_stop: ocrEmergencyStop,
+            updated_by: adminUser.id,
+          },
+          { onConflict: "id" }
+        )
+        .select("*")
+        .maybeSingle();
+
+      if (upsertErr || !nextRow) {
+        return res.status(500).json({
+          ok: false,
+          code: "RUNTIME_CONFIG_UPDATE_FAILED",
+          message: upsertErr?.message || "Failed updating runtime OCR configuration.",
+        });
+      }
+
+      const cleanNote =
+        typeof note === "string" ? note.trim().slice(0, 300) : "";
+
+      await writeAdminAuditLog(adminClient, {
+        adminUserId: adminUser.id,
+        adminEmail: adminUser.email || "admin",
+        action: "MANUAL_MODIFICATION",
+        targetUserId: null,
+        targetEmail: null,
+        previousValue: prevRow
+          ? {
+              free_community_mode: Boolean((prevRow as any).free_community_mode),
+              community_ocr_daily_limit: (prevRow as any).community_ocr_daily_limit,
+              community_ocr_monthly_limit: (prevRow as any).community_ocr_monthly_limit,
+              community_ocr_global_daily_limit: (prevRow as any)
+                .community_ocr_global_daily_limit,
+              community_ocr_global_monthly_limit: (prevRow as any)
+                .community_ocr_global_monthly_limit,
+              ocr_emergency_stop: Boolean((prevRow as any).ocr_emergency_stop),
+            }
+          : null,
+        newValue: {
+          free_community_mode: Boolean((nextRow as any).free_community_mode),
+          community_ocr_daily_limit: (nextRow as any).community_ocr_daily_limit,
+          community_ocr_monthly_limit: (nextRow as any).community_ocr_monthly_limit,
+          community_ocr_global_daily_limit: (nextRow as any)
+            .community_ocr_global_daily_limit,
+          community_ocr_global_monthly_limit: (nextRow as any)
+            .community_ocr_global_monthly_limit,
+          ocr_emergency_stop: Boolean((nextRow as any).ocr_emergency_stop),
+        },
+        details: {
+          original_action: "RUNTIME_OCR_CONFIG_UPDATED",
+          ...(cleanNote ? { note: cleanNote } : {}),
+        },
+      });
+
+      return res.json({
+        ok: true,
+        runtimeConfig: nextRow,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        ok: false,
+        code: "RUNTIME_CONFIG_UPDATE_ERROR",
+        message: err?.message || "Failed updating runtime OCR configuration.",
       });
     }
   });

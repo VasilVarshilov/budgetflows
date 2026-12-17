@@ -119,7 +119,6 @@ export async function registerRoutes(
           allowedOrigin =
             originHost === "localhost" ||
             originHost === "127.0.0.1" ||
-            originHost.endsWith(".run.app") ||
             originHost === "vasilvarshilov.github.io" ||
             (Boolean(appHostname) && originHost === appHostname) ||
             (Boolean(reqHostname) && originHost === reqHostname);
@@ -260,6 +259,31 @@ export async function registerRoutes(
         });
       }
 
+      // Enforce account deletion lock before reading or resurrecting profile rows
+      try {
+        const { data: deletionReq } = await adminClient
+          .from("account_deletion_requests")
+          .select("status")
+          .eq("user_id", authUser.id)
+          .maybeSingle();
+
+        const delStatus = String(deletionReq?.status || "").trim().toUpperCase();
+        if (
+          delStatus === "DELETION_PENDING" ||
+          delStatus === "DELETING" ||
+          delStatus === "FAILED_RETRYABLE" ||
+          delStatus === "COMPLETED"
+        ) {
+          return res.status(409).json({
+            ok: false,
+            code: "ACCOUNT_DELETION_IN_PROGRESS",
+            message: "Account deletion is pending or in progress; profile cannot be recreated.",
+          });
+        }
+      } catch {
+        // Table may not exist prior to Migration 013 deployment
+      }
+
       const preferredNameRaw =
         typeof req.body?.displayName === "string"
           ? req.body.displayName.trim().slice(0, 120)
@@ -323,7 +347,10 @@ export async function registerRoutes(
             .select("*")
             .maybeSingle();
 
-          if (patchError && needsRoleHeal) {
+          if (
+            patchError &&
+            (needsRoleHeal || /role/i.test(patchError.message || ""))
+          ) {
             delete patch.role;
             if (Object.keys(patch).length > 0) {
               const retryRes = await adminClient
@@ -379,8 +406,11 @@ export async function registerRoutes(
         .select("*")
         .maybeSingle();
 
-      // Forward/backward compatibility if SQL migrations 006/009 haven't added role or trial_used yet
-      if (insertError && (/role/i.test(insertError.message || "") || /trial_used/i.test(insertError.message || ""))) {
+      // Forward/backward compatibility if SQL migrations 006/009 haven't added role or trial_used columns yet
+      if (
+        insertError &&
+        /role|trial_used/i.test(insertError.message || "")
+      ) {
         const legacyInsertPayload = { ...insertPayload };
         if (/role/i.test(insertError.message || "")) {
           delete legacyInsertPayload.role;
@@ -642,13 +672,40 @@ export async function registerRoutes(
       });
     }
 
+    const isAdminUnrestricted = Boolean(rpcResult?.is_admin_unrestricted);
+    const isFreeCommunityMode = rpcResult?.free_community_mode === true;
     const usageMeta = {
       request_id: requestId,
       effective_entitlement: String(rpcResult?.effective_entitlement || "BASIC"),
-      is_admin_unrestricted: Boolean(rpcResult?.is_admin_unrestricted),
+      is_admin_unrestricted: isAdminUnrestricted,
+      ...(typeof rpcResult?.free_community_mode === "boolean"
+        ? { free_community_mode: rpcResult.free_community_mode }
+        : {}),
       used: Number(rpcResult?.used ?? rpcResult?.usage_stats?.ocr_used ?? 0),
-      limit: rpcResult?.limit ?? null,
-      remaining: rpcResult?.remaining ?? null,
+      limit: isAdminUnrestricted ? null : rpcResult?.limit ?? null,
+      remaining: isAdminUnrestricted ? null : rpcResult?.remaining ?? null,
+      ...(rpcResult?.daily_used !== undefined
+        ? { daily_used: Number(rpcResult.daily_used) }
+        : {}),
+      ...(isAdminUnrestricted
+        ? { daily_limit: null, daily_remaining: null }
+        : rpcResult?.daily_limit !== undefined
+        ? {
+            daily_limit: rpcResult.daily_limit,
+            daily_remaining: rpcResult?.daily_remaining ?? null,
+          }
+        : {}),
+      ...(rpcResult?.monthly_used !== undefined
+        ? { monthly_used: Number(rpcResult.monthly_used) }
+        : {}),
+      ...(isAdminUnrestricted
+        ? { monthly_limit: null, monthly_remaining: null }
+        : rpcResult?.monthly_limit !== undefined
+        ? {
+            monthly_limit: rpcResult.monthly_limit,
+            monthly_remaining: rpcResult?.monthly_remaining ?? null,
+          }
+        : {}),
       consumed: Boolean(rpcResult?.consumed),
       refunded: false,
       usage_stats: rpcResult?.usage_stats
@@ -660,18 +717,128 @@ export async function registerRoutes(
         : null,
     };
 
-    if (!rpcResult?.allowed && !rpcResult?.is_admin_unrestricted) {
-      const reason = String(rpcResult?.reason || "");
+    const denyReason = String(rpcResult?.reason || "");
+    if (
+      !rpcResult?.allowed &&
+      (denyReason === "auth_required" ||
+        denyReason === "ocr_emergency_stop" ||
+        denyReason === "ocr_config_unavailable" ||
+        denyReason === "global_daily_limit_reached" ||
+        denyReason === "global_monthly_limit_reached" ||
+        denyReason === "global_limit_reached" ||
+        denyReason.startsWith("request_already_") ||
+        !isAdminUnrestricted)
+    ) {
+      if (denyReason === "auth_required") {
+        return res.status(401).json({
+          success: false,
+          error: "AUTH_REQUIRED",
+          errorCode: "AUTH_REQUIRED",
+          workerErrorCode: "AUTH_REQUIRED",
+          message: "Authentication required.",
+        });
+      }
+
+      if (denyReason === "ocr_emergency_stop") {
+        return res.status(503).json({
+          success: false,
+          error: "OCR_SERVICE_DISABLED",
+          errorCode: "OCR_SERVICE_DISABLED",
+          workerErrorCode: "OCR_SERVICE_DISABLED",
+          errorCategory: "service_unavailable",
+          message: "Receipt scanning service is temporarily disabled.",
+          usage: usageMeta,
+        });
+      }
+
+      if (denyReason === "ocr_config_unavailable") {
+        return res.status(503).json({
+          success: false,
+          error: "OCR_CONFIG_UNAVAILABLE",
+          errorCode: "OCR_CONFIG_UNAVAILABLE",
+          workerErrorCode: "OCR_CONFIG_UNAVAILABLE",
+          errorCategory: "service_unavailable",
+          message: "Receipt scanning service is temporarily unavailable.",
+          usage: usageMeta,
+        });
+      }
+
+      if (denyReason === "global_daily_limit_reached") {
+        return res.status(429).json({
+          success: false,
+          error: "GLOBAL_DAILY_LIMIT_REACHED",
+          errorCode: "GLOBAL_DAILY_LIMIT_REACHED",
+          workerErrorCode: "GLOBAL_DAILY_LIMIT_REACHED",
+          errorCategory: "technical_quota",
+          message:
+            "Daily service receipt scanning capacity reached. Please try again tomorrow (00:00 UTC).",
+          usage: usageMeta,
+        });
+      }
+
+      if (denyReason === "global_monthly_limit_reached") {
+        return res.status(429).json({
+          success: false,
+          error: "GLOBAL_MONTHLY_LIMIT_REACHED",
+          errorCode: "GLOBAL_MONTHLY_LIMIT_REACHED",
+          workerErrorCode: "GLOBAL_MONTHLY_LIMIT_REACHED",
+          errorCategory: "technical_quota",
+          message:
+            "Monthly service receipt scanning capacity reached. Please try again next month.",
+          usage: usageMeta,
+        });
+      }
+
+      if (denyReason === "global_limit_reached") {
+        return res.status(429).json({
+          success: false,
+          error: "GLOBAL_LIMIT_REACHED",
+          errorCode: "GLOBAL_LIMIT_REACHED",
+          workerErrorCode: "GLOBAL_LIMIT_REACHED",
+          errorCategory: "technical_quota",
+          message: "Service receipt scanning capacity reached. Please try again later.",
+          usage: usageMeta,
+        });
+      }
+
+      if (denyReason === "daily_limit_reached") {
+        return res.status(429).json({
+          success: false,
+          error: "DAILY_LIMIT_REACHED",
+          errorCode: "DAILY_LIMIT_REACHED",
+          workerErrorCode: "DAILY_LIMIT_REACHED",
+          errorCategory: "technical_quota",
+          message: "Daily free OCR scan limit reached. Resets at 00:00 UTC.",
+          usage: usageMeta,
+        });
+      }
+
+      if (denyReason === "monthly_limit_reached") {
+        return res.status(429).json({
+          success: false,
+          error: "MONTHLY_LIMIT_REACHED",
+          errorCode: "MONTHLY_LIMIT_REACHED",
+          workerErrorCode: "MONTHLY_LIMIT_REACHED",
+          errorCategory: isFreeCommunityMode ? "technical_quota" : "subscription_quota",
+          message: isFreeCommunityMode
+            ? "Monthly free OCR scan limit reached."
+            : usageMeta.effective_entitlement === "TRIAL"
+            ? "Your trial receipt scanning limit has been reached."
+            : "Monthly receipt scanning limit reached.",
+          usage: usageMeta,
+        });
+      }
+
       const status =
-        reason === "limit_reached"
+        denyReason === "limit_reached"
           ? 429
-          : reason.startsWith("request_already_")
+          : denyReason.startsWith("request_already_")
           ? 409
           : 403;
       const errorCode =
-        reason === "limit_reached"
+        denyReason === "limit_reached"
           ? "LIMIT_REACHED"
-          : reason.startsWith("request_already_")
+          : denyReason.startsWith("request_already_")
           ? "REQUEST_ALREADY_PROCESSED"
           : "PLAN_RESTRICTED";
       return res.status(status).json({
@@ -679,12 +846,19 @@ export async function registerRoutes(
         error: errorCode,
         errorCode,
         workerErrorCode: errorCode,
-        errorCategory: "subscription_quota",
+        errorCategory:
+          errorCode === "LIMIT_REACHED" && isFreeCommunityMode
+            ? "technical_quota"
+            : "subscription_quota",
         message:
           errorCode === "LIMIT_REACHED"
-            ? usageMeta.effective_entitlement === "TRIAL"
+            ? isFreeCommunityMode
+              ? "Monthly free OCR scan limit reached."
+              : usageMeta.effective_entitlement === "TRIAL"
               ? "Your trial receipt scanning limit has been reached."
               : "Monthly receipt scanning limit reached."
+            : errorCode === "REQUEST_ALREADY_PROCESSED"
+            ? "This scan request has already been processed or refunded."
             : "Receipt scanning is available with Plus or Premium.",
         usage: usageMeta,
       });
@@ -732,10 +906,54 @@ export async function registerRoutes(
         return {
           refunded: Boolean(refJson?.refunded),
           usage_stats: refJson?.usage_stats,
+          daily_used: refJson?.daily_used,
+          daily_limit: refJson?.daily_limit,
+          daily_remaining: refJson?.daily_remaining,
+          monthly_used: refJson?.monthly_used,
+          monthly_limit: refJson?.monthly_limit,
+          monthly_remaining: refJson?.monthly_remaining,
         };
       } catch {
         return { refunded: false };
       }
+    };
+
+    const buildRefundedMeta = (refundRes: Awaited<ReturnType<typeof refundOnFailure>>) => {
+      const restoredUsed = isFreeCommunityMode
+        ? refundRes.monthly_used !== undefined
+          ? Number(refundRes.monthly_used)
+          : refundRes.refunded
+          ? Math.max(0, usageMeta.used - 1)
+          : usageMeta.used
+        : refundRes.usage_stats?.ocr_used ??
+          (refundRes.refunded ? Math.max(0, usageMeta.used - 1) : usageMeta.used);
+      const restoredDailyUsed =
+        refundRes.daily_used !== undefined
+          ? Number(refundRes.daily_used)
+          : isFreeCommunityMode && refundRes.refunded
+          ? Math.max(0, Number((usageMeta as any).daily_used ?? 1) - 1)
+          : (usageMeta as any).daily_used;
+      return {
+        ...usageMeta,
+        consumed: !refundRes.refunded,
+        refunded: refundRes.refunded,
+        used: restoredUsed,
+        remaining:
+          isAdminUnrestricted || usageMeta.limit === null
+            ? null
+            : Math.max(0, Number(usageMeta.limit) - restoredUsed),
+        ...(restoredDailyUsed !== undefined ? { daily_used: restoredDailyUsed } : {}),
+        ...(refundRes.daily_remaining !== undefined
+          ? { daily_remaining: isAdminUnrestricted ? null : refundRes.daily_remaining }
+          : {}),
+        ...(refundRes.monthly_used !== undefined
+          ? { monthly_used: Number(refundRes.monthly_used) }
+          : {}),
+        ...(refundRes.monthly_remaining !== undefined
+          ? { monthly_remaining: isAdminUnrestricted ? null : refundRes.monthly_remaining }
+          : {}),
+        usage_stats: refundRes.usage_stats ?? usageMeta.usage_stats,
+      };
     };
 
     const acceptHeader = String(req.headers.accept || "").toLowerCase();
@@ -770,14 +988,7 @@ export async function registerRoutes(
         workerErrorCode: "GEMINI_UNAVAILABLE",
         refunded: refundRes.refunded,
         message: "Receipt scanning service is temporarily unavailable. Please try again.",
-        usage: {
-          ...usageMeta,
-          consumed: !refundRes.refunded,
-          refunded: refundRes.refunded,
-          used:
-            refundRes.usage_stats?.ocr_used ??
-            (refundRes.refunded ? Math.max(0, usageMeta.used - 1) : usageMeta.used),
-        },
+        usage: buildRefundedMeta(refundRes),
       });
     }
 
@@ -841,14 +1052,7 @@ export async function registerRoutes(
               refunded: refundRes.refunded,
               message:
                 "Receipt scanning service is temporarily unavailable. Please try again.",
-              usage: {
-                ...usageMeta,
-                consumed: !refundRes.refunded,
-                refunded: refundRes.refunded,
-                used:
-                  refundRes.usage_stats?.ocr_used ??
-                  (refundRes.refunded ? Math.max(0, usageMeta.used - 1) : usageMeta.used),
-              },
+              usage: buildRefundedMeta(refundRes),
             })}\n\n`
           );
           res.end();

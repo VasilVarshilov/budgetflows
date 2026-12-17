@@ -1584,6 +1584,10 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
               <span className="tabular-nums font-medium text-violet-600 dark:text-violet-400">
                 {t("subscription.aiRequestsLabel")}: {t("subscription.unlimitedAccess")}
               </span>
+            ) : snapshot.freeCommunityMode && !snapshot.isSimulated ? (
+              <span className="tabular-nums font-medium text-emerald-600 dark:text-emerald-400">
+                {t("subscription.aiRequestsLabel")}: {t("subscription.unlimitedAccess")}
+              </span>
             ) : snapshot.aiLimit > 0 && Number.isFinite(snapshot.aiLimit) && (
               <span className="tabular-nums">
                 {t("subscription.aiRequestsLabel")}: {snapshot.record.ai_requests_used} / {snapshot.aiLimit}

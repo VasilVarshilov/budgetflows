@@ -800,6 +800,8 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
   const {
     isConfigured: supabaseAuthConfigured,
     session: supabaseSession,
+    freeCommunityMode,
+    isSimulationActive,
     refreshAccountState,
   } = useSupabaseAuth();
   const [step, setStep] = useState<"upload" | "preview" | "scanning" | "review">("upload");
@@ -1220,11 +1222,17 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
       let friendlyDeniedMsg = ocrAccess.messageKey
         ? t(ocrAccess.messageKey)
         : t("ocr.monthlyLimitReachedErr");
-      if (ocrAccess.reason === "plan_restricted") {
+      if (ocrAccess.reason === "service_unavailable") {
+        friendlyDeniedMsg = t("ocr.serviceTemporarilyDisabledErr");
+      } else if (ocrAccess.reason === "plan_restricted") {
         friendlyDeniedMsg = t("ocr.planRestrictedErr");
       } else if (ocrAccess.reason === "limit_reached") {
         friendlyDeniedMsg =
-          ocrAccess.effectiveEntitlement === "TRIAL" || ocrAccess.plan === "TRIAL"
+          ocrAccess.denialCode === "daily_limit_reached"
+            ? t("ocr.dailyLimitReachedErr")
+            : ocrAccess.freeCommunityMode
+            ? t("ocr.freeLimitReachedErr")
+            : ocrAccess.effectiveEntitlement === "TRIAL" || ocrAccess.plan === "TRIAL"
             ? t("ocr.trialLimitReachedErr")
             : t("ocr.monthlyLimitReachedErr");
       }
@@ -2121,30 +2129,57 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
             }
 
             if (
+              response.status === 503 ||
+              serverErrorCode === "OCR_SERVICE_DISABLED" ||
+              serverErrorCode === "OCR_CONFIG_UNAVAILABLE"
+            ) {
+              shouldMoveToReview = false;
+              setErrorMessage(t("ocr.serviceTemporarilyDisabledErr"));
+              void refreshAccountState();
+              setStep("preview");
+              break;
+            }
+
+            if (
               response.status === 403 ||
               serverErrorCode === "PLAN_RESTRICTED" ||
               serverErrorCode === "CORS_ORIGIN_FORBIDDEN"
             ) {
               shouldMoveToReview = false;
-              if (serverErrorCode === "CORS_ORIGIN_FORBIDDEN") {
+              if (
+                serverErrorCode === "CORS_ORIGIN_FORBIDDEN" ||
+                (freeCommunityMode && !isSimulationActive)
+              ) {
                 setErrorMessage(t("ocr.workerUnavailableErr"));
               } else {
                 setErrorMessage(t("ocr.planRestrictedErr"));
-                void refreshAccountState();
               }
+              void refreshAccountState();
               setStep("preview");
               break;
             }
 
             if (
               response.status === 429 ||
+              serverErrorCode === "DAILY_LIMIT_REACHED" ||
+              serverErrorCode === "MONTHLY_LIMIT_REACHED" ||
+              serverErrorCode === "GLOBAL_DAILY_LIMIT_REACHED" ||
+              serverErrorCode === "GLOBAL_MONTHLY_LIMIT_REACHED" ||
               serverErrorCode === "LIMIT_REACHED" ||
+              serverErrorCode === "GLOBAL_LIMIT_REACHED" ||
               serverErrorCode === "RATE_LIMIT_EXCEEDED"
             ) {
               if (json.usage) {
                 serverHandledQuota = true;
                 syncServerConsumedOcrUsage({
                   ocrUsed: json.usage.used,
+                  freeCommunityMode: json.usage.free_community_mode,
+                  dailyUsed: json.usage.daily_used,
+                  dailyLimit: json.usage.daily_limit,
+                  dailyRemaining: json.usage.daily_remaining,
+                  monthlyUsed: json.usage.monthly_used,
+                  monthlyLimit: json.usage.monthly_limit,
+                  monthlyRemaining: json.usage.monthly_remaining,
                   usageStats: json.usage.usage_stats,
                   requestId: scanRequestId,
                   refunded: Boolean(json.usage.refunded),
@@ -2152,17 +2187,50 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                 });
               }
               shouldMoveToReview = false;
-              if (serverErrorCode === "RATE_LIMIT_EXCEEDED") {
+              const isCommunityResponse = Boolean(
+                json.usage?.free_community_mode ??
+                  ocrAccess.freeCommunityMode ??
+                  (freeCommunityMode && !isSimulationActive)
+              );
+              const isTrialPlan =
+                String(
+                  json.usage?.effective_entitlement ||
+                    ocrAccess.effectiveEntitlement ||
+                    ""
+                ).toUpperCase() === "TRIAL";
+
+              if (serverErrorCode === "GLOBAL_DAILY_LIMIT_REACHED") {
+                setErrorMessage(t("ocr.globalDailyLimitReachedErr"));
+              } else if (serverErrorCode === "GLOBAL_MONTHLY_LIMIT_REACHED") {
+                setErrorMessage(t("ocr.globalMonthlyLimitReachedErr"));
+              } else if (serverErrorCode === "GLOBAL_LIMIT_REACHED") {
+                setErrorMessage(t("ocr.globalLimitReachedErr"));
+              } else if (serverErrorCode === "DAILY_LIMIT_REACHED") {
+                setErrorMessage(t("ocr.dailyLimitReachedErr"));
+              } else if (serverErrorCode === "MONTHLY_LIMIT_REACHED") {
+                setErrorMessage(
+                  isCommunityResponse
+                    ? t("ocr.freeLimitReachedErr")
+                    : isTrialPlan
+                    ? t("ocr.trialLimitReachedErr")
+                    : t("ocr.monthlyLimitReachedErr")
+                );
+              } else if (serverErrorCode === "RATE_LIMIT_EXCEEDED") {
                 setErrorMessage(t("ocr.workerUnavailableErr"));
               } else {
-                const isTrialPlan =
-                  String(
-                    json.usage?.effective_entitlement ||
-                      ocrAccess.effectiveEntitlement ||
-                      ""
-                  ).toUpperCase() === "TRIAL";
+                const dailyExhaustedFallback =
+                  isCommunityResponse &&
+                  (json.usage?.daily_remaining === 0 ||
+                    (typeof json.usage?.daily_limit === "number" &&
+                      json.usage.daily_limit > 0 &&
+                      typeof json.usage?.daily_used === "number" &&
+                      json.usage.daily_used >= json.usage.daily_limit));
                 setErrorMessage(
-                  isTrialPlan
+                  dailyExhaustedFallback
+                    ? t("ocr.dailyLimitReachedErr")
+                    : isCommunityResponse
+                    ? t("ocr.freeLimitReachedErr")
+                    : isTrialPlan
                     ? t("ocr.trialLimitReachedErr")
                     : t("ocr.monthlyLimitReachedErr")
                 );
@@ -2176,6 +2244,13 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
           if (json.usage) {
             syncServerConsumedOcrUsage({
               ocrUsed: json.usage.used,
+              freeCommunityMode: json.usage.free_community_mode,
+              dailyUsed: json.usage.daily_used,
+              dailyLimit: json.usage.daily_limit,
+              dailyRemaining: json.usage.daily_remaining,
+              monthlyUsed: json.usage.monthly_used,
+              monthlyLimit: json.usage.monthly_limit,
+              monthlyRemaining: json.usage.monthly_remaining,
               usageStats: json.usage.usage_stats,
               requestId: scanRequestId,
               refunded: false,
@@ -2734,6 +2809,13 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                 serverHandledQuota = true;
                 syncServerConsumedOcrUsage({
                   ocrUsed: json.usage.used,
+                  freeCommunityMode: json.usage.free_community_mode,
+                  dailyUsed: json.usage.daily_used,
+                  dailyLimit: json.usage.daily_limit,
+                  dailyRemaining: json.usage.daily_remaining,
+                  monthlyUsed: json.usage.monthly_used,
+                  monthlyLimit: json.usage.monthly_limit,
+                  monthlyRemaining: json.usage.monthly_remaining,
                   usageStats: json.usage.usage_stats,
                   requestId: scanRequestId,
                   refunded: Boolean(json.usage.refunded),

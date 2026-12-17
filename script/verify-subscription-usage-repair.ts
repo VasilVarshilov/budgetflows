@@ -120,6 +120,16 @@ function createStatefulMockSupabase(
         return db.user_devices;
       case "admin_audit_logs":
         return db.admin_audit_logs;
+      case "app_runtime_config":
+        return [
+          {
+            id: 1,
+            free_community_mode: false,
+            community_ocr_monthly_limit: 10,
+            ocr_emergency_stop: false,
+            updated_at: "2026-12-12T00:00:00.000Z",
+          },
+        ];
       default:
         return [];
     }
@@ -332,6 +342,20 @@ function createStatefulMockSupabase(
         };
       }
 
+      if (fnName === "get_public_runtime_config") {
+        return {
+          data: {
+            runtime_config_available: true,
+            free_community_mode: false,
+            community_ocr_daily_limit: 1,
+            community_ocr_monthly_limit: 30,
+            ocr_emergency_stop: false,
+            updated_at: "2026-12-12T00:00:00.000Z",
+          },
+          error: null,
+        };
+      }
+
       if (!db.useRpc012 && (fnName === "check_and_consume_feature_usage" || fnName === "refund_feature_usage")) {
         return {
           data: null,
@@ -517,19 +541,20 @@ function hydrateSessionForTest(params: {
   trialEnd?: string | null;
   usageResetDate?: string | null;
   simulatedPlan?: "TRIAL" | "BASIC" | "PLUS" | "PREMIUM" | null;
+  now?: Date;
 }) {
-  const now = new Date("2026-12-13T12:00:00.000Z");
+  const now = params.now ?? new Date("2026-12-13T12:00:00.000Z");
   const trialStart =
     params.trialStart !== undefined
       ? params.trialStart
       : params.plan === "TRIAL"
-      ? "2026-12-10T12:00:00.000Z"
+      ? new Date(now.getTime() - 3 * DAY_MS).toISOString()
       : null;
   const trialEnd =
     params.trialEnd !== undefined
       ? params.trialEnd
       : params.plan === "TRIAL"
-      ? "2026-12-17T12:00:00.000Z"
+      ? new Date(now.getTime() + 4 * DAY_MS).toISOString()
       : null;
 
   const profile: SupabaseProfileRow = {
@@ -671,7 +696,18 @@ async function runTests() {
 
   // TEST 4: Trial OCR 5+ Scans Increment Monotonically (Client + Supabase RPC & Fallback)
   await recordResult(4, "Trial OCR 5+ Monotonic Increment", async () => {
-    hydrateSessionForTest({ uid: "trial-ocr-5", role: "USER", plan: "TRIAL" });
+    const liveNow = new Date();
+    const liveTrialStart = new Date(liveNow.getTime() - 2 * DAY_MS).toISOString();
+    const liveTrialEnd = new Date(liveNow.getTime() + 5 * DAY_MS).toISOString();
+    hydrateSessionForTest({
+      uid: "trial-ocr-5",
+      role: "USER",
+      plan: "TRIAL",
+      trialStart: liveTrialStart,
+      trialEnd: liveTrialEnd,
+      usageResetDate: liveTrialEnd,
+      now: liveNow,
+    });
     const db: MockDbState = {
       profiles: [
         {
@@ -681,8 +717,8 @@ async function runTests() {
           plan: "TRIAL",
           subscription_status: "ACTIVE",
           trial_used: true,
-          trial_start: "2026-12-10T00:00:00.000Z",
-          trial_end: "2026-12-17T00:00:00.000Z",
+          trial_start: liveTrialStart,
+          trial_end: liveTrialEnd,
         },
       ],
       usage_stats: [
@@ -690,7 +726,7 @@ async function runTests() {
           user_id: "trial-ocr-5",
           ocr_used: 0,
           ai_requests_used: 0,
-          usage_reset_date: "2026-12-17T00:00:00.000Z",
+          usage_reset_date: liveTrialEnd,
         },
       ],
       feature_usage_logs: [],
@@ -704,7 +740,7 @@ async function runTests() {
     const sb = createStatefulMockSupabase(db, { id: "trial-ocr-5", email: "ocr5@test.local" });
 
     for (let i = 1; i <= 6; i++) {
-      const res = consumeOcrUsage("trial-ocr-5", checkNow);
+      const res = consumeOcrUsage("trial-ocr-5", liveNow);
       assert.equal(res.consumed, true);
       assert.equal(res.used, i);
       const dbRes = await logFeatureUsageToSupabase(sb, "trial-ocr-5", "OCR_SCAN", {
@@ -715,7 +751,7 @@ async function runTests() {
       assert.equal(dbRes.updatedStats?.ai_requests_used, 0);
       markFeatureUsageCommitted(res.requestId, "ocr");
     }
-    assert.equal(getSubscriptionSnapshot("trial-ocr-5", checkNow).record.ocr_used, 6);
+    assert.equal(getSubscriptionSnapshot("trial-ocr-5", liveNow).record.ocr_used, 6);
     assert.equal(db.usage_stats[0].ocr_used, 6);
     assert.equal(db.usage_stats[0].ai_requests_used, 0);
     assert.equal(db.feature_usage_logs.length, 6);
@@ -723,7 +759,18 @@ async function runTests() {
 
   // TEST 5: Trial AI 3+ Operations Across Types Increment Monotonically
   await recordResult(5, "Trial AI 3+ Monotonic Increment Across Types", async () => {
-    hydrateSessionForTest({ uid: "trial-ai-4", role: "USER", plan: "TRIAL" });
+    const liveNow = new Date();
+    const liveTrialStart = new Date(liveNow.getTime() - 2 * DAY_MS).toISOString();
+    const liveTrialEnd = new Date(liveNow.getTime() + 5 * DAY_MS).toISOString();
+    hydrateSessionForTest({
+      uid: "trial-ai-4",
+      role: "USER",
+      plan: "TRIAL",
+      trialStart: liveTrialStart,
+      trialEnd: liveTrialEnd,
+      usageResetDate: liveTrialEnd,
+      now: liveNow,
+    });
     const db: MockDbState = {
       profiles: [
         {
@@ -733,8 +780,8 @@ async function runTests() {
           plan: "TRIAL",
           subscription_status: "ACTIVE",
           trial_used: true,
-          trial_start: "2026-12-10T00:00:00.000Z",
-          trial_end: "2026-12-17T00:00:00.000Z",
+          trial_start: liveTrialStart,
+          trial_end: liveTrialEnd,
         },
       ],
       usage_stats: [
@@ -742,7 +789,7 @@ async function runTests() {
           user_id: "trial-ai-4",
           ocr_used: 0,
           ai_requests_used: 0,
-          usage_reset_date: "2026-12-17T00:00:00.000Z",
+          usage_reset_date: liveTrialEnd,
         },
       ],
       feature_usage_logs: [],
@@ -762,7 +809,7 @@ async function runTests() {
     ];
     for (let idx = 0; idx < sequence.length; idx++) {
       const step = sequence[idx];
-      const res = consumeAiUsage(step.cat, "trial-ai-4", checkNow);
+      const res = consumeAiUsage(step.cat, "trial-ai-4", liveNow);
       assert.equal(res.consumed, true);
       assert.equal(res.used, idx + 1);
       const dbRes = await logFeatureUsageToSupabase(sb, "trial-ai-4", step.fname, {
@@ -1151,7 +1198,18 @@ async function runTests() {
 
   // TEST 14: Request Idempotency & Execution-Failure Refund
   await recordResult(14, "Request Idempotency & Execution-Failure Refund", async () => {
-    hydrateSessionForTest({ uid: "idemp-user", role: "USER", plan: "TRIAL" });
+    const liveNow = new Date();
+    const liveTrialStart = new Date(liveNow.getTime() - 2 * DAY_MS).toISOString();
+    const liveTrialEnd = new Date(liveNow.getTime() + 5 * DAY_MS).toISOString();
+    hydrateSessionForTest({
+      uid: "idemp-user",
+      role: "USER",
+      plan: "TRIAL",
+      trialStart: liveTrialStart,
+      trialEnd: liveTrialEnd,
+      usageResetDate: liveTrialEnd,
+      now: liveNow,
+    });
     const db: MockDbState = {
       profiles: [
         {
@@ -1161,11 +1219,11 @@ async function runTests() {
           plan: "TRIAL",
           subscription_status: "ACTIVE",
           trial_used: true,
-          trial_start: "2026-12-10T00:00:00.000Z",
-          trial_end: "2026-12-17T00:00:00.000Z",
+          trial_start: liveTrialStart,
+          trial_end: liveTrialEnd,
         },
       ],
-      usage_stats: [{ user_id: "idemp-user", ocr_used: 0, ai_requests_used: 0 }],
+      usage_stats: [{ user_id: "idemp-user", ocr_used: 0, ai_requests_used: 0, usage_reset_date: liveTrialEnd }],
       feature_usage_logs: [],
       upgrade_requests: [],
       subscription_limits: [],
@@ -1177,8 +1235,8 @@ async function runTests() {
     const sb = createStatefulMockSupabase(db, { id: "idemp-user", email: "idemp@test.local" });
 
     // Local + Supabase duplicate requestId -> increments ONLY ONCE
-    const first = consumeOcrUsage("idemp-user", checkNow, { requestId: "req_same_1" });
-    const dupLocal = consumeOcrUsage("idemp-user", checkNow, { requestId: "req_same_1" });
+    const first = consumeOcrUsage("idemp-user", liveNow, { requestId: "req_same_1" });
+    const dupLocal = consumeOcrUsage("idemp-user", liveNow, { requestId: "req_same_1" });
     assert.equal(first.used, 1);
     assert.equal(dupLocal.used, 1);
 
@@ -1190,7 +1248,7 @@ async function runTests() {
     // Refund locally + Supabase -> returns counter to 0 & marks log status refunded
     const localRefund = refundFeatureUsageLocal("ocr", "req_same_1", {
       specificUid: "idemp-user",
-      now: checkNow,
+      now: liveNow,
     });
     assert.equal(localRefund.refunded, true);
     assert.equal(localRefund.record.ocr_used, 0);
@@ -1217,9 +1275,10 @@ async function runTests() {
     assert.equal(/\b(DROP\s+TABLE|TRUNCATE)\b/i.test(sql), false);
     assert.match(sql, /bf_usage_stats_select_own/);
     assert.match(sql, /bf_usage_stats_insert_own/);
-    assert.match(sql, /bf_usage_stats_update_own/);
+    assert.match(sql, /bf_admin_usage_stats_update/);
     assert.match(sql, /GRANT SELECT, INSERT, UPDATE ON public\.usage_stats TO authenticated/i);
-    assert.match(sql, /GRANT SELECT, INSERT, UPDATE ON public\.feature_usage_logs TO authenticated/i);
+    assert.match(sql, /REVOKE ALL ON public\.feature_usage_logs FROM PUBLIC, anon, authenticated/i);
+    assert.match(sql, /GRANT SELECT ON public\.feature_usage_logs TO authenticated/i);
     assert.match(sql, /'archive_import', caller_is_admin OR effective_plan = 'PREMIUM'/);
     assert.match(sql, /'google_drive_backup', caller_is_admin OR effective_plan = 'PREMIUM'/);
     assert.match(sql, /'google_drive_restore', caller_is_admin OR effective_plan = 'PREMIUM'/);

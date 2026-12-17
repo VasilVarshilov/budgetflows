@@ -478,6 +478,9 @@ export const CloudSyncProvider: React.FC<{
     profile: supabaseProfile,
     effectiveEntitlement,
     isAdminUnrestricted,
+    freeCommunityMode,
+    deletionStatus: _deletionStatus,
+    isDeletionLocked,
     refreshAccountState,
     loginWithGoogle: supabaseLoginWithGoogle,
     logoutSupabase,
@@ -540,6 +543,8 @@ export const CloudSyncProvider: React.FC<{
   driveBindingErrorRef.current = driveBindingError;
   const verifiedDriveBindingKeyRef = useRef<string | null>(null);
   const isSupabaseCloudActiveRef = useRef<boolean>(false);
+  const isDeletionLockedRef = useRef<boolean>(isDeletionLocked);
+  isDeletionLockedRef.current = isDeletionLocked;
   const isSupabaseSyncInFlightRef = useRef<boolean>(false);
   const queuedSupabaseResyncRef = useRef<boolean>(false);
   const supabaseProviderTokenRef = useRef<string | null>(supabaseProviderToken);
@@ -653,7 +658,13 @@ export const CloudSyncProvider: React.FC<{
     async (options?: { forcePush?: boolean }): Promise<SupabaseSyncResult> => {
       const cloudUid = supabaseUserIdRef.current;
       const cacheUid = authUidRef.current;
-      if (!isSupabaseCloudActiveRef.current || !cloudUid || !cacheUid || cacheUid === "guest") {
+      if (
+        !isSupabaseCloudActiveRef.current ||
+        isDeletionLockedRef.current ||
+        !cloudUid ||
+        !cacheUid ||
+        cacheUid === "guest"
+      ) {
         return {
           success: false,
           status: "idle",
@@ -777,7 +788,13 @@ export const CloudSyncProvider: React.FC<{
   const triggerSupabaseAutoSync = useCallback(() => {
     const cloudUid = supabaseUserIdRef.current;
     const cacheUid = authUidRef.current;
-    if (!isSupabaseCloudActiveRef.current || !cloudUid || !cacheUid || cacheUid === "guest") {
+    if (
+      !isSupabaseCloudActiveRef.current ||
+      isDeletionLockedRef.current ||
+      !cloudUid ||
+      !cacheUid ||
+      cacheUid === "guest"
+    ) {
       return;
     }
 
@@ -1300,7 +1317,7 @@ export const CloudSyncProvider: React.FC<{
       ) {
         return false;
       }
-      return effectiveEntitlement === "PREMIUM";
+      return freeCommunityMode || effectiveEntitlement === "PREMIUM";
     }
     return canUseGoogleDriveBackup(unifiedIdentity.effectiveUid);
   }, [
@@ -1311,6 +1328,7 @@ export const CloudSyncProvider: React.FC<{
     isSupabaseProfileLoading,
     effectiveEntitlement,
     isAdminUnrestricted,
+    freeCommunityMode,
     unifiedIdentity.effectiveUid,
   ]);
   isGoogleDriveBackupEntitledRef.current = isGoogleDriveBackupEntitled;
@@ -1359,8 +1377,8 @@ export const CloudSyncProvider: React.FC<{
       checkedRestoreOfferForUidRef.current = null;
     }
 
-    isCloudSyncAvailableRef.current = unifiedIdentity.isCloudSyncAvailable;
-    isSupabaseCloudActiveRef.current = unifiedIdentity.isSupabaseCloudActive;
+    isCloudSyncAvailableRef.current = unifiedIdentity.isCloudSyncAvailable && !isDeletionLocked;
+    isSupabaseCloudActiveRef.current = unifiedIdentity.isSupabaseCloudActive && !isDeletionLocked;
     supabaseUserIdRef.current = supabaseUser?.id || null;
     primaryEmailRef.current = unifiedIdentity.primaryEmail;
     authUidRef.current = nextUid;
@@ -1396,7 +1414,12 @@ export const CloudSyncProvider: React.FC<{
     setIsAuthLoading(false);
 
     // Primary Cloud Storage (Source Of Truth): reconcile Supabase for ALL authenticated users (Email & Google)
-    if (unifiedIdentity.isSupabaseCloudActive && supabaseUser?.id && nextUid !== "guest") {
+    if (
+      unifiedIdentity.isSupabaseCloudActive &&
+      !isDeletionLocked &&
+      supabaseUser?.id &&
+      nextUid !== "guest"
+    ) {
       if (typeof navigator === "undefined" || navigator.onLine !== false) {
         void executeSupabaseSyncRef.current();
       } else {
@@ -1517,6 +1540,7 @@ export const CloudSyncProvider: React.FC<{
     readUserSyncPreferences,
     evaluateDriveSyncState,
     persistPendingSyncFlag,
+    isDeletionLocked,
   ]);
 
   // Passively verify token expiry on tab focus / visibility return, AND flush pending sync before page hide/close
@@ -2769,8 +2793,8 @@ export const CloudSyncProvider: React.FC<{
         activeUid,
         authMethod: supabaseAuthMethod,
         sourceOfTruth: SOURCE_OF_TRUTH,
-        isSupabaseCloudActive: unifiedIdentity.isSupabaseCloudActive,
-        isGoogleDriveBackupAvailable: unifiedIdentity.isGoogleDriveBackupAvailable,
+        isSupabaseCloudActive: unifiedIdentity.isSupabaseCloudActive && !isDeletionLocked,
+        isGoogleDriveBackupAvailable: unifiedIdentity.isGoogleDriveBackupAvailable && !isDeletionLocked,
         isGoogleDriveBackupEntitled,
         driveBindingError,
         clearDriveBindingError,

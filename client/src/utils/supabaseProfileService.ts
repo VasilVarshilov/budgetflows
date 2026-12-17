@@ -1,7 +1,11 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
-import type { UserPlan } from "@/types/subscription";
+import type { FeatureDenialCode, UserPlan } from "@/types/subscription";
 import { isAdminEmail, resolveUserRole, type UserRole } from "@shared/adminAccess";
+import { CURRENT_TERMS_VERSION } from "@/components/legal/legalTypes";
 import type {
+  AccountDeletionStatus,
+  AppRuntimeConfig,
+  CommunityOcrUsageSnapshot,
   EffectivePlanState,
   FeatureUsageLogEntry,
   FeatureUsageName,
@@ -222,11 +226,42 @@ function resolveEnsureProfileEndpoint(): string {
   return "/api/auth/ensure-profile";
 }
 
+export function normalizeAccountDeletionStatus(raw: unknown): AccountDeletionStatus {
+  const upper = String(raw || "").trim().toUpperCase();
+  if (
+    upper === "DELETION_PENDING" ||
+    upper === "DELETING" ||
+    upper === "FAILED_RETRYABLE" ||
+    upper === "COMPLETED"
+  ) {
+    return upper;
+  }
+  return "ACTIVE";
+}
+
+export async function loadCurrentUserDeletionStatus(
+  client: SupabaseClient
+): Promise<AccountDeletionStatus> {
+  try {
+    if (typeof (client as any).rpc !== "function") return "ACTIVE";
+    const { data, error } = await client.rpc("get_current_user_deletion_status");
+    if (error) {
+      if (/ACCOUNT_DELETION_IN_PROGRESS/i.test(error.message || "")) {
+        return "DELETION_PENDING";
+      }
+      return "ACTIVE";
+    }
+    return normalizeAccountDeletionStatus(data);
+  } catch {
+    return "ACTIVE";
+  }
+}
+
 async function recoverProfileViaServer(
   accessToken: string | null | undefined,
   displayName: string
-): Promise<SupabaseProfileRow | null> {
-  if (!accessToken || typeof fetch === "undefined") return null;
+): Promise<{ profile: SupabaseProfileRow | null; deletionLocked?: boolean }> {
+  if (!accessToken || typeof fetch === "undefined") return { profile: null };
   try {
     const res = await fetch(resolveEnsureProfileEndpoint(), {
       method: "POST",
@@ -235,37 +270,47 @@ async function recoverProfileViaServer(
         Accept: "application/json",
         Authorization: `Bearer ${accessToken}`,
       },
-      body: JSON.stringify({ displayName }),
+      body: JSON.stringify({
+        displayName,
+      }),
     });
-    if (!res.ok) return null;
-    const json = await res.json();
+    const json = await res.json().catch(() => ({}));
+    if (res.status === 409 || json?.code === "ACCOUNT_DELETION_IN_PROGRESS") {
+      return { profile: null, deletionLocked: true };
+    }
+    if (!res.ok) return { profile: null };
     if (json?.ok && json?.profile?.id) {
-      return json.profile as SupabaseProfileRow;
+      return { profile: json.profile as SupabaseProfileRow };
     }
   } catch {
     // Offline or backend unavailable
   }
-  return null;
+  return { profile: null };
 }
 
 async function recoverProfileViaRpc(
   client: SupabaseClient,
   displayName: string
-): Promise<SupabaseProfileRow | null> {
+): Promise<{ profile: SupabaseProfileRow | null; deletionLocked?: boolean }> {
   try {
-    if (typeof (client as any).rpc !== "function") return null;
+    if (typeof (client as any).rpc !== "function") return { profile: null };
     const { data, error } = await client.rpc("ensure_current_user_profile", {
       preferred_display_name: displayName,
     });
-    if (error) return null;
+    if (error) {
+      if (/ACCOUNT_DELETION_IN_PROGRESS/i.test(error.message || "")) {
+        return { profile: null, deletionLocked: true };
+      }
+      return { profile: null };
+    }
     const row = Array.isArray(data) ? data[0] : data;
     if (row && typeof row === "object" && row.id) {
-      return row as SupabaseProfileRow;
+      return { profile: row as SupabaseProfileRow };
     }
   } catch {
     // RPC not deployed yet
   }
-  return null;
+  return { profile: null };
 }
 
 export async function ensureProfileAndTrialOutcome(
@@ -273,9 +318,21 @@ export async function ensureProfileAndTrialOutcome(
   user: User,
   preferredDisplayName?: string,
   now: Date = new Date(),
-  options?: { accessToken?: string | null }
+  options?: {
+    accessToken?: string | null;
+  }
 ): Promise<ProfileEnsureOutcome> {
   const displayName = resolveDisplayNameFromUser(user, preferredDisplayName);
+
+  const deletionStatus = await loadCurrentUserDeletionStatus(client);
+  if (deletionStatus !== "ACTIVE") {
+    return {
+      profile: null,
+      deletionLocked: true,
+      deletionStatus,
+      error: "Account deletion is pending or awaiting retry.",
+    };
+  }
 
   const resolveAccessToken = async (): Promise<string | null> => {
     if (options?.accessToken) return options.accessToken;
@@ -328,9 +385,19 @@ export async function ensureProfileAndTrialOutcome(
         .select("*")
         .maybeSingle();
 
-      // Forward/backward compatibility if SQL migration 009 hasn't added profiles.trial_used yet
+      if (insertError && /ACCOUNT_DELETION_IN_PROGRESS/i.test(insertError.message || "")) {
+        return {
+          profile: null,
+          deletionLocked: true,
+          deletionStatus: "DELETION_PENDING",
+          error: "Account deletion is pending or awaiting retry.",
+        };
+      }
+
+      // Forward/backward compatibility if SQL migration 009 hasn't added trial_used yet
       if (insertError && /trial_used/i.test(insertError.message || "")) {
-        const { trial_used: _omitted, ...legacyPayload } = newProfilePayload;
+        const legacyPayload: Record<string, unknown> = { ...newProfilePayload };
+        delete legacyPayload.trial_used;
         const retryRes = await client
           .from("profiles")
           .insert(legacyPayload)
@@ -359,13 +426,31 @@ export async function ensureProfileAndTrialOutcome(
 
     // Recovery Path B: PostgreSQL SECURITY DEFINER RPC
     if (!existing) {
-      existing = await recoverProfileViaRpc(client, displayName);
+      const rpcRes = await recoverProfileViaRpc(client, displayName);
+      if (rpcRes.deletionLocked) {
+        return {
+          profile: null,
+          deletionLocked: true,
+          deletionStatus: "DELETION_PENDING",
+          error: "Account deletion is pending or awaiting retry.",
+        };
+      }
+      existing = rpcRes.profile;
     }
 
     // Recovery Path C: Server-authoritative recovery via /api/auth/ensure-profile (uses SUPABASE_SECRET_KEY)
     if (!existing) {
       const token = await resolveAccessToken();
-      existing = await recoverProfileViaServer(token, displayName);
+      const srvRes = await recoverProfileViaServer(token, displayName);
+      if (srvRes.deletionLocked) {
+        return {
+          profile: null,
+          deletionLocked: true,
+          deletionStatus: "DELETION_PENDING",
+          error: "Account deletion is pending or awaiting retry.",
+        };
+      }
+      existing = srvRes.profile;
     }
 
     if (!existing) {
@@ -382,7 +467,8 @@ export async function ensureProfileAndTrialOutcome(
 
   let profileRow = existing;
 
-  // Backfill missing email, blank display_name, or missing bootstrap admin role without overwriting simulated plan
+  // Backfill missing email, blank display_name, or missing bootstrap admin role
+  // NOTE: Legal Terms acceptance is NEVER auto-filled here; it is exclusively recorded via accept_current_user_terms RPC.
   const missingEmail = !profileRow.email && Boolean(user.email);
   const missingDisplayName = !String(profileRow.display_name || "").trim() && Boolean(displayName);
   const resolvedRole = resolveUserRole({
@@ -390,6 +476,7 @@ export async function ensureProfileAndTrialOutcome(
     email: user.email || profileRow.email,
   });
   const needsRoleFix = profileRow.role !== resolvedRole;
+
   if (missingEmail || missingDisplayName || needsRoleFix) {
     const patch: Record<string, unknown> = {};
     if (missingEmail) patch.email = user.email || null;
@@ -410,8 +497,16 @@ export async function ensureProfileAndTrialOutcome(
     } else {
       const token = await resolveAccessToken();
       const serverPatched = await recoverProfileViaServer(token, displayName);
-      if (serverPatched) {
-        profileRow = serverPatched;
+      if (serverPatched.deletionLocked) {
+        return {
+          profile: null,
+          deletionLocked: true,
+          deletionStatus: "DELETION_PENDING",
+          error: "Account deletion is pending or awaiting retry.",
+        };
+      }
+      if (serverPatched.profile) {
+        profileRow = serverPatched.profile;
       } else {
         profileRow = {
           ...profileRow,
@@ -868,6 +963,140 @@ export async function loadSubscriptionLimits(
   return normalizeSubscriptionLimitsRows(data);
 }
 
+export async function loadAppRuntimeConfig(client: SupabaseClient): Promise<{
+  config: AppRuntimeConfig;
+  error: string | null;
+}> {
+  const failClosed = (errorMessage: string): { config: AppRuntimeConfig; error: string } => ({
+    config: {
+      freeCommunityMode: false,
+      communityOcrDailyLimit: null,
+      communityOcrMonthlyLimit: null,
+      ocrEmergencyStop: true,
+      runtimeConfigAvailable: false,
+      updatedAt: null,
+    },
+    error: errorMessage,
+  });
+
+  const parsePositiveIntLimit = (val: unknown): number | null => {
+    if (val === null || val === undefined) return null;
+    const n = Number(val);
+    if (!Number.isFinite(n) || n < 1) return null;
+    return Math.floor(n);
+  };
+
+  try {
+    if (typeof (client as any).rpc !== "function") {
+      return failClosed("Runtime configuration RPC client is unavailable.");
+    }
+
+    const { data, error } = await client.rpc("get_public_runtime_config");
+    if (error) {
+      return failClosed(error.message || "Unable to read runtime configuration.");
+    }
+    if (!data || typeof data !== "object") {
+      return failClosed("Runtime configuration response is invalid.");
+    }
+
+    const raw = data as Record<string, unknown>;
+    const available = raw.runtime_config_available !== false;
+    if (!available) {
+      return failClosed("Runtime configuration row is missing or invalid.");
+    }
+
+    const freeCommunityMode = Boolean(raw.free_community_mode);
+    const parsedDailyLimit = parsePositiveIntLimit(raw.community_ocr_daily_limit);
+    const parsedMonthlyLimit = parsePositiveIntLimit(raw.community_ocr_monthly_limit);
+
+    if (freeCommunityMode && (parsedDailyLimit === null || parsedMonthlyLimit === null)) {
+      return failClosed("Community OCR limits are missing or invalid.");
+    }
+
+    return {
+      config: {
+        freeCommunityMode,
+        communityOcrDailyLimit: parsedDailyLimit,
+        communityOcrMonthlyLimit: parsedMonthlyLimit,
+        ocrEmergencyStop: Boolean(raw.ocr_emergency_stop),
+        runtimeConfigAvailable: true,
+        updatedAt:
+          typeof raw.updated_at === "string" ? raw.updated_at : null,
+      },
+      error: null,
+    };
+  } catch (err: any) {
+    return failClosed(err?.message || "Unable to read runtime configuration.");
+  }
+}
+
+export async function loadCommunityOcrUsageSnapshot(
+  client: SupabaseClient
+): Promise<{
+  snapshot: CommunityOcrUsageSnapshot | null;
+  error: string | null;
+}> {
+  try {
+    if (typeof (client as any).rpc !== "function") {
+      return { snapshot: null, error: null };
+    }
+    const { data, error } = await client.rpc("get_current_user_entitlements");
+    if (error) {
+      if (isRpcMissingError(error)) {
+        return { snapshot: null, error: null };
+      }
+      return {
+        snapshot: null,
+        error: error.message || "Unable to load community OCR usage.",
+      };
+    }
+    if (!data || typeof data !== "object") {
+      return { snapshot: null, error: null };
+    }
+
+    const raw = data as Record<string, unknown>;
+    const parseNonNeg = (val: unknown): number => {
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+    };
+    const parseNullableInt = (val: unknown): number | null => {
+      if (val === null || val === undefined) return null;
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+    };
+
+    const now = new Date();
+    const fallbackDay = now.toISOString().slice(0, 10);
+    const fallbackMonth = now.toISOString().slice(0, 7);
+
+    return {
+      snapshot: {
+        freeCommunityMode: Boolean(raw.free_community_mode),
+        dailyUsed: parseNonNeg(raw.community_ocr_daily_used),
+        dailyLimit: parseNullableInt(raw.community_ocr_daily_limit),
+        dailyRemaining: parseNullableInt(raw.community_ocr_daily_remaining),
+        monthlyUsed: parseNonNeg(raw.community_ocr_monthly_used),
+        monthlyLimit: parseNullableInt(raw.community_ocr_monthly_limit),
+        monthlyRemaining: parseNullableInt(raw.community_ocr_monthly_remaining),
+        utcDayKey:
+          typeof raw.utc_day_key === "string" && raw.utc_day_key.trim()
+            ? raw.utc_day_key.trim()
+            : fallbackDay,
+        utcMonthKey:
+          typeof raw.utc_month_key === "string" && raw.utc_month_key.trim()
+            ? raw.utc_month_key.trim()
+            : fallbackMonth,
+      },
+      error: null,
+    };
+  } catch (err: any) {
+    return {
+      snapshot: null,
+      error: err?.message || "Unable to load community OCR usage.",
+    };
+  }
+}
+
 export async function loadUserUpgradeRequests(
   client: SupabaseClient,
   userId: string
@@ -932,18 +1161,25 @@ export async function submitUpgradeRequest(
   };
 }
 
+type UsageMutationOutcome = {
+  logged: boolean;
+  blocked?: boolean;
+  reason?: "plan_restricted" | "limit_reached" | "service_unavailable";
+  denialCode?: FeatureDenialCode;
+  updatedStats?: SupabaseUsageStatsRow;
+  freeCommunityMode?: boolean;
+  dailyUsed?: number;
+  dailyLimit?: number | null;
+  dailyRemaining?: number | null;
+  monthlyUsed?: number;
+  monthlyLimit?: number | null;
+  monthlyRemaining?: number | null;
+  requestId?: string;
+  error?: string;
+};
+
 const userUsageMutationQueue = new Map<string, Promise<unknown>>();
-const completedUsageRequestsCache = new Map<
-  string,
-  {
-    logged: boolean;
-    blocked?: boolean;
-    reason?: "plan_restricted" | "limit_reached";
-    updatedStats?: SupabaseUsageStatsRow;
-    requestId?: string;
-    error?: string;
-  }
->();
+const completedUsageRequestsCache = new Map<string, UsageMutationOutcome>();
 
 function enqueueUserUsageMutation<T>(
   userId: string,
@@ -962,14 +1198,7 @@ function enqueueUserUsageMutation<T>(
 
 function rememberCompletedUsageRequest(
   cacheKey: string,
-  value: {
-    logged: boolean;
-    blocked?: boolean;
-    reason?: "plan_restricted" | "limit_reached";
-    updatedStats?: SupabaseUsageStatsRow;
-    requestId?: string;
-    error?: string;
-  }
+  value: UsageMutationOutcome
 ): void {
   if (completedUsageRequestsCache.size >= 500) {
     const oldestKey = completedUsageRequestsCache.keys().next().value;
@@ -988,14 +1217,7 @@ export async function consumeFeatureUsageViaRpc(
 ): Promise<{
   available: boolean;
   error?: string;
-  result?: {
-    logged: boolean;
-    blocked?: boolean;
-    reason?: "plan_restricted" | "limit_reached";
-    updatedStats?: SupabaseUsageStatsRow;
-    requestId?: string;
-    error?: string;
-  };
+  result?: UsageMutationOutcome;
 }> {
   try {
     if (typeof (client as any).rpc !== "function") {
@@ -1051,18 +1273,82 @@ export async function consumeFeatureUsageViaRpc(
       reason?: string | null;
       request_id?: string | null;
       is_admin_unrestricted?: boolean;
+      free_community_mode?: boolean;
+      daily_used?: number | null;
+      daily_limit?: number | null;
+      daily_remaining?: number | null;
+      monthly_used?: number | null;
+      monthly_limit?: number | null;
+      monthly_remaining?: number | null;
       usage_stats?: SupabaseUsageStatsRow | null;
     };
 
-    if (!payload.allowed && !payload.is_admin_unrestricted) {
+    const parseOptNum = (v: unknown): number | undefined => {
+      if (v === null || v === undefined) return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.floor(n) : undefined;
+    };
+    const parseNullableNum = (v: unknown): number | null | undefined => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.floor(n) : null;
+    };
+
+    const communityFields = {
+      freeCommunityMode:
+        typeof payload.free_community_mode === "boolean"
+          ? payload.free_community_mode
+          : undefined,
+      dailyUsed: parseOptNum(payload.daily_used),
+      dailyLimit: parseNullableNum(payload.daily_limit),
+      dailyRemaining: parseNullableNum(payload.daily_remaining),
+      monthlyUsed: parseOptNum(payload.monthly_used),
+      monthlyLimit: parseNullableNum(payload.monthly_limit),
+      monthlyRemaining: parseNullableNum(payload.monthly_remaining),
+    };
+
+    const isUnbypassableBlock =
+      payload.reason === "ocr_emergency_stop" ||
+      payload.reason === "ocr_config_unavailable" ||
+      payload.reason === "global_daily_limit_reached" ||
+      payload.reason === "global_monthly_limit_reached" ||
+      payload.reason === "global_limit_reached";
+
+    if (!payload.allowed && (!payload.is_admin_unrestricted || isUnbypassableBlock)) {
+      const mappedReason =
+        payload.reason === "ocr_emergency_stop" ||
+        payload.reason === "ocr_config_unavailable"
+          ? "service_unavailable"
+          : payload.reason === "daily_limit_reached" ||
+            payload.reason === "monthly_limit_reached" ||
+            payload.reason === "global_daily_limit_reached" ||
+            payload.reason === "global_monthly_limit_reached" ||
+            payload.reason === "limit_reached" ||
+            payload.reason === "global_limit_reached"
+          ? "limit_reached"
+          : "plan_restricted";
+      const denialCode: FeatureDenialCode =
+        payload.reason === "ocr_emergency_stop" ||
+        payload.reason === "ocr_config_unavailable" ||
+        payload.reason === "daily_limit_reached" ||
+        payload.reason === "monthly_limit_reached" ||
+        payload.reason === "global_daily_limit_reached" ||
+        payload.reason === "global_monthly_limit_reached" ||
+        payload.reason === "limit_reached"
+          ? payload.reason
+          : payload.reason === "global_limit_reached"
+          ? "global_monthly_limit_reached"
+          : "plan_restricted";
       return {
         available: true,
         result: {
           logged: false,
           blocked: true,
-          reason:
-            payload.reason === "limit_reached" ? "limit_reached" : "plan_restricted",
+          reason: mappedReason,
+          denialCode,
           updatedStats: payload.usage_stats || undefined,
+          ...communityFields,
           requestId: payload.request_id || requestId || undefined,
         },
       };
@@ -1074,6 +1360,7 @@ export async function consumeFeatureUsageViaRpc(
         logged: Boolean(payload.consumed),
         blocked: false,
         updatedStats: payload.usage_stats || undefined,
+        ...communityFields,
         requestId: payload.request_id || requestId || undefined,
       },
     };
@@ -1087,14 +1374,7 @@ export async function logFeatureUsageToSupabase(
   userId: string,
   featureName: FeatureUsageName,
   metadata?: Record<string, unknown> | null
-): Promise<{
-  logged: boolean;
-  blocked?: boolean;
-  reason?: "plan_restricted" | "limit_reached";
-  updatedStats?: SupabaseUsageStatsRow;
-  requestId?: string;
-  error?: string;
-}> {
+): Promise<UsageMutationOutcome> {
   return enqueueUserUsageMutation(userId, async () => {
     const rawReqId =
       typeof metadata?.request_id === "string" && metadata.request_id.trim()
@@ -1146,9 +1426,10 @@ export async function logFeatureUsageToSupabase(
         email: typedProfile?.email,
       }) === "ADMIN";
 
-    const [statsOutcome, limits] = await Promise.all([
+    const [statsOutcome, limits, runtimeOutcome] = await Promise.all([
       ensureUsageStatsOutcome(client, userId, now, { planState, profile: typedProfile }),
       loadSubscriptionLimits(client),
+      loadAppRuntimeConfig(client),
     ]);
 
     if (!statsOutcome.stats) {
@@ -1161,40 +1442,60 @@ export async function logFeatureUsageToSupabase(
     }
 
     const current = statsOutcome.stats;
+    const runtimeCfg = runtimeOutcome.config;
+    const isCommunityModeActive =
+      runtimeCfg.runtimeConfigAvailable && runtimeCfg.freeCommunityMode;
+
+    if (isOcr && (!runtimeCfg.runtimeConfigAvailable || runtimeCfg.ocrEmergencyStop || isCommunityModeActive)) {
+      const res: UsageMutationOutcome = {
+        logged: false,
+        blocked: true,
+        reason: "service_unavailable",
+        denialCode: runtimeCfg.ocrEmergencyStop ? "ocr_emergency_stop" : "ocr_config_unavailable",
+        updatedStats: current,
+        requestId: rawReqId,
+      };
+      rememberCompletedUsageRequest(cacheKey, res);
+      return res;
+    }
 
     if (!isAdminAccount) {
-      const activeLimits = limits[planState.effectivePlan] || DEFAULT_SUPABASE_LIMITS.BASIC;
-      const limit = isOcr ? activeLimits.ocr_limit : activeLimits.ai_limit;
-      const used = isOcr
-        ? Number(current.ocr_used) || 0
-        : Number(current.ai_requests_used) || 0;
+      if (isCommunityModeActive) {
+        // AI features remain unlimited without modifying commercial usage counters
+      } else {
+        const activeLimits = limits[planState.effectivePlan] || DEFAULT_SUPABASE_LIMITS.BASIC;
+        const limit = isOcr ? activeLimits.ocr_limit : activeLimits.ai_limit;
+        const used = isOcr
+          ? Number(current.ocr_used) || 0
+          : Number(current.ai_requests_used) || 0;
 
-      if (
-        planState.effectivePlan === "BASIC" ||
-        (featureName === "INVENTORY_AI" && planState.effectivePlan === "PLUS") ||
-        limit <= 0
-      ) {
-        const res = {
-          logged: false,
-          blocked: true,
-          reason: "plan_restricted" as const,
-          updatedStats: current,
-          requestId: rawReqId,
-        };
-        rememberCompletedUsageRequest(cacheKey, res);
-        return res;
-      }
+        if (
+          planState.effectivePlan === "BASIC" ||
+          (featureName === "INVENTORY_AI" && planState.effectivePlan === "PLUS") ||
+          limit <= 0
+        ) {
+          const res = {
+            logged: false,
+            blocked: true,
+            reason: "plan_restricted" as const,
+            updatedStats: current,
+            requestId: rawReqId,
+          };
+          rememberCompletedUsageRequest(cacheKey, res);
+          return res;
+        }
 
-      if (used >= limit) {
-        const res = {
-          logged: false,
-          blocked: true,
-          reason: "limit_reached" as const,
-          updatedStats: current,
-          requestId: rawReqId,
-        };
-        rememberCompletedUsageRequest(cacheKey, res);
-        return res;
+        if (used >= limit) {
+          const res = {
+            logged: false,
+            blocked: true,
+            reason: "limit_reached" as const,
+            updatedStats: current,
+            requestId: rawReqId,
+          };
+          rememberCompletedUsageRequest(cacheKey, res);
+          return res;
+        }
       }
     }
 
@@ -1346,6 +1647,19 @@ export async function refundFeatureUsageToSupabase(
     }
 
     const isOcr = featureName === "OCR_SCAN";
+    if (isOcr) {
+      const runtimeOutcome = await loadAppRuntimeConfig(client);
+      if (
+        !runtimeOutcome.config.runtimeConfigAvailable ||
+        runtimeOutcome.config.freeCommunityMode
+      ) {
+        completedUsageRequestsCache.delete(`${userId}:${cleanReqId}`);
+        return {
+          refunded: false,
+          error: "Community OCR refunds require server refund_feature_usage RPC.",
+        };
+      }
+    }
     await client
       .from("feature_usage_logs")
       .update({ status: "refunded" })
@@ -1494,8 +1808,16 @@ export async function bindGoogleDriveAccountForUser(
       new Date(),
       { email: user.email }
     );
+    const runtimeOutcome = await loadAppRuntimeConfig(client);
+    const isCommunityModeActive =
+      runtimeOutcome.config.runtimeConfigAvailable &&
+      runtimeOutcome.config.freeCommunityMode;
 
-    if (!callerState.isAdminUnrestricted && callerState.effectivePlan !== "PREMIUM") {
+    if (
+      !isCommunityModeActive &&
+      !callerState.isAdminUnrestricted &&
+      callerState.effectivePlan !== "PREMIUM"
+    ) {
       return {
         ok: false,
         code: "PREMIUM_REQUIRED",
@@ -1560,4 +1882,122 @@ export async function bindGoogleDriveAccountForUser(
     };
   }
 }
+
+export async function recordCurrentUserTermsAcceptance(
+  client: SupabaseClient,
+  _user: User,
+  termsVersion: string = CURRENT_TERMS_VERSION
+): Promise<{
+  success: boolean;
+  profile?: SupabaseProfileRow;
+  error?: string;
+}> {
+  const cleanVersion = termsVersion.trim() || CURRENT_TERMS_VERSION;
+
+  try {
+    if (typeof (client as any).rpc !== "function") {
+      return {
+        success: false,
+        error: "Terms acceptance RPC client is unavailable.",
+      };
+    }
+
+    const { data, error } = await client.rpc("accept_current_user_terms", {
+      accepted_version: cleanVersion,
+    });
+
+    if (error) {
+      return {
+        success: false,
+        error: error.message || "Unable to record Terms acceptance.",
+      };
+    }
+
+    const row = (Array.isArray(data) ? data[0] : data) as SupabaseProfileRow | null;
+    if (row?.id) {
+      return { success: true, profile: row };
+    }
+
+    return {
+      success: false,
+      error: "Unable to confirm recorded Terms acceptance from server.",
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      error: err?.message || "Unable to record Terms acceptance.",
+    };
+  }
+}
+
+export interface DeleteAccountEdgeResponse {
+  ok: boolean;
+  code?: string;
+  error?: string;
+  deletedAt?: string;
+  retryAfterSeconds?: number;
+}
+
+export async function invokeDeleteAccountEdgeFunction(params: {
+  supabaseUrl: string;
+  publishableKey: string;
+  accessToken: string;
+  confirmationText: string;
+  acknowledgedIrreversible: boolean;
+  currentPassword?: string;
+  reauthMethod?: "google" | "password";
+}): Promise<DeleteAccountEdgeResponse> {
+  const endpoint = `${params.supabaseUrl.replace(/\/+$/, "")}/functions/v1/delete-account`;
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${params.accessToken}`,
+        apikey: params.publishableKey,
+      },
+      body: JSON.stringify({
+        confirmationText: params.confirmationText,
+        acknowledgedIrreversible: params.acknowledgedIrreversible,
+        ...(params.reauthMethod ? { reauthMethod: params.reauthMethod } : {}),
+        ...(params.currentPassword ? { currentPassword: params.currentPassword } : {}),
+      }),
+    });
+
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      code?: string;
+      error?: string;
+      message?: string;
+      deletedAt?: string;
+      retryAfterSeconds?: number;
+    };
+
+    if (!res.ok || !json?.ok) {
+      return {
+        ok: false,
+        code: json?.code || `HTTP_${res.status}`,
+        error:
+          json?.error ||
+          json?.message ||
+          `Account deletion request failed (${res.status}).`,
+        retryAfterSeconds: json?.retryAfterSeconds,
+      };
+    }
+
+    return {
+      ok: true,
+      code: json.code || "ACCOUNT_DELETED",
+      deletedAt: json.deletedAt,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      code: "NETWORK_ERROR",
+      error: err?.message || "Unable to reach the account deletion service.",
+    };
+  }
+}
+
 

@@ -65,6 +65,8 @@ interface SimulatedUserRow {
   ocr_used: number;
   ai_requests_used: number;
   usage_reset_date: string;
+  community_daily_used?: number;
+  community_monthly_used?: number;
 }
 
 interface UsageLogEntry {
@@ -74,6 +76,11 @@ interface UsageLogEntry {
   consumed_amount: number;
   refunded: boolean;
   effective_entitlement: string;
+  free_community_mode?: boolean;
+  community_utc_day?: string;
+  community_utc_month?: string;
+  global_utc_day?: string;
+  global_utc_month?: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -119,16 +126,34 @@ async function runVerification() {
     ALLOWED_ORIGIN,
   };
 
-  // Stateful mock backing Supabase Auth + Migration 012 SQL RPCs + Gemini API
+  // Stateful mock backing Supabase Auth + Migration 012/014 SQL RPCs + Gemini API
   let nowSec = Math.floor(Date.now() / 1000);
   let users = new Map<string, SimulatedUserRow>();
   let tokenToUserId = new Map<string, string>();
   let usageLogs = new Map<string, UsageLogEntry>();
+  let communityDailyBuckets = new Map<string, number>();
+  let communityMonthlyBuckets = new Map<string, number>();
+  let globalDailyBuckets = new Map<string, number>();
+  let globalMonthlyBuckets = new Map<string, number>();
   let rpcCallsCount = 0;
   let refundCallsCount = 0;
   let geminiCallsCount = 0;
   let geminiMode: "success" | "fail_503" | "timeout_504" | "slow_success" = "success";
   let geminiDelayMs = 0;
+  let mockFreeCommunityMode = false;
+  let mockCommunityDailyLimit: number | null = 1;
+  let mockCommunityMonthlyLimit: number | null = 30;
+  let mockGlobalDailyLimit: number | null = 100;
+  let mockGlobalMonthlyLimit: number | null = 2000;
+  let mockUtcDayOverride: string | null = null;
+  let mockUtcMonthOverride: string | null = null;
+  let mockOcrEmergencyStop = false;
+  let mockOcrConfigUnavailable = false;
+
+  const getActiveUtcDay = () =>
+    mockUtcDayOverride || new Date().toISOString().slice(0, 10);
+  const getActiveUtcMonth = () =>
+    mockUtcMonthOverride || new Date().toISOString().slice(0, 7);
 
   const resetMockDb = () => {
     resetWorkerState();
@@ -136,15 +161,36 @@ async function runVerification() {
     users = new Map();
     tokenToUserId = new Map();
     usageLogs = new Map();
+    communityDailyBuckets = new Map();
+    communityMonthlyBuckets = new Map();
+    globalDailyBuckets = new Map();
+    globalMonthlyBuckets = new Map();
     rpcCallsCount = 0;
     refundCallsCount = 0;
     geminiCallsCount = 0;
     geminiMode = "success";
     geminiDelayMs = 0;
+    mockFreeCommunityMode = false;
+    mockCommunityDailyLimit = 1;
+    mockCommunityMonthlyLimit = 30;
+    mockGlobalDailyLimit = 100;
+    mockGlobalMonthlyLimit = 2000;
+    mockUtcDayOverride = null;
+    mockUtcMonthOverride = null;
+    mockOcrEmergencyStop = false;
+    mockOcrConfigUnavailable = false;
   };
 
   const registerUser = (user: SimulatedUserRow): string => {
     users.set(user.id, { ...user });
+    const day = getActiveUtcDay();
+    const month = getActiveUtcMonth();
+    if (typeof user.community_daily_used === "number") {
+      communityDailyBuckets.set(`${user.id}:${day}`, user.community_daily_used);
+    }
+    if (typeof user.community_monthly_used === "number") {
+      communityMonthlyBuckets.set(`${user.id}:${month}`, user.community_monthly_used);
+    }
     const jwt = makeJwt({
       sub: user.id,
       email: user.email,
@@ -250,6 +296,271 @@ async function runVerification() {
         );
       }
 
+      const utcDay = getActiveUtcDay();
+      const utcMonth = getActiveUtcMonth();
+      const curDailyUsed = communityDailyBuckets.get(`${uid}:${utcDay}`) || 0;
+      const curMonthlyUsed = communityMonthlyBuckets.get(`${uid}:${utcMonth}`) || 0;
+      const curGlobalDailyUsed = globalDailyBuckets.get(utcDay) || 0;
+      const curGlobalMonthlyUsed = globalMonthlyBuckets.get(utcMonth) || 0;
+      const effEnt = isAdmin ? "ADMIN_UNRESTRICTED" : effPlan;
+
+      // Fail-closed config & emergency stop guards apply even to ADMIN_UNRESTRICTED
+      if (mockOcrConfigUnavailable) {
+        return new Response(
+          JSON.stringify({
+            allowed: false,
+            consumed: false,
+            reason: "ocr_config_unavailable",
+            free_community_mode: false,
+            ocr_emergency_stop: true,
+            effective_entitlement: effEnt,
+            is_admin_unrestricted: isAdmin,
+            used: curMonthlyUsed,
+            limit: 0,
+            remaining: 0,
+            daily_used: curDailyUsed,
+            daily_limit: 0,
+            daily_remaining: 0,
+            monthly_used: curMonthlyUsed,
+            monthly_limit: 0,
+            monthly_remaining: 0,
+            usage_stats: {
+              user_id: uid,
+              ocr_used: user.ocr_used,
+              ai_requests_used: user.ai_requests_used,
+              usage_reset_date: user.usage_reset_date,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (mockOcrEmergencyStop) {
+        return new Response(
+          JSON.stringify({
+            allowed: false,
+            consumed: false,
+            reason: "ocr_emergency_stop",
+            free_community_mode: mockFreeCommunityMode,
+            ocr_emergency_stop: true,
+            effective_entitlement: effEnt,
+            is_admin_unrestricted: isAdmin,
+            used: mockFreeCommunityMode ? curMonthlyUsed : user.ocr_used,
+            limit: 0,
+            remaining: 0,
+            daily_used: curDailyUsed,
+            daily_limit: 0,
+            daily_remaining: 0,
+            monthly_used: curMonthlyUsed,
+            monthly_limit: 0,
+            monthly_remaining: 0,
+            usage_stats: {
+              user_id: uid,
+              ocr_used: user.ocr_used,
+              ai_requests_used: user.ai_requests_used,
+              usage_reset_date: user.usage_reset_date,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (mockFreeCommunityMode) {
+        const dLim = mockCommunityDailyLimit ?? 0;
+        const mLim = mockCommunityMonthlyLimit ?? 0;
+        const gdLim = mockGlobalDailyLimit ?? 0;
+        const gmLim = mockGlobalMonthlyLimit ?? 0;
+
+        if (dLim <= 0 || mLim <= 0 || gdLim <= 0 || gmLim <= 0) {
+          return new Response(
+            JSON.stringify({
+              allowed: false,
+              consumed: false,
+              reason: "ocr_config_unavailable",
+              free_community_mode: true,
+              effective_entitlement: effEnt,
+              is_admin_unrestricted: isAdmin,
+              used: curMonthlyUsed,
+              limit: 0,
+              remaining: 0,
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+
+        // Global caps apply to EVERYONE including ADMIN_UNRESTRICTED
+        if (curGlobalDailyUsed >= gdLim) {
+          return new Response(
+            JSON.stringify({
+              allowed: false,
+              consumed: false,
+              reason: "global_daily_limit_reached",
+              free_community_mode: true,
+              effective_entitlement: effEnt,
+              is_admin_unrestricted: isAdmin,
+              used: curMonthlyUsed,
+              limit: isAdmin ? null : mLim,
+              remaining: isAdmin ? null : Math.max(0, mLim - curMonthlyUsed),
+              daily_used: curDailyUsed,
+              daily_limit: isAdmin ? null : dLim,
+              daily_remaining: isAdmin ? null : Math.max(0, dLim - curDailyUsed),
+              monthly_used: curMonthlyUsed,
+              monthly_limit: isAdmin ? null : mLim,
+              monthly_remaining: isAdmin ? null : Math.max(0, mLim - curMonthlyUsed),
+              usage_stats: {
+                user_id: uid,
+                ocr_used: user.ocr_used,
+                ai_requests_used: user.ai_requests_used,
+                usage_reset_date: user.usage_reset_date,
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+
+        if (curGlobalMonthlyUsed >= gmLim) {
+          return new Response(
+            JSON.stringify({
+              allowed: false,
+              consumed: false,
+              reason: "global_monthly_limit_reached",
+              free_community_mode: true,
+              effective_entitlement: effEnt,
+              is_admin_unrestricted: isAdmin,
+              used: curMonthlyUsed,
+              limit: isAdmin ? null : mLim,
+              remaining: isAdmin ? null : Math.max(0, mLim - curMonthlyUsed),
+              daily_used: curDailyUsed,
+              daily_limit: isAdmin ? null : dLim,
+              daily_remaining: isAdmin ? null : Math.max(0, dLim - curDailyUsed),
+              monthly_used: curMonthlyUsed,
+              monthly_limit: isAdmin ? null : mLim,
+              monthly_remaining: isAdmin ? null : Math.max(0, mLim - curMonthlyUsed),
+              usage_stats: {
+                user_id: uid,
+                ocr_used: user.ocr_used,
+                ai_requests_used: user.ai_requests_used,
+                usage_reset_date: user.usage_reset_date,
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+
+        if (!isAdmin && curDailyUsed >= dLim) {
+          return new Response(
+            JSON.stringify({
+              allowed: false,
+              consumed: false,
+              reason: "daily_limit_reached",
+              free_community_mode: true,
+              effective_entitlement: effEnt,
+              is_admin_unrestricted: false,
+              used: curDailyUsed,
+              limit: dLim,
+              remaining: 0,
+              daily_used: curDailyUsed,
+              daily_limit: dLim,
+              daily_remaining: 0,
+              monthly_used: curMonthlyUsed,
+              monthly_limit: mLim,
+              monthly_remaining: Math.max(0, mLim - curMonthlyUsed),
+              usage_stats: {
+                user_id: uid,
+                ocr_used: user.ocr_used,
+                ai_requests_used: user.ai_requests_used,
+                usage_reset_date: user.usage_reset_date,
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+
+        if (!isAdmin && curMonthlyUsed >= mLim) {
+          return new Response(
+            JSON.stringify({
+              allowed: false,
+              consumed: false,
+              reason: "monthly_limit_reached",
+              free_community_mode: true,
+              effective_entitlement: effEnt,
+              is_admin_unrestricted: false,
+              used: curMonthlyUsed,
+              limit: mLim,
+              remaining: 0,
+              daily_used: curDailyUsed,
+              daily_limit: dLim,
+              daily_remaining: Math.max(0, dLim - curDailyUsed),
+              monthly_used: curMonthlyUsed,
+              monthly_limit: mLim,
+              monthly_remaining: 0,
+              usage_stats: {
+                user_id: uid,
+                ocr_used: user.ocr_used,
+                ai_requests_used: user.ai_requests_used,
+                usage_reset_date: user.usage_reset_date,
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+
+        // Atomic Community increment (does NOT touch commercial user.ocr_used)
+        const nextDaily = curDailyUsed + 1;
+        const nextMonthly = curMonthlyUsed + 1;
+        communityDailyBuckets.set(`${uid}:${utcDay}`, nextDaily);
+        communityMonthlyBuckets.set(`${uid}:${utcMonth}`, nextMonthly);
+        globalDailyBuckets.set(utcDay, curGlobalDailyUsed + 1);
+        globalMonthlyBuckets.set(utcMonth, curGlobalMonthlyUsed + 1);
+
+        usageLogs.set(logKey, {
+          user_id: uid,
+          feature_name: "OCR_SCAN",
+          request_id: reqId,
+          consumed_amount: 1,
+          refunded: false,
+          effective_entitlement: effEnt,
+          free_community_mode: true,
+          community_utc_day: utcDay,
+          community_utc_month: utcMonth,
+          global_utc_day: utcDay,
+          global_utc_month: utcMonth,
+          metadata:
+            body.p_metadata && typeof body.p_metadata === "object"
+              ? { ...(body.p_metadata as Record<string, unknown>) }
+              : {},
+        });
+
+        return new Response(
+          JSON.stringify({
+            allowed: true,
+            consumed: true,
+            idempotent_replay: false,
+            free_community_mode: true,
+            effective_entitlement: effEnt,
+            is_admin_unrestricted: isAdmin,
+            used: nextMonthly,
+            limit: isAdmin ? null : mLim,
+            remaining: isAdmin
+              ? null
+              : Math.min(Math.max(0, dLim - nextDaily), Math.max(0, mLim - nextMonthly)),
+            daily_used: nextDaily,
+            daily_limit: isAdmin ? null : dLim,
+            daily_remaining: isAdmin ? null : Math.max(0, dLim - nextDaily),
+            monthly_used: nextMonthly,
+            monthly_limit: isAdmin ? null : mLim,
+            monthly_remaining: isAdmin ? null : Math.max(0, mLim - nextMonthly),
+            usage_stats: {
+              user_id: uid,
+              ocr_used: user.ocr_used,
+              ai_requests_used: user.ai_requests_used,
+              usage_reset_date: user.usage_reset_date,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
       if (!isAdmin && (effPlan === "BASIC" || (limit ?? 0) <= 0)) {
         return new Response(
           JSON.stringify({
@@ -294,9 +605,8 @@ async function runVerification() {
         );
       }
 
-      // Atomic increment
+      // Commercial atomic increment
       user.ocr_used += 1;
-      const effEnt = isAdmin ? "ADMIN_UNRESTRICTED" : effPlan;
       usageLogs.set(logKey, {
         user_id: uid,
         feature_name: "OCR_SCAN",
@@ -304,6 +614,7 @@ async function runVerification() {
         consumed_amount: 1,
         refunded: false,
         effective_entitlement: effEnt,
+        free_community_mode: false,
         metadata:
           body.p_metadata && typeof body.p_metadata === "object"
             ? { ...(body.p_metadata as Record<string, unknown>) }
@@ -315,6 +626,7 @@ async function runVerification() {
           allowed: true,
           consumed: true,
           idempotent_replay: false,
+          free_community_mode: false,
           effective_entitlement: effEnt,
           is_admin_unrestricted: isAdmin,
           used: user.ocr_used,
@@ -331,7 +643,7 @@ async function runVerification() {
       );
     }
 
-    // Mock Migration 012 refund_feature_usage RPC
+    // Mock Migration 012/014 refund_feature_usage RPC (restores original day/month buckets cleanly)
     if (url === `${SUPABASE_URL}/rest/v1/rpc/refund_feature_usage`) {
       refundCallsCount += 1;
       const headers = new Headers(init?.headers);
@@ -341,6 +653,7 @@ async function runVerification() {
         return new Response(JSON.stringify({ message: "JWT rejected" }), { status: 401 });
       }
       const user = users.get(uid)!;
+      const isAdmin = user.role === "ADMIN";
       const body = JSON.parse(String(init?.body || "{}"));
       const reqId = String(body.p_request_id || "");
       const log = usageLogs.get(`${uid}:${reqId}`);
@@ -351,6 +664,56 @@ async function runVerification() {
         });
       }
       log.refunded = true;
+      if (log.free_community_mode) {
+        const origDay = log.community_utc_day || getActiveUtcDay();
+        const origMonth = log.community_utc_month || getActiveUtcMonth();
+        const origGDay = log.global_utc_day || origDay;
+        const origGMonth = log.global_utc_month || origMonth;
+
+        communityDailyBuckets.set(
+          `${uid}:${origDay}`,
+          Math.max(0, (communityDailyBuckets.get(`${uid}:${origDay}`) || 0) - 1)
+        );
+        communityMonthlyBuckets.set(
+          `${uid}:${origMonth}`,
+          Math.max(0, (communityMonthlyBuckets.get(`${uid}:${origMonth}`) || 0) - 1)
+        );
+        globalDailyBuckets.set(
+          origGDay,
+          Math.max(0, (globalDailyBuckets.get(origGDay) || 0) - 1)
+        );
+        globalMonthlyBuckets.set(
+          origGMonth,
+          Math.max(0, (globalMonthlyBuckets.get(origGMonth) || 0) - 1)
+        );
+
+        const activeDay = getActiveUtcDay();
+        const activeMonth = getActiveUtcMonth();
+        const curDaily = communityDailyBuckets.get(`${uid}:${activeDay}`) || 0;
+        const curMonthly = communityMonthlyBuckets.get(`${uid}:${activeMonth}`) || 0;
+        const dLim = mockCommunityDailyLimit ?? 0;
+        const mLim = mockCommunityMonthlyLimit ?? 0;
+
+        return new Response(
+          JSON.stringify({
+            refunded: true,
+            daily_used: curDaily,
+            daily_limit: isAdmin ? null : dLim,
+            daily_remaining: isAdmin ? null : Math.max(0, dLim - curDaily),
+            monthly_used: curMonthly,
+            monthly_limit: isAdmin ? null : mLim,
+            monthly_remaining: isAdmin ? null : Math.max(0, mLim - curMonthly),
+            usage_stats: {
+              user_id: uid,
+              ocr_used: user.ocr_used,
+              ai_requests_used: user.ai_requests_used,
+              usage_reset_date: user.usage_reset_date,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
       user.ocr_used = Math.max(0, user.ocr_used - 1);
       return new Response(
         JSON.stringify({
@@ -1439,6 +1802,218 @@ async function runVerification() {
       ),
       false
     );
+  });
+
+  // TEST 20: Phase B FREE_COMMUNITY_MODE Daily (1/day) & Monthly (30/month) + Isolated Counters + Exact-Bucket Refunds
+  await runTest(20, "Phase B Community OCR Daily/Monthly Quotas, Isolated usage_stats & Cross-Boundary Refund", async () => {
+    resetMockDb();
+    mockFreeCommunityMode = true;
+    mockCommunityDailyLimit = 1;
+    mockCommunityMonthlyLimit = 30;
+    mockGlobalDailyLimit = 100;
+    mockGlobalMonthlyLimit = 2000;
+    mockUtcDayOverride = "2026-12-15";
+    mockUtcMonthOverride = "2026-12";
+
+    // Basic user starts with preserved commercial ocr_used = 4
+    const basicTok = registerUser({
+      id: "user-community-basic",
+      email: "comm@example.com",
+      role: "USER",
+      plan: "BASIC",
+      ocr_used: 4,
+      ai_requests_used: 0,
+      usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+      community_daily_used: 0,
+      community_monthly_used: 0,
+    });
+
+    // 1st scan today succeeds & increments ONLY community counters, NEVER usage_stats.ocr_used
+    const scan1 = await worker.fetch(
+      makeOcrReq(validBody("req_comm_day1"), { token: basicTok, ip: "203.0.115.10" }),
+      env
+    );
+    assert.equal(scan1.status, 200);
+    const body1 = (await scan1.json()) as any;
+    assert.equal(body1.usage.free_community_mode, true);
+    assert.equal(body1.usage.daily_used, 1);
+    assert.equal(body1.usage.daily_limit, 1);
+    assert.equal(body1.usage.daily_remaining, 0);
+    assert.equal(body1.usage.monthly_used, 1);
+    assert.equal(body1.usage.monthly_limit, 30);
+    assert.equal(body1.usage.monthly_remaining, 29);
+    assert.equal(body1.usage.usage_stats.ocr_used, 4);
+    assert.equal(geminiCallsCount, 1);
+
+    // 2nd scan same UTC day blocked -> 429 DAILY_LIMIT_REACHED
+    const scan2 = await worker.fetch(
+      makeOcrReq(validBody("req_comm_day2"), { token: basicTok, ip: "203.0.115.10" }),
+      env
+    );
+    assert.equal(scan2.status, 429);
+    const body2 = (await scan2.json()) as any;
+    assert.equal(body2.errorCode, "DAILY_LIMIT_REACHED");
+    assert.equal(body2.errorCategory, "technical_quota");
+    assert.equal(geminiCallsCount, 1);
+
+    // User with daily=0 on new UTC day but monthly=30 blocked -> 429 MONTHLY_LIMIT_REACHED
+    const monthlyMaxTok = registerUser({
+      id: "user-community-monthly-max",
+      email: "comm-month@example.com",
+      role: "USER",
+      plan: "BASIC",
+      ocr_used: 2,
+      ai_requests_used: 0,
+      usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+      community_daily_used: 0,
+      community_monthly_used: 30,
+    });
+    const scanMonthly = await worker.fetch(
+      makeOcrReq(validBody("req_comm_month31"), { token: monthlyMaxTok, ip: "203.0.115.14" }),
+      env
+    );
+    assert.equal(scanMonthly.status, 429);
+    const bodyMonthly = (await scanMonthly.json()) as any;
+    assert.equal(bodyMonthly.errorCode, "MONTHLY_LIMIT_REACHED");
+    assert.equal(bodyMonthly.errorCategory, "technical_quota");
+    assert.equal(geminiCallsCount, 1);
+
+    // Gemini failure in Community Mode refunds original day/month & global buckets cleanly without touching commercial ocr_used
+    const refundTok = registerUser({
+      id: "user-community-refund",
+      email: "comm-refund@example.com",
+      role: "USER",
+      plan: "BASIC",
+      ocr_used: 7,
+      ai_requests_used: 0,
+      usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+      community_daily_used: 0,
+      community_monthly_used: 5,
+    });
+    geminiMode = "fail_503";
+    const failScan = await worker.fetch(
+      makeOcrReq(validBody("req_comm_fail_refund"), { token: refundTok, ip: "203.0.115.15" }),
+      env
+    );
+    assert.equal(failScan.status, 503);
+    const failBody = (await failScan.json()) as any;
+    assert.equal(failBody.refunded, true);
+    assert.equal(failBody.usage.daily_used, 0);
+    assert.equal(failBody.usage.monthly_used, 5);
+    assert.equal(failBody.usage.usage_stats.ocr_used, 7);
+    // Global counters also restored back to 1 (from the 1 successful scan earlier)
+    assert.equal(globalDailyBuckets.get("2026-12-15"), 1);
+    assert.equal(globalMonthlyBuckets.get("2026-12"), 1);
+
+    // Retrying with a new request_id and healthy Gemini now succeeds because daily/monthly were refunded!
+    geminiMode = "success";
+    const retryScan = await worker.fetch(
+      makeOcrReq(validBody("req_comm_retry_ok"), { token: refundTok, ip: "203.0.115.15" }),
+      env
+    );
+    assert.equal(retryScan.status, 200);
+    const retryBody = (await retryScan.json()) as any;
+    assert.equal(retryBody.usage.daily_used, 1);
+    assert.equal(retryBody.usage.monthly_used, 6);
+    assert.equal(retryBody.usage.usage_stats.ocr_used, 7);
+  });
+
+  // TEST 21: Admin Exemptions & Unbypassable Global Daily/Monthly & Emergency Guards
+  await runTest(21, "Phase B Admin Per-User Exemption vs Unbypassable Global & Emergency Guardrails", async () => {
+    resetMockDb();
+    mockFreeCommunityMode = true;
+    mockCommunityDailyLimit = 1;
+    mockCommunityMonthlyLimit = 30;
+    mockGlobalDailyLimit = 100;
+    mockGlobalMonthlyLimit = 2000;
+    mockUtcDayOverride = "2026-12-15";
+    mockUtcMonthOverride = "2026-12";
+
+    const adminTok = registerUser({
+      id: "user-community-admin",
+      email: "admin-comm@example.com",
+      role: "ADMIN",
+      plan: "PREMIUM",
+      ocr_used: 0,
+      ai_requests_used: 0,
+      usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+    });
+    const freshUserTok = registerUser({
+      id: "user-community-fresh",
+      email: "fresh-comm@example.com",
+      role: "USER",
+      plan: "BASIC",
+      ocr_used: 0,
+      ai_requests_used: 0,
+      usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+    });
+
+    // Admin is exempt from per-user 1/day limit (can perform 2 consecutive scans when global allows)
+    const adminScan1 = await worker.fetch(
+      makeOcrReq(validBody("req_admin_1"), { token: adminTok, ip: "203.0.115.11" }),
+      env
+    );
+    const adminScan2 = await worker.fetch(
+      makeOcrReq(validBody("req_admin_2"), { token: adminTok, ip: "203.0.115.11" }),
+      env
+    );
+    assert.equal(adminScan1.status, 200);
+    assert.equal(adminScan2.status, 200);
+    assert.equal(geminiCallsCount, 2);
+
+    // Emergency stop fails closed with 503 OCR_SERVICE_DISABLED even for Admin
+    mockOcrEmergencyStop = true;
+    const stopRes = await worker.fetch(
+      makeOcrReq(validBody("req_comm_stop"), { token: adminTok, ip: "203.0.115.11" }),
+      env
+    );
+    assert.equal(stopRes.status, 503);
+    assert.equal(((await stopRes.json()) as any).errorCode, "OCR_SERVICE_DISABLED");
+
+    // Missing config fails closed with 503 OCR_CONFIG_UNAVAILABLE even for Admin
+    mockOcrEmergencyStop = false;
+    mockOcrConfigUnavailable = true;
+    const cfgRes = await worker.fetch(
+      makeOcrReq(validBody("req_comm_noconfig"), { token: adminTok, ip: "203.0.115.12" }),
+      env
+    );
+    assert.equal(cfgRes.status, 503);
+    assert.equal(((await cfgRes.json()) as any).errorCode, "OCR_CONFIG_UNAVAILABLE");
+
+    // Global daily cap (100) blocks BOTH regular users AND ADMIN_UNRESTRICTED with 429 GLOBAL_DAILY_LIMIT_REACHED
+    mockOcrConfigUnavailable = false;
+    globalDailyBuckets.set("2026-12-15", 100);
+    const globalDailyUserRes = await worker.fetch(
+      makeOcrReq(validBody("req_comm_gd_user"), { token: freshUserTok, ip: "203.0.115.13" }),
+      env
+    );
+    assert.equal(globalDailyUserRes.status, 429);
+    assert.equal(((await globalDailyUserRes.json()) as any).errorCode, "GLOBAL_DAILY_LIMIT_REACHED");
+
+    const globalDailyAdminRes = await worker.fetch(
+      makeOcrReq(validBody("req_comm_gd_admin"), { token: adminTok, ip: "203.0.115.11" }),
+      env
+    );
+    assert.equal(globalDailyAdminRes.status, 429);
+    assert.equal(((await globalDailyAdminRes.json()) as any).errorCode, "GLOBAL_DAILY_LIMIT_REACHED");
+
+    // Global monthly cap (2000) blocks BOTH regular users AND ADMIN_UNRESTRICTED with 429 GLOBAL_MONTHLY_LIMIT_REACHED
+    globalDailyBuckets.set("2026-12-15", 0);
+    globalMonthlyBuckets.set("2026-12", 2000);
+    const globalMonthlyUserRes = await worker.fetch(
+      makeOcrReq(validBody("req_comm_gm_user"), { token: freshUserTok, ip: "203.0.115.16" }),
+      env
+    );
+    assert.equal(globalMonthlyUserRes.status, 429);
+    assert.equal(((await globalMonthlyUserRes.json()) as any).errorCode, "GLOBAL_MONTHLY_LIMIT_REACHED");
+
+    const globalMonthlyAdminRes = await worker.fetch(
+      makeOcrReq(validBody("req_comm_gm_admin"), { token: adminTok, ip: "203.0.115.11" }),
+      env
+    );
+    assert.equal(globalMonthlyAdminRes.status, 429);
+    assert.equal(((await globalMonthlyAdminRes.json()) as any).errorCode, "GLOBAL_MONTHLY_LIMIT_REACHED");
+    assert.equal(geminiCallsCount, 2);
   });
 
   globalThis.fetch = originalFetch;

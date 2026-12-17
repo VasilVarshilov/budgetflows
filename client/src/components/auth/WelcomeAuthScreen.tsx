@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   Cloud,
+  FileText,
   Info,
   Coffee,
   Loader2,
@@ -9,13 +10,17 @@ import {
   RefreshCw,
   ScanLine,
   Share2,
+  Shield,
   Sparkles,
   TrendingUp,
   User,
   UserPlus,
 } from "lucide-react";
+import type { LegalDocKind } from "@/components/legal/legalTypes";
 import { useI18n } from "@/i18n";
 import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
+import { getSupabaseClientAsync } from "@/utils/supabaseClient";
+import { loadAppRuntimeConfig } from "@/utils/supabaseProfileService";
 import {
   APP_NAME,
   BrandHeaderLockup,
@@ -49,6 +54,7 @@ const GoogleLogoIcon: React.FC<{ className?: string }> = ({ className = "w-5 h-5
 interface WelcomeAuthScreenProps {
   onOpenAbout: () => void;
   onOpenSupport: () => void;
+  onOpenLegal: (doc: LegalDocKind) => void;
   onShare: () => void;
   shareCopied: boolean;
 }
@@ -56,6 +62,7 @@ interface WelcomeAuthScreenProps {
 export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
   onOpenAbout,
   onOpenSupport,
+  onOpenLegal,
   onShare,
   shareCopied,
 }) => {
@@ -65,7 +72,28 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [isFreeCommunityMode, setIsFreeCommunityMode] = useState<boolean>(true);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isConfigured) return;
+    let active = true;
+    (async () => {
+      try {
+        const client = await getSupabaseClientAsync();
+        if (!client || !active) return;
+        const { config } = await loadAppRuntimeConfig(client);
+        if (active && config.runtimeConfigAvailable) {
+          setIsFreeCommunityMode(config.freeCommunityMode);
+        }
+      } catch {
+        // Keep safe default Community Edition badge until config explicitly indicates commercial mode
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isConfigured]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -230,10 +258,17 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
               </div>
             </div>
 
-            <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/80 text-amber-800 dark:text-amber-200 text-xs font-extrabold">
-              <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-              <span>{t("auth.welcomeTrialBadge")}</span>
-            </div>
+            {isFreeCommunityMode ? (
+              <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/80 text-emerald-800 dark:text-emerald-200 text-xs font-extrabold">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>{t("auth.welcomeCommunityBadge")}</span>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/80 text-amber-800 dark:text-amber-200 text-xs font-extrabold">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>{t("auth.welcomeTrialBadge")}</span>
+              </div>
+            )}
           </div>
 
           {/* Included Features List */}
@@ -323,6 +358,26 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                 <span>{t("auth.loginBtn")}</span>
               </button>
             </div>
+
+            <p className="text-[11px] leading-relaxed text-center text-slate-500 dark:text-slate-400 pt-1">
+              {t("legal.welcomeNotice")}{" "}
+              <button
+                type="button"
+                onClick={() => onOpenLegal("terms")}
+                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+              >
+                {t("legal.termsOfService")}
+              </button>{" "}
+              &{" "}
+              <button
+                type="button"
+                onClick={() => onOpenLegal("privacy")}
+                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+              >
+                {t("legal.privacyPolicy")}
+              </button>
+              .
+            </p>
           </div>
         </div>
       </main>
@@ -361,6 +416,22 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
             >
               <Share2 className="w-3.5 h-3.5 shrink-0" />
               <span>{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal("privacy")}
+              className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Shield className="w-3.5 h-3.5 shrink-0" />
+              <span>{t("legal.privacyPolicy")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenLegal("terms")}
+              className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" />
+              <span>{t("legal.termsOfService")}</span>
             </button>
           </div>
         </div>

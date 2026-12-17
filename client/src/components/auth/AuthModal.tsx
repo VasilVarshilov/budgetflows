@@ -13,6 +13,13 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/i18n";
 import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
+import { CURRENT_TERMS_VERSION, type LegalDocKind } from "@/components/legal/legalTypes";
+
+function openLegalDocument(doc: LegalDocKind) {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("budgetflows:open-legal", { detail: { doc } }));
+  }
+}
 
 const GoogleLogoIcon: React.FC<{ className?: string }> = ({ className = "w-5 h-5" }) => (
   <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
@@ -60,6 +67,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [googleSubmitting, setGoogleSubmitting] = useState(false);
@@ -68,12 +76,16 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
 
   useEffect(() => {
     setMode(initialMode);
+    setTermsAccepted(false);
     setErrorMessage(null);
     setInfoMessage(null);
   }, [initialMode]);
 
   const switchMode = (nextMode: "login" | "register" | "forgot") => {
     setMode(nextMode);
+    if (nextMode === "register") {
+      setTermsAccepted(false);
+    }
     setErrorMessage(null);
     setInfoMessage(null);
   };
@@ -128,6 +140,11 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
       return;
     }
 
+    if (mode === "register" && !termsAccepted) {
+      setErrorMessage(t("auth.termsConsentRequired"));
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (mode === "register") {
@@ -135,6 +152,8 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
           displayName: displayName.trim(),
           email: trimmedEmail,
           password,
+          termsAccepted,
+          termsVersion: CURRENT_TERMS_VERSION,
         });
         if (!res.success) {
           setErrorMessage(res.error || t("auth.genericError"));
@@ -364,6 +383,49 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
               </button>
             </div>
           </div>
+        )}
+
+        {mode === "register" && (
+          <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={termsAccepted}
+              onChange={(e) => {
+                setTermsAccepted(e.target.checked);
+                if (e.target.checked && errorMessage === t("auth.termsConsentRequired")) {
+                  setErrorMessage(null);
+                }
+              }}
+              className="mt-0.5 w-4 h-4 rounded border-slate-300 dark:border-slate-600 text-indigo-600 focus:ring-indigo-500 shrink-0 cursor-pointer"
+            />
+            <span className="leading-relaxed">
+              {t("auth.termsConsentPrefix")}{" "}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openLegalDocument("terms");
+                }}
+                className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+              >
+                {t("legal.termsOfService")}
+              </button>{" "}
+              {t("auth.termsAndPrivacyMiddle")}{" "}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  openLegalDocument("privacy");
+                }}
+                className="font-bold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+              >
+                {t("legal.privacyPolicy")}
+              </button>
+              .
+            </span>
+          </label>
         )}
 
         <button

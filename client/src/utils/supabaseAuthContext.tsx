@@ -20,6 +20,9 @@ import {
   syncSupabaseSubscriptionSnapshot,
 } from "./subscriptionStorage";
 import type {
+  AccountDeletionStatus,
+  AppRuntimeConfig,
+  CommunityOcrUsageSnapshot,
   EffectivePlanState,
   FeatureUsageName,
   SupabaseProfileRow,
@@ -31,6 +34,7 @@ import {
   getSupabaseAuthRedirectUrl,
   getSupabaseClientAsync,
   isSupabaseConfigured,
+  loadSupabaseConfigAsync,
 } from "./supabaseClient";
 import {
   activateTrialForUser,
@@ -38,24 +42,38 @@ import {
   DEFAULT_SUPABASE_LIMITS,
   ensureProfileAndTrialOutcome,
   ensureUsageStatsOutcome,
+  invokeDeleteAccountEdgeFunction,
+  loadAppRuntimeConfig,
+  loadCommunityOcrUsageSnapshot,
+  loadCurrentUserDeletionStatus,
   loadSubscriptionLimits,
   loadUserUpgradeRequests,
   logFeatureUsageToSupabase,
   normalizeSubscriptionLimitsRows,
+  recordCurrentUserTermsAcceptance,
   refundFeatureUsageToSupabase,
   submitUpgradeRequest,
 } from "./supabaseProfileService";
+import {
+  clearSupabaseCacheMetadata,
+  clearUserStorage,
+  purgeLegacySharedKeys,
+} from "./userStorage";
+import { CURRENT_TERMS_VERSION } from "@/components/legal/legalTypes";
 
 export const FEATURE_USAGE_EVENT = "budgetflows:feature-usage";
 export const SUPABASE_USAGE_UPDATED_EVENT = "budgetflows:supabase-usage-updated";
 const PENDING_DISPLAY_NAME_KEY = "budgetflows_pending_signup_display_name";
+export const POST_REAUTH_TAB_KEY = "budgetflows_post_reauth_tab";
 
 export type SupabaseAuthMethod = "google" | "email" | "guest";
 
-export function resolveSupabaseAuthMethod(
+export function resolveUserIdentityCapabilities(
   user: Pick<User, "app_metadata" | "identities" | "email"> | null | undefined
-): SupabaseAuthMethod {
-  if (!user) return "guest";
+): { hasGoogleIdentity: boolean; hasEmailIdentity: boolean } {
+  if (!user) {
+    return { hasGoogleIdentity: false, hasEmailIdentity: false };
+  }
   const provider =
     typeof user.app_metadata?.provider === "string"
       ? user.app_metadata.provider.toLowerCase()
@@ -63,11 +81,30 @@ export function resolveSupabaseAuthMethod(
   const providers = Array.isArray(user.app_metadata?.providers)
     ? user.app_metadata.providers.map((p) => String(p).toLowerCase())
     : [];
-  const hasGoogleIdentity = Array.isArray(user.identities)
-    ? user.identities.some((id) => String(id?.provider || "").toLowerCase() === "google")
-    : false;
+  const identityProviders = Array.isArray(user.identities)
+    ? user.identities.map((id) => String(id?.provider || "").toLowerCase())
+    : [];
 
-  if (provider === "google" || providers.includes("google") || hasGoogleIdentity) {
+  const hasGoogleIdentity =
+    provider === "google" ||
+    providers.includes("google") ||
+    identityProviders.includes("google");
+
+  const hasEmailIdentity =
+    provider === "email" ||
+    providers.includes("email") ||
+    identityProviders.includes("email") ||
+    !hasGoogleIdentity;
+
+  return { hasGoogleIdentity, hasEmailIdentity };
+}
+
+export function resolveSupabaseAuthMethod(
+  user: Pick<User, "app_metadata" | "identities" | "email"> | null | undefined
+): SupabaseAuthMethod {
+  if (!user) return "guest";
+  const { hasGoogleIdentity } = resolveUserIdentityCapabilities(user);
+  if (hasGoogleIdentity) {
     return "google";
   }
   return "email";
@@ -99,6 +136,10 @@ interface SupabaseAuthContextValue {
   session: Session | null;
   user: User | null;
   authMethod: SupabaseAuthMethod;
+  hasGoogleIdentity: boolean;
+  hasEmailIdentity: boolean;
+  deletionStatus: AccountDeletionStatus;
+  isDeletionLocked: boolean;
   googleEmail: string | null;
   providerToken: string | null;
   profile: SupabaseProfileRow | null;
@@ -111,19 +152,33 @@ interface SupabaseAuthContextValue {
   startPlanSimulation: (plan: UserPlan) => void;
   exitPlanSimulation: () => void;
   usageStats: SupabaseUsageStatsRow | null;
+  communityOcrUsage: CommunityOcrUsageSnapshot | null;
   limitsMap: Record<UserPlan, SupabaseSubscriptionLimitRow>;
+  runtimeConfig: AppRuntimeConfig;
+  runtimeConfigError: string | null;
+  freeCommunityMode: boolean;
   effectivePlanState: EffectivePlanState;
   upgradeRequests: SupabaseUpgradeRequestRow[];
   registerWithEmail: (params: {
     displayName: string;
     email: string;
     password: string;
+    termsAccepted: boolean;
+    termsVersion?: string;
   }) => Promise<AuthActionResult>;
   loginWithEmail: (params: {
     email: string;
     password: string;
   }) => Promise<AuthActionResult>;
-  loginWithGoogle: () => Promise<AuthActionResult>;
+  loginWithGoogle: (options?: { forceReauth?: boolean }) => Promise<AuthActionResult>;
+  reauthenticateWithGoogle: () => Promise<AuthActionResult>;
+  recordTermsAcceptance: (version?: string) => Promise<AuthActionResult>;
+  deleteUserAccount: (params: {
+    confirmationText: string;
+    acknowledgedIrreversible: boolean;
+    currentPassword?: string;
+    reauthMethod?: "google" | "password";
+  }) => Promise<{ success: boolean; code?: string; error?: string; retryAfterSeconds?: number }>;
   logoutSupabase: () => Promise<void>;
   sendForgotPasswordEmail: (email: string) => Promise<AuthActionResult>;
   updateRecoveredPassword: (newPassword: string) => Promise<AuthActionResult>;
@@ -152,12 +207,24 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [user, setUser] = useState<User | null>(null);
   const [providerToken, setProviderToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<SupabaseProfileRow | null>(null);
+  const [deletionStatus, setDeletionStatus] = useState<AccountDeletionStatus>("ACTIVE");
   const [simulatedPlan, setSimulatedPlan] = useState<UserPlan | null>(null);
   const [accountMirrorTick, setAccountMirrorTick] = useState<number>(0);
   const [usageStats, setUsageStats] = useState<SupabaseUsageStatsRow | null>(null);
+  const [communityOcrUsage, setCommunityOcrUsage] =
+    useState<CommunityOcrUsageSnapshot | null>(null);
   const [limitsMap, setLimitsMap] = useState<
     Record<UserPlan, SupabaseSubscriptionLimitRow>
   >(() => normalizeSubscriptionLimitsRows(null));
+  const [runtimeConfig, setRuntimeConfig] = useState<AppRuntimeConfig>({
+    freeCommunityMode: false,
+    communityOcrDailyLimit: null,
+    communityOcrMonthlyLimit: null,
+    ocrEmergencyStop: false,
+    runtimeConfigAvailable: false,
+    updatedAt: null,
+  });
+  const [runtimeConfigError, setRuntimeConfigError] = useState<string | null>(null);
   const [upgradeRequests, setUpgradeRequests] = useState<SupabaseUpgradeRequestRow[]>([]);
 
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
@@ -167,6 +234,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isPasswordRecoveryOpen, setIsPasswordRecoveryOpen] = useState(false);
 
   const clientRef = useRef<SupabaseClient | null>(null);
+  const sessionRef = useRef<Session | null>(null);
   const userRef = useRef<User | null>(null);
   const usageStatsRef = useRef<SupabaseUsageStatsRow | null>(null);
   const hydrationInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
@@ -174,6 +242,10 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const pendingSyncSourceRef = useRef<
     "hydration" | "usage_mutation" | "admin_reset" | "trial_start"
   >("hydration");
+
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
 
   useEffect(() => {
     usageStatsRef.current = usageStats;
@@ -189,15 +261,31 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       if (!activeUser) {
         setProfile(null);
         setProfileError(null);
+        setDeletionStatus("ACTIVE");
         setSimulatedPlan(null);
         setUsageStats(null);
+        setCommunityOcrUsage(null);
         setUpgradeRequests([]);
         clearAuthenticatedEntitlementSession();
         try {
-          const loadedLimits = await loadSubscriptionLimits(activeClient);
+          const [loadedLimits, loadedRuntime] = await Promise.all([
+            loadSubscriptionLimits(activeClient),
+            loadAppRuntimeConfig(activeClient),
+          ]);
           setLimitsMap(loadedLimits);
+          setRuntimeConfig(loadedRuntime.config);
+          setRuntimeConfigError(loadedRuntime.error);
         } catch {
           setLimitsMap(normalizeSubscriptionLimitsRows(null));
+          setRuntimeConfig({
+            freeCommunityMode: false,
+            communityOcrDailyLimit: null,
+            communityOcrMonthlyLimit: null,
+            ocrEmergencyStop: true,
+            runtimeConfigAvailable: false,
+            updatedAt: null,
+          });
+          setRuntimeConfigError("Unable to load runtime configuration.");
         }
         return;
       }
@@ -212,15 +300,18 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         setProfileError(null);
         try {
           let pendingName = preferredDisplayName;
-          if (!pendingName && typeof window !== "undefined") {
+          if (typeof window !== "undefined") {
             try {
-              pendingName = window.sessionStorage?.getItem(PENDING_DISPLAY_NAME_KEY) || undefined;
+              if (!pendingName) {
+                pendingName =
+                  window.sessionStorage?.getItem(PENDING_DISPLAY_NAME_KEY) || undefined;
+              }
             } catch {
               // ignore
             }
           }
 
-          const [profileOutcome, loadedLimits, loadedRequests] = await Promise.all([
+          const [profileOutcome, loadedLimits, loadedRequests, loadedRuntime] = await Promise.all([
             ensureProfileAndTrialOutcome(
               activeClient,
               activeUser,
@@ -230,18 +321,39 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
             ),
             loadSubscriptionLimits(activeClient),
             loadUserUpgradeRequests(activeClient, activeUser.id),
+            loadAppRuntimeConfig(activeClient),
           ]);
 
-          const statsOutcome = await ensureUsageStatsOutcome(
-            activeClient,
-            activeUser.id,
-            new Date(),
-            { profile: profileOutcome.profile }
-          );
+          if (profileOutcome.deletionLocked) {
+            if (userRef.current?.id !== activeUser.id) return;
+            setDeletionStatus(profileOutcome.deletionStatus || "DELETION_PENDING");
+            setProfile(null);
+            setProfileError(profileOutcome.error);
+            setUsageStats(null);
+            setCommunityOcrUsage(null);
+            setLimitsMap(loadedLimits);
+            setRuntimeConfig(loadedRuntime.config);
+            setRuntimeConfigError(loadedRuntime.error);
+            setUpgradeRequests([]);
+            clearAuthenticatedEntitlementSession();
+            return;
+          }
 
-          if (pendingName && typeof window !== "undefined") {
+          const [statsOutcome, communityOcrOutcome] = await Promise.all([
+            ensureUsageStatsOutcome(
+              activeClient,
+              activeUser.id,
+              new Date(),
+              { profile: profileOutcome.profile }
+            ),
+            loadCommunityOcrUsageSnapshot(activeClient),
+          ]);
+
+          if (typeof window !== "undefined") {
             try {
-              window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
+              if (pendingName) {
+                window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
+              }
             } catch {
               // ignore
             }
@@ -256,6 +368,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
             (!statsOutcome.stats && !hasPriorStatsForSameUser ? statsOutcome.error : null);
 
           pendingSyncSourceRef.current = "hydration";
+          setDeletionStatus("ACTIVE");
           setProfile(profileOutcome.profile);
           setProfileError(effectiveError);
           if (statsOutcome.stats) {
@@ -263,7 +376,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           } else if (!hasPriorStatsForSameUser) {
             setUsageStats(null);
           }
+          if (communityOcrOutcome.snapshot) {
+            setCommunityOcrUsage(communityOcrOutcome.snapshot);
+          }
           setLimitsMap(loadedLimits);
+          setRuntimeConfig(loadedRuntime.config);
+          setRuntimeConfigError(loadedRuntime.error);
           setUpgradeRequests(loadedRequests);
         } finally {
           hydrationInFlightRef.current.delete(activeUser.id);
@@ -413,7 +531,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         data: { session: freshSession },
       } = await activeClient.auth.getSession();
       const freshUser = freshSession?.user ?? null;
-      if (freshUser && freshUser.id !== userRef.current?.id) {
+      const shouldHydrate =
+        Boolean(freshUser) &&
+        (freshUser!.id !== userRef.current?.id ||
+          freshSession?.access_token !== sessionRef.current?.access_token);
+      if (freshUser && shouldHydrate) {
+        sessionRef.current = freshSession;
         userRef.current = freshUser;
         setSession(freshSession);
         setUser(freshUser);
@@ -430,6 +553,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           freshSession?.access_token
         );
       } else if (freshSession?.provider_token && resolveSupabaseAuthMethod(freshUser) === "google") {
+        sessionRef.current = freshSession;
+        setSession(freshSession);
         setProviderToken(freshSession.provider_token);
       }
     };
@@ -508,7 +633,32 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           result.requestId || rawReqId,
           featureName === "OCR_SCAN" ? "ocr" : "ai"
         );
-        if (result.updatedStats && userRef.current?.id === targetUid) {
+        if (
+          userRef.current?.id === targetUid &&
+          result.freeCommunityMode &&
+          featureName === "OCR_SCAN" &&
+          (result.dailyUsed !== undefined || result.monthlyUsed !== undefined)
+        ) {
+          const nowDate = new Date();
+          pendingSyncSourceRef.current = "usage_mutation";
+          setCommunityOcrUsage((prev) => ({
+            freeCommunityMode: true,
+            dailyUsed: result.dailyUsed ?? prev?.dailyUsed ?? 0,
+            dailyLimit: result.dailyLimit ?? prev?.dailyLimit ?? null,
+            dailyRemaining: result.dailyRemaining ?? prev?.dailyRemaining ?? null,
+            monthlyUsed: result.monthlyUsed ?? prev?.monthlyUsed ?? 0,
+            monthlyLimit: result.monthlyLimit ?? prev?.monthlyLimit ?? null,
+            monthlyRemaining: result.monthlyRemaining ?? prev?.monthlyRemaining ?? null,
+            utcDayKey: prev?.utcDayKey || nowDate.toISOString().slice(0, 10),
+            utcMonthKey: prev?.utcMonthKey || nowDate.toISOString().slice(0, 7),
+          }));
+          window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+        }
+        if (
+          result.updatedStats &&
+          userRef.current?.id === targetUid &&
+          !(featureName === "OCR_SCAN" && result.freeCommunityMode)
+        ) {
           const nextStats = result.updatedStats;
           const isOcr = featureName === "OCR_SCAN";
           pendingSyncSourceRef.current = "usage_mutation";
@@ -575,10 +725,21 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       const detail = (event as CustomEvent<{
         targetUid?: string;
         usageStats?: SupabaseUsageStatsRow | null;
+        communityOcrUsage?: CommunityOcrUsageSnapshot | null;
       }>)?.detail;
-      const syncedStats = detail?.usageStats;
-      if (!syncedStats || !userRef.current) return;
+      if (!userRef.current) return;
       if (detail?.targetUid && detail.targetUid !== userRef.current.id) return;
+
+      const syncedCommunity = detail?.communityOcrUsage;
+      if (syncedCommunity) {
+        pendingSyncSourceRef.current = "usage_mutation";
+        setCommunityOcrUsage(syncedCommunity);
+        window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+        return;
+      }
+
+      const syncedStats = detail?.usageStats;
+      if (!syncedStats) return;
 
       pendingSyncSourceRef.current = "usage_mutation";
       setUsageStats((prev) => ({
@@ -638,11 +799,22 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       displayName,
       email,
       password,
+      termsAccepted,
+      termsVersion = CURRENT_TERMS_VERSION,
     }: {
       displayName: string;
       email: string;
       password: string;
+      termsAccepted: boolean;
+      termsVersion?: string;
     }): Promise<AuthActionResult> => {
+      if (!termsAccepted) {
+        return {
+          success: false,
+          error: "Please agree to the Terms of Service and Privacy Policy to continue.",
+        };
+      }
+
       const activeClient = clientRef.current || (await getSupabaseClientAsync());
       if (!activeClient) {
         return { success: false, error: "Supabase is not configured." };
@@ -650,9 +822,13 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const cleanName = displayName.trim();
       const cleanEmail = email.trim();
-      if (typeof window !== "undefined" && cleanName) {
+      const cleanVersion = termsVersion.trim() || CURRENT_TERMS_VERSION;
+
+      if (typeof window !== "undefined") {
         try {
-          window.sessionStorage?.setItem(PENDING_DISPLAY_NAME_KEY, cleanName);
+          if (cleanName) {
+            window.sessionStorage?.setItem(PENDING_DISPLAY_NAME_KEY, cleanName);
+          }
         } catch {
           // ignore
         }
@@ -676,6 +852,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (data.user && data.session) {
+        sessionRef.current = data.session;
         userRef.current = data.user;
         setSession(data.session);
         setUser(data.user);
@@ -685,6 +862,14 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           cleanName,
           data.session.access_token
         );
+        const termsRes = await recordCurrentUserTermsAcceptance(
+          activeClient,
+          data.user,
+          cleanVersion
+        );
+        if (termsRes.success && termsRes.profile && userRef.current?.id === data.user.id) {
+          setProfile(termsRes.profile);
+        }
         setIsAuthModalOpen(false);
         return { success: true };
       }
@@ -720,6 +905,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (data.user && data.session) {
+        sessionRef.current = data.session;
         userRef.current = data.user;
         setSession(data.session);
         setUser(data.user);
@@ -737,57 +923,96 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     [hydrateUserAccount]
   );
 
-  const loginWithGoogle = useCallback(async (): Promise<AuthActionResult> => {
-    const activeClient = clientRef.current || (await getSupabaseClientAsync());
-    if (!activeClient) {
-      return { success: false, error: "Supabase is not configured." };
-    }
-
-    const redirectTo = getSupabaseAuthRedirectUrl();
-    const isInsideIframe =
-      typeof window !== "undefined" && window.self !== window.top;
-
-    const { data, error } = await activeClient.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: redirectTo || undefined,
-        scopes: "https://www.googleapis.com/auth/drive.appdata",
-        skipBrowserRedirect: true,
-        queryParams: {
-          access_type: "offline",
-          prompt: "select_account",
-        },
-      },
-    });
-
-    if (error || !data?.url) {
-      return {
-        success: false,
-        error: error?.message || "Failed to initialize Google sign-in.",
-      };
-    }
-
-    if (typeof window !== "undefined") {
-      if (isInsideIframe) {
-        const popup = window.open(
-          data.url,
-          "supabase_google_oauth",
-          "width=520,height=680"
-        );
-        if (!popup) {
-          return {
-            success: false,
-            error: "Popup blocked. Please allow popups for Google sign-in.",
-          };
-        }
-        return { success: true };
+  const loginWithGoogle = useCallback(
+    async (options?: { forceReauth?: boolean }): Promise<AuthActionResult> => {
+      const activeClient = clientRef.current || (await getSupabaseClientAsync());
+      if (!activeClient) {
+        return { success: false, error: "Supabase is not configured." };
       }
 
-      window.location.assign(data.url);
-    }
+      const redirectTo = getSupabaseAuthRedirectUrl();
+      const isInsideIframe =
+        typeof window !== "undefined" && window.self !== window.top;
 
-    return { success: true };
-  }, []);
+      const queryParams: Record<string, string> = {
+        access_type: "offline",
+        prompt: options?.forceReauth ? "consent select_account" : "select_account",
+      };
+      if (options?.forceReauth) {
+        queryParams.max_age = "0";
+      }
+
+      const { data, error } = await activeClient.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: redirectTo || undefined,
+          scopes: "https://www.googleapis.com/auth/drive.appdata",
+          skipBrowserRedirect: true,
+          queryParams,
+        },
+      });
+
+      if (error || !data?.url) {
+        return {
+          success: false,
+          error: error?.message || "Failed to initialize Google sign-in.",
+        };
+      }
+
+      if (typeof window !== "undefined") {
+        if (isInsideIframe) {
+          const popup = window.open(
+            data.url,
+            "supabase_google_oauth",
+            "width=520,height=680"
+          );
+          if (!popup) {
+            return {
+              success: false,
+              error: "Popup blocked. Please allow popups for Google sign-in.",
+            };
+          }
+          return { success: true };
+        }
+
+        window.location.assign(data.url);
+      }
+
+      return { success: true };
+    },
+    []
+  );
+
+  const reauthenticateWithGoogle = useCallback(async (): Promise<AuthActionResult> => {
+    if (typeof window !== "undefined") {
+      try {
+        window.sessionStorage?.setItem(POST_REAUTH_TAB_KEY, "settings:account");
+      } catch {
+        // ignore
+      }
+    }
+    return loginWithGoogle({ forceReauth: true });
+  }, [loginWithGoogle]);
+
+  const recordTermsAcceptance = useCallback(
+    async (version: string = CURRENT_TERMS_VERSION): Promise<AuthActionResult> => {
+      const activeClient = clientRef.current || (await getSupabaseClientAsync());
+      const activeUser = userRef.current;
+      if (!activeClient || !activeUser) {
+        return { success: false, error: "Authentication required." };
+      }
+      const res = await recordCurrentUserTermsAcceptance(
+        activeClient,
+        activeUser,
+        version
+      );
+      if (res.success && res.profile && userRef.current?.id === activeUser.id) {
+        setProfile(res.profile);
+      }
+      return { success: res.success, error: res.error };
+    },
+    []
+  );
 
   const logoutSupabase = useCallback(async () => {
     const activeClient = clientRef.current || client;
@@ -798,14 +1023,17 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         // ignore signOut network errors and still purge local session state
       }
     }
+    sessionRef.current = null;
     userRef.current = null;
     setSession(null);
     setUser(null);
     setProviderToken(null);
     setProfile(null);
     setProfileError(null);
+    setDeletionStatus("ACTIVE");
     setSimulatedPlan(null);
     setUsageStats(null);
+    setCommunityOcrUsage(null);
     setUpgradeRequests([]);
     setIsProfileLoading(false);
     setIsAuthModalOpen(false);
@@ -820,6 +1048,111 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       window.dispatchEvent(new CustomEvent("budgetflows:supabase-logged-out"));
     }
   }, [client]);
+
+  const deleteUserAccount = useCallback(
+    async (params: {
+      confirmationText: string;
+      acknowledgedIrreversible: boolean;
+      currentPassword?: string;
+      reauthMethod?: "google" | "password";
+    }): Promise<{
+      success: boolean;
+      code?: string;
+      error?: string;
+      retryAfterSeconds?: number;
+    }> => {
+      const activeClient = clientRef.current || (await getSupabaseClientAsync());
+      const activeUser = userRef.current;
+      if (!activeClient || !activeUser) {
+        return { success: false, code: "AUTH_REQUIRED", error: "Authentication required." };
+      }
+
+      const config = await loadSupabaseConfigAsync();
+      let accessToken = sessionRef.current?.access_token || "";
+      if (!accessToken) {
+        const { data } = await activeClient.auth.getSession();
+        accessToken = data?.session?.access_token || "";
+      }
+
+      if (!config?.url || !config?.publishableKey || !accessToken) {
+        return {
+          success: false,
+          code: "CONFIG_OR_SESSION_MISSING",
+          error: "Supabase configuration or active session is missing.",
+        };
+      }
+
+      const result = await invokeDeleteAccountEdgeFunction({
+        supabaseUrl: config.url,
+        publishableKey: config.publishableKey,
+        accessToken,
+        confirmationText: params.confirmationText,
+        acknowledgedIrreversible: params.acknowledgedIrreversible,
+        currentPassword: params.currentPassword,
+        reauthMethod: params.reauthMethod,
+      });
+
+      if (!result.ok) {
+        const latestStatus = await loadCurrentUserDeletionStatus(activeClient);
+        if (userRef.current?.id === activeUser.id && latestStatus !== "ACTIVE") {
+          setDeletionStatus(latestStatus);
+          setProfile(null);
+          clearAuthenticatedEntitlementSession();
+        }
+        return {
+          success: false,
+          code: result.code,
+          error: result.error,
+          retryAfterSeconds: result.retryAfterSeconds,
+        };
+      }
+
+      const deletedUid = activeUser.id;
+      clearUserStorage(deletedUid);
+      clearSupabaseCacheMetadata(deletedUid);
+      purgeLegacySharedKeys();
+      clearAuthenticatedEntitlementSession();
+
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage?.removeItem("budgetflows_supabase_auth");
+          window.localStorage?.removeItem("budgetflows_active_google_drive");
+          window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
+          window.sessionStorage?.removeItem(POST_REAUTH_TAB_KEY);
+        } catch {
+          // ignore storage exceptions
+        }
+      }
+
+      try {
+        await activeClient.auth.signOut({ scope: "local" });
+      } catch {
+        // User already deleted on server
+      }
+
+      sessionRef.current = null;
+      userRef.current = null;
+      setSession(null);
+      setUser(null);
+      setProviderToken(null);
+      setProfile(null);
+      setProfileError(null);
+      setDeletionStatus("ACTIVE");
+      setSimulatedPlan(null);
+      setUsageStats(null);
+      setCommunityOcrUsage(null);
+      setUpgradeRequests([]);
+      setIsProfileLoading(false);
+      setIsAuthModalOpen(false);
+      setIsPasswordRecoveryOpen(false);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("budgetflows:supabase-logged-out"));
+      }
+
+      return { success: true, code: result.code || "ACCOUNT_DELETED" };
+    },
+    []
+  );
 
   const sendForgotPasswordEmail = useCallback(
     async (email: string): Promise<AuthActionResult> => {
@@ -926,12 +1259,15 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         isLoading: false,
         error: null,
         simulatedPlan: nextRole === "ADMIN" ? simulatedPlan : null,
+        runtimeConfig,
+        communityOcrUsage,
+        runtimeConfigError,
         syncSource: "trial_start",
       });
     }
 
     return { success: true };
-  }, [limitsMap, simulatedPlan, usageStats]);
+  }, [communityOcrUsage, limitsMap, runtimeConfig, runtimeConfigError, simulatedPlan, usageStats]);
 
   const trackFeatureUsage = useCallback(
     async (
@@ -1048,6 +1384,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       isLoading: isLoading || isProfileLoading || stillFetchingInitialProfile,
       error: !profile ? profileError : null,
       simulatedPlan: activeSimulatedPlan,
+      runtimeConfig,
+      communityOcrUsage,
+      runtimeConfigError,
       syncSource,
     });
   }, [
@@ -1059,12 +1398,23 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     isProfileLoading,
     effectivePlanState,
     usageStats,
+    communityOcrUsage,
     mergedLimitsMap,
     activeSimulatedPlan,
+    runtimeConfig,
+    runtimeConfigError,
     accountMirrorTick,
   ]);
 
+  const freeCommunityMode = Boolean(
+    runtimeConfig.runtimeConfigAvailable &&
+      runtimeConfig.freeCommunityMode &&
+      !isSimulationActive
+  );
+
+  const identityCaps = useMemo(() => resolveUserIdentityCapabilities(user), [user]);
   const authMethod = useMemo(() => resolveSupabaseAuthMethod(user), [user]);
+  const isDeletionLocked = deletionStatus !== "ACTIVE";
   const googleEmail = useMemo(() => {
     if (authMethod !== "google") return null;
     const raw = user?.email || profile?.email || "";
@@ -1087,6 +1437,10 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         session,
         user,
         authMethod,
+        hasGoogleIdentity: identityCaps.hasGoogleIdentity,
+        hasEmailIdentity: identityCaps.hasEmailIdentity,
+        deletionStatus,
+        isDeletionLocked,
         googleEmail,
         providerToken,
         profile,
@@ -1099,12 +1453,19 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         startPlanSimulation,
         exitPlanSimulation,
         usageStats,
+        communityOcrUsage,
         limitsMap: mergedLimitsMap,
+        runtimeConfig,
+        runtimeConfigError,
+        freeCommunityMode,
         effectivePlanState,
         upgradeRequests,
         registerWithEmail,
         loginWithEmail,
         loginWithGoogle,
+        reauthenticateWithGoogle,
+        recordTermsAcceptance,
+        deleteUserAccount,
         logoutSupabase,
         sendForgotPasswordEmail,
         updateRecoveredPassword,
@@ -1137,6 +1498,10 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     session: null,
     user: null,
     authMethod: "guest",
+    hasGoogleIdentity: false,
+    hasEmailIdentity: false,
+    deletionStatus: "ACTIVE",
+    isDeletionLocked: false,
     googleEmail: null,
     providerToken: null,
     profile: null,
@@ -1149,17 +1514,31 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     startPlanSimulation: () => {},
     exitPlanSimulation: () => {},
     usageStats: null,
+    communityOcrUsage: null,
     limitsMap: {
       TRIAL: { plan: "TRIAL", ...DEFAULT_SUPABASE_LIMITS.TRIAL },
       BASIC: { plan: "BASIC", ...DEFAULT_SUPABASE_LIMITS.BASIC },
       PLUS: { plan: "PLUS", ...DEFAULT_SUPABASE_LIMITS.PLUS },
       PREMIUM: { plan: "PREMIUM", ...DEFAULT_SUPABASE_LIMITS.PREMIUM },
     },
+    runtimeConfig: {
+      freeCommunityMode: false,
+      communityOcrDailyLimit: null,
+      communityOcrMonthlyLimit: null,
+      ocrEmergencyStop: false,
+      runtimeConfigAvailable: false,
+      updatedAt: null,
+    },
+    runtimeConfigError: null,
+    freeCommunityMode: false,
     effectivePlanState: computeEffectivePlanState(null),
     upgradeRequests: [],
     registerWithEmail: async () => ({ success: false }),
     loginWithEmail: async () => ({ success: false }),
     loginWithGoogle: async () => ({ success: false }),
+    reauthenticateWithGoogle: async () => ({ success: false }),
+    recordTermsAcceptance: async () => ({ success: false }),
+    deleteUserAccount: async () => ({ success: false }),
     logoutSupabase: async () => {},
     sendForgotPasswordEmail: async () => ({ success: false }),
     updateRecoveredPassword: async () => ({ success: false }),

@@ -5,6 +5,7 @@ import {
   LogOut,
   Mail,
   ShieldCheck,
+  Sparkles,
   UserCheck,
   X,
 } from "lucide-react";
@@ -16,6 +17,7 @@ interface ProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenSubscription: () => void;
+  onOpenAccount?: () => void;
   onLogout: () => Promise<void>;
 }
 
@@ -23,6 +25,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   isOpen,
   onClose,
   onOpenSubscription,
+  onOpenAccount,
   onLogout,
 }) => {
   const { t } = useI18n();
@@ -31,7 +34,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     profile,
     authMethod,
     effectivePlanState,
+    freeCommunityMode,
+    isSimulationActive,
   } = useSupabaseAuth();
+  const isCommunityEdition = freeCommunityMode && !isSimulationActive;
   const { user: cloudUser, storedProfile } = useCloudSync();
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -132,10 +138,17 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 block">
                 {t("auth.profilePlanLabel")}
               </span>
-              <span className="inline-flex items-center gap-1.5 text-sm font-bold text-indigo-600 dark:text-indigo-400">
-                <Crown className="w-4 h-4 shrink-0" />
-                <span>{t(`subscription.plans.${effectivePlanState.effectivePlan}.name`)}</span>
-              </span>
+              {isCommunityEdition ? (
+                <span className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>{t("subscription.freeCommunityEdition")}</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 text-sm font-bold text-indigo-600 dark:text-indigo-400">
+                  <Crown className="w-4 h-4 shrink-0" />
+                  <span>{t(`subscription.plans.${effectivePlanState.effectivePlan}.name`)}</span>
+                </span>
+              )}
             </div>
 
             <div className="p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-1">
@@ -149,32 +162,52 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onOpenSubscription();
-              }}
-              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors cursor-pointer"
-            >
-              <Crown className="w-4 h-4 shrink-0" />
-              <span>{t("auth.subscriptionMenu")}</span>
-            </button>
+          <div className="flex flex-col gap-2.5 pt-1">
+            {onOpenAccount && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenAccount();
+                }}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-bold text-sm transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>{t("accountDeletion.manageAccountBtn")}</span>
+              </button>
+            )}
 
-            <button
-              type="button"
-              disabled={loggingOut}
-              onClick={handleSignOut}
-              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 font-bold text-sm transition-colors cursor-pointer disabled:opacity-50"
-            >
-              {loggingOut ? (
-                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-              ) : (
-                <LogOut className="w-4 h-4 shrink-0" />
-              )}
-              <span>{t("auth.logoutBtn")}</span>
-            </button>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenSubscription();
+                }}
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors cursor-pointer"
+              >
+                <Crown className="w-4 h-4 shrink-0" />
+                <span>
+                  {isCommunityEdition
+                    ? t("subscription.freeCommunityEdition")
+                    : t("auth.subscriptionMenu")}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={handleSignOut}
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 font-bold text-sm transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {loggingOut ? (
+                  <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                ) : (
+                  <LogOut className="w-4 h-4 shrink-0" />
+                )}
+                <span>{t("auth.logoutBtn")}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

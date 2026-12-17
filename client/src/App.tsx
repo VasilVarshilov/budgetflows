@@ -30,18 +30,22 @@ import { BackupRestoreSection } from "@/components/backup/BackupRestoreSection";
 import { BudgetManagementTab } from "@/components/budgets/BudgetManagementTab";
 import { AiAnalysisTab } from "@/components/analysis/AiAnalysisTab";
 import { HomeInventoryTab, type InventoryQuickFilter } from "@/components/inventory/HomeInventoryTab";
-import { SubscriptionUsageSection } from "@/components/subscription/SubscriptionUsageSection";
+import { SubscriptionUsageSection, type SettingsSubTab } from "@/components/subscription/SubscriptionUsageSection";
+import { LegalDocumentModal } from "@/components/legal/LegalDocumentModal";
+import type { LegalDocKind } from "@/components/legal/legalTypes";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
 import { NotificationCenter } from "@/components/notifications/NotificationCenter";
 import { ThemeProvider } from "@/utils/themeContext";
-import { SupabaseAuthProvider, useSupabaseAuth } from "@/utils/supabaseAuthContext";
+import { SupabaseAuthProvider, useSupabaseAuth, POST_REAUTH_TAB_KEY } from "@/utils/supabaseAuthContext";
 import { CloudSyncProvider, useCloudSync } from "@/utils/cloudSyncContext";
 import { SubscriptionProvider, useSubscription } from "@/utils/subscriptionContext";
 import { DriveRestoreModal } from "@/components/backup/DriveRestoreModal";
 import { AuthModal, PasswordRecoveryModal } from "@/components/auth/AuthModal";
 import { WelcomeAuthScreen } from "@/components/auth/WelcomeAuthScreen";
+import { TermsAcceptanceGate } from "@/components/auth/TermsAcceptanceGate";
 import { ProfileModal } from "@/components/auth/ProfileModal";
+import { CURRENT_TERMS_VERSION } from "@/components/legal/legalTypes";
 import {
   PremiumFeatureDialog,
   type PremiumGateVariant,
@@ -56,7 +60,7 @@ import {
 } from "@/components/brand/BrandLogo";
 import { AboutModal } from "@/components/brand/AboutModal";
 import { SupportModal } from "@/components/brand/SupportModal";
-import { Cloud, Coffee, Crown, DownloadCloud, FlaskConical, Info, Lock, LogOut, Share2, ShieldCheck, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
+import { Cloud, Coffee, Crown, DownloadCloud, FileText, FlaskConical, Info, Lock, LogOut, Share2, Shield, ShieldCheck, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
 import { AdminPortalTab } from "@/components/admin/AdminPortalTab";
 import { getOrCreateDeviceId } from "@/storage/supabase/SupabaseCloudLayer";
 import { sendDeviceHeartbeat } from "@/utils/adminApi";
@@ -309,6 +313,12 @@ const AppContent: React.FC = () => {
   const [isGlobalRestoreModalOpen, setIsGlobalRestoreModalOpen] = useState(false);
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [isSupportOpen, setIsSupportOpen] = useState(false);
+  const [legalModalDoc, setLegalModalDoc] = useState<LegalDocKind | null>(() => {
+    if (typeof window === "undefined") return null;
+    const param = new URLSearchParams(window.location.search).get("legal");
+    return param === "privacy" || param === "terms" ? param : null;
+  });
+  const [settingsSection, setSettingsSection] = useState<SettingsSubTab>("subscription");
   const [shareCopied, setShareCopied] = useState(false);
   const [minSplashElapsed, setMinSplashElapsed] = useState(false);
   const mainContentRef = useRef<HTMLElement | null>(null);
@@ -316,6 +326,30 @@ const AppContent: React.FC = () => {
   pendingRecordTargetRef.current = pendingRecordTarget;
   const activeTabRef = useRef<Tab>(activeTab);
   activeTabRef.current = activeTab;
+
+  const handleCloseLegalModal = useCallback(() => {
+    setLegalModalDoc(null);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("legal")) {
+        url.searchParams.delete("legal");
+        window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleOpenLegalEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ doc?: LegalDocKind }>).detail;
+      if (detail?.doc === "privacy" || detail?.doc === "terms") {
+        setLegalModalDoc(detail.doc);
+      }
+    };
+    window.addEventListener("budgetflows:open-legal", handleOpenLegalEvent);
+    return () => {
+      window.removeEventListener("budgetflows:open-legal", handleOpenLegalEvent);
+    };
+  }, []);
 
   // Ensure initial branding splash remains visible for at least 2.4s while app initializes in parallel
   useEffect(() => {
@@ -453,13 +487,19 @@ const AppContent: React.FC = () => {
 
   const {
     isLoading: isSupabaseLoading,
+    isProfileLoading: isSupabaseProfileLoading,
+    profileError: supabaseProfileError,
     user: supabaseUser,
     session: supabaseSession,
     profile: supabaseProfile,
+    deletionStatus,
+    isDeletionLocked,
     isAdmin: isAdminUser,
+    freeCommunityMode,
     isSimulationActive,
     simulatedPlan,
     exitPlanSimulation,
+    refreshAccountState,
     logoutSupabase,
   } = useSupabaseAuth();
   const visibleDesktopTabs = isAdminUser
@@ -483,6 +523,20 @@ const AppContent: React.FC = () => {
       setActiveTab("dashboard");
     }
   }, [activeTab, isAdminUser]);
+
+  useEffect(() => {
+    if (!supabaseUser || typeof window === "undefined") return;
+    try {
+      const pendingTarget = window.sessionStorage.getItem(POST_REAUTH_TAB_KEY);
+      if (pendingTarget === "settings:account") {
+        window.sessionStorage.removeItem(POST_REAUTH_TAB_KEY);
+        setSettingsSection("account");
+        setActiveTab("settings");
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [supabaseUser]);
 
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
@@ -611,6 +665,7 @@ const AppContent: React.FC = () => {
         setIsGlobalRestoreModalOpen(false);
         setUserMenuOpen(false);
         setIsProfileModalOpen(false);
+        setSettingsSection("subscription");
         setActiveTab("dashboard");
       }
       return;
@@ -1688,6 +1743,7 @@ const AppContent: React.FC = () => {
     setPendingRecordTarget(null);
     setPendingInventoryFilter(null);
     setCalendarInitialDate(null);
+    setSettingsSection("subscription");
     setActiveTab("dashboard");
     monthlyDataRef.current = {};
     setMonthlyData({});
@@ -1756,6 +1812,7 @@ const AppContent: React.FC = () => {
         <WelcomeAuthScreen
           onOpenAbout={() => setIsAboutOpen(true)}
           onOpenSupport={() => setIsSupportOpen(true)}
+          onOpenLegal={setLegalModalDoc}
           onShare={handleShareApp}
           shareCopied={shareCopied}
         />
@@ -1773,6 +1830,54 @@ const AppContent: React.FC = () => {
         />
         <AuthModal />
         <PasswordRecoveryModal />
+        <LegalDocumentModal
+          doc={legalModalDoc}
+          onClose={handleCloseLegalModal}
+          onSwitchDoc={setLegalModalDoc}
+        />
+      </>
+    );
+  }
+
+  // Wait for authoritative profile / deletion lock state before unlocking financial workspace
+  if (isSupabaseProfileLoading && !supabaseProfile && !supabaseProfileError && !isDeletionLocked) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 px-6 transition-colors relative overflow-hidden">
+        <BrandSplashLockup
+          statusMessage={
+            <div className="flex items-center gap-2 pt-1 text-slate-500 dark:text-slate-400 font-medium text-xs">
+              <Loader2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 animate-spin shrink-0" />
+              <span>{t("header.loadingFinances")}</span>
+            </div>
+          }
+        />
+      </div>
+    );
+  }
+
+  // Mandatory Deletion-Lock & Terms Acceptance Gate: blocks Google OAuth first login, outdated terms, and locked accounts
+  if (
+    isDeletionLocked ||
+    !supabaseProfile ||
+    supabaseProfile.terms_version !== CURRENT_TERMS_VERSION
+  ) {
+    return (
+      <>
+        <TermsAcceptanceGate
+          mode={isDeletionLocked ? "deletion_locked" : "terms_required"}
+          deletionStatus={deletionStatus}
+          acceptedVersion={supabaseProfile?.terms_version ?? null}
+          profileError={supabaseProfileError}
+          onOpenLegal={setLegalModalDoc}
+          onRetryProfile={refreshAccountState}
+          onSignOut={handleLogout}
+        />
+        <PasswordRecoveryModal />
+        <LegalDocumentModal
+          doc={legalModalDoc}
+          onClose={handleCloseLegalModal}
+          onSwitchDoc={setLegalModalDoc}
+        />
       </>
     );
   }
@@ -1895,13 +2000,22 @@ const AppContent: React.FC = () => {
                         type="button"
                         role="menuitem"
                         onClick={() => {
+                          setSettingsSection("subscription");
                           handleSelectTab("settings");
                           setUserMenuOpen(false);
                         }}
                         className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
                       >
-                        <Crown className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-                        <span className="truncate">{t("auth.subscriptionMenu")}</span>
+                        {freeCommunityMode && !isSimulationActive ? (
+                          <Settings className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        ) : (
+                          <Crown className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                        )}
+                        <span className="truncate">
+                          {freeCommunityMode && !isSimulationActive
+                            ? t("subscription.freeCommunityEdition")
+                            : t("auth.subscriptionMenu")}
+                        </span>
                       </button>
 
                       {isAdminUser && (
@@ -2199,7 +2313,13 @@ const AppContent: React.FC = () => {
           />
         )}
 
-        {activeTab === "settings" && <SubscriptionUsageSection />}
+        {activeTab === "settings" && (
+          <SubscriptionUsageSection
+            initialSection={settingsSection}
+            onSectionChange={setSettingsSection}
+            onOpenLegal={setLegalModalDoc}
+          />
+        )}
 
         {activeTab === "admin" && isAdminUser && <AdminPortalTab />}
       </main>
@@ -2237,6 +2357,22 @@ const AppContent: React.FC = () => {
             >
               <Share2 className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
               <span>{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalDoc("privacy")}
+              className="shrink-0 inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Shield className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+              <span>{t("legal.privacyPolicy")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLegalModalDoc("terms")}
+              className="shrink-0 inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+              <span>{t("legal.termsOfService")}</span>
             </button>
           </div>
         </div>
@@ -2374,6 +2510,28 @@ const AppContent: React.FC = () => {
                   <span>
                     {shareCopied ? t("header.copiedShort") : t("brand.share")}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    setLegalModalDoc("privacy");
+                  }}
+                  className="min-h-[44px] shrink-0 px-1 inline-flex items-center justify-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white active:opacity-75 font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Shield className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                  <span>{t("legal.privacyPolicy")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    setLegalModalDoc("terms");
+                  }}
+                  className="min-h-[44px] shrink-0 px-1 inline-flex items-center justify-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white active:opacity-75 font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <FileText className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                  <span>{t("legal.termsOfService")}</span>
                 </button>
               </div>
             </div>
@@ -2667,7 +2825,14 @@ const AppContent: React.FC = () => {
       <ProfileModal
         isOpen={isProfileModalOpen}
         onClose={() => setIsProfileModalOpen(false)}
-        onOpenSubscription={() => handleSelectTab("settings")}
+        onOpenSubscription={() => {
+          setSettingsSection("subscription");
+          handleSelectTab("settings");
+        }}
+        onOpenAccount={() => {
+          setSettingsSection("account");
+          handleSelectTab("settings");
+        }}
         onLogout={handleLogout}
       />
 
@@ -2676,12 +2841,20 @@ const AppContent: React.FC = () => {
         isOpen={premiumGateVariant !== null}
         variant={premiumGateVariant ?? "inventory"}
         onClose={() => setPremiumGateVariant(null)}
-        onUpgradeToPremium={() => handleSelectTab("settings")}
+        onUpgradeToPremium={() => {
+          setSettingsSection("subscription");
+          handleSelectTab("settings");
+        }}
       />
 
-      {/* Supabase Account Auth & Password Recovery Modals */}
+      {/* Supabase Account Auth, Password Recovery & Legal Modals */}
       <AuthModal />
       <PasswordRecoveryModal />
+      <LegalDocumentModal
+        doc={legalModalDoc}
+        onClose={handleCloseLegalModal}
+        onSwitchDoc={setLegalModalDoc}
+      />
     </div>
   );
 };

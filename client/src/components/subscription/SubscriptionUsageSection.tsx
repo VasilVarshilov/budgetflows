@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
   CalendarClock,
@@ -6,17 +6,35 @@ import {
   CheckCircle2,
   Clock,
   Crown,
+  FileText,
+  History,
   Loader2,
   ScanLine,
   Settings,
+  Shield,
   ShieldCheck,
   Sparkles,
+  UserCog,
   Zap,
 } from "lucide-react";
 import { useI18n, getIntlLocale } from "@/i18n";
 import { useSubscription } from "@/utils/subscriptionContext";
 import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
 import { UserPlan } from "@/types/subscription";
+import { AccountDeletionCard } from "./AccountDeletionCard";
+import {
+  CURRENT_TERMS_VERSION,
+  LEGAL_LAST_UPDATED_DATE,
+  type LegalDocKind,
+} from "@/components/legal/legalTypes";
+
+export type SettingsSubTab = "subscription" | "account" | "legal";
+
+interface SubscriptionUsageSectionProps {
+  initialSection?: SettingsSubTab;
+  onSectionChange?: (section: SettingsSubTab) => void;
+  onOpenLegal?: (doc: LegalDocKind) => void;
+}
 
 function formatShortLocaleDate(iso: string | null | undefined, locale: string): string {
   if (!iso) return "—";
@@ -42,12 +60,42 @@ function getProgressBarColor(used: number, limit: number, defaultColor: string):
   return defaultColor;
 }
 
-export const SubscriptionUsageSection: React.FC = () => {
+export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> = ({
+  initialSection = "subscription",
+  onSectionChange,
+  onOpenLegal,
+}) => {
   const { t, language } = useI18n();
+  const [activeSection, setActiveSection] = useState<SettingsSubTab>(initialSection);
+
+  useEffect(() => {
+    setActiveSection(initialSection);
+  }, [initialSection]);
+
+  const handleSwitchSection = (next: SettingsSubTab) => {
+    setActiveSection(next);
+    onSectionChange?.(next);
+  };
+
+  const handleOpenLegalDoc = (doc: LegalDocKind) => {
+    if (onOpenLegal) {
+      onOpenLegal(doc);
+    } else if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("budgetflows:open-legal", { detail: { doc } })
+      );
+    }
+  };
   const {
     snapshot,
     analytics,
     isAdminUnrestricted,
+    freeCommunityMode,
+    communityOcrDailyLimit,
+    communityOcrLimit,
+    communityOcrDailyUsed,
+    communityOcrMonthlyUsed,
+    ocrEmergencyStop,
     isEntitlementLoading,
     entitlementError,
     isSimulationActive,
@@ -81,17 +129,28 @@ export const SubscriptionUsageSection: React.FC = () => {
 
   // Use authoritative snapshot plan/entitlements (which reflects live Supabase + Admin Simulation cleanly)
   const isAuthenticated = Boolean(supabaseUser);
+  const isCommunityEdition = freeCommunityMode && !isSimulationActive;
   const currentPlan: UserPlan = snapshot.record.user_plan;
 
   const activeLimitRow = limitsMap[currentPlan];
+  const ocrDailyLimit = isAdminUnrestricted
+    ? Number.POSITIVE_INFINITY
+    : isCommunityEdition
+    ? (communityOcrDailyLimit !== null && communityOcrDailyLimit >= 1 ? communityOcrDailyLimit : 0)
+    : Number.POSITIVE_INFINITY;
+  const ocrDailyUsed = isCommunityEdition ? communityOcrDailyUsed : 0;
   const ocrLimit = isAdminUnrestricted
     ? Number.POSITIVE_INFINITY
+    : isCommunityEdition
+    ? (communityOcrLimit !== null && communityOcrLimit >= 1 ? communityOcrLimit : 0)
     : activeLimitRow?.ocr_limit ?? snapshot.ocrLimit;
-  const aiLimit = isAdminUnrestricted
+  const aiLimit = isAdminUnrestricted || isCommunityEdition
     ? Number.POSITIVE_INFINITY
     : activeLimitRow?.ai_limit ?? snapshot.aiLimit;
 
-  const ocrUsed = isAuthenticated
+  const ocrUsed = isCommunityEdition
+    ? communityOcrMonthlyUsed
+    : isAuthenticated
     ? usageStats?.ocr_used ?? snapshot.record.ocr_used
     : snapshot.record.ocr_used;
   const aiUsed = isAuthenticated
@@ -100,9 +159,9 @@ export const SubscriptionUsageSection: React.FC = () => {
 
   const trialDaysRemaining = snapshot.trialDaysRemaining;
   const trialUsed = snapshot.trialUsed;
-  const canStartTrial = !isAdminUnrestricted && snapshot.canStartTrial;
-  const isTrialActive = !isAdminUnrestricted && snapshot.isTrialActive;
-  const isTrialExpired = !isAdminUnrestricted && snapshot.isTrialExpired;
+  const canStartTrial = !isAdminUnrestricted && !isCommunityEdition && snapshot.canStartTrial;
+  const isTrialActive = !isAdminUnrestricted && !isCommunityEdition && snapshot.isTrialActive;
+  const isTrialExpired = !isAdminUnrestricted && !isCommunityEdition && snapshot.isTrialExpired;
 
   const trialEndDateIso = isAuthenticated
     ? effectivePlanState.trialEndDate
@@ -114,8 +173,9 @@ export const SubscriptionUsageSection: React.FC = () => {
   const formattedResetDate = formatShortLocaleDate(usageResetDateIso, locale);
   const formattedTrialEndDate = formatShortLocaleDate(trialEndDateIso, locale);
 
+  const ocrDailyPercent = isAdminUnrestricted ? 100 : getProgressPercent(ocrDailyUsed, ocrDailyLimit);
   const ocrPercent = isAdminUnrestricted ? 100 : getProgressPercent(ocrUsed, ocrLimit);
-  const aiPercent = isAdminUnrestricted ? 100 : getProgressPercent(aiUsed, aiLimit);
+  const aiPercent = isAdminUnrestricted || isCommunityEdition ? 100 : getProgressPercent(aiUsed, aiLimit);
 
   const pendingPlusRequest = upgradeRequests.some(
     (req) =>
@@ -249,22 +309,37 @@ export const SubscriptionUsageSection: React.FC = () => {
                 {t("subscription.screenTitle")}
               </h2>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                {t("subscription.screenSubtitle")}
+                {isCommunityEdition
+                  ? t("subscription.freeCommunitySubtitle")
+                  : t("subscription.screenSubtitle")}
               </p>
             </div>
           </div>
 
           {isAdminUnrestricted ? (
-            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-violet-200 dark:border-violet-800/80 bg-violet-50 dark:bg-violet-950/50 text-violet-900 dark:text-violet-200 text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap">
-              <ShieldCheck className="w-4 h-4 shrink-0 text-violet-600 dark:text-violet-300" />
-              <span>
-                {t("subscription.adminUnrestrictedBadge")} · {t("subscription.unlimitedAccess")}
-              </span>
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
+              {isCommunityEdition && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 text-xs font-bold whitespace-nowrap">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                  <span>{t("subscription.freeCommunityEdition")}</span>
+                </div>
+              )}
+              <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-violet-200 dark:border-violet-800/80 bg-violet-50 dark:bg-violet-950/50 text-violet-900 dark:text-violet-200 text-xs font-bold whitespace-nowrap">
+                <ShieldCheck className="w-4 h-4 shrink-0 text-violet-600 dark:text-violet-300" />
+                <span>
+                  {t("subscription.adminUnrestrictedBadge")} · {t("subscription.unlimitedAccess")}
+                </span>
+              </div>
             </div>
           ) : isEntitlementLoading ? (
             <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-600 dark:text-slate-300 self-start sm:self-center shrink-0 whitespace-nowrap">
               <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               <span>{t("subscription.loadingEntitlementTitle")}</span>
+            </div>
+          ) : isCommunityEdition ? (
+            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap">
+              <Sparkles className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+              <span>{t("subscription.freeCommunityEdition")}</span>
             </div>
           ) : (
             <div
@@ -351,77 +426,245 @@ export const SubscriptionUsageSection: React.FC = () => {
           </div>
         )}
 
-        {/* Active Trial / Opt-In Trial CTA / Expired Trial Notice */}
-        {isTrialActive && (
-          <div className="mt-4 rounded-2xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/90 dark:border-amber-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        {/* Community Edition All-Unlocked Callout & Emergency OCR Notice */}
+        {isCommunityEdition && (
+          <div className="mt-4 space-y-2.5">
+            <div className="rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/35 border border-emerald-200/90 dark:border-emerald-800/70 p-3.5 sm:p-4 flex items-start gap-2.5">
+              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
               <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-bold text-amber-950 dark:text-amber-100">
-                  {t("subscription.trialActiveTitle")}
+                <p className="text-xs sm:text-sm font-bold text-emerald-950 dark:text-emerald-100">
+                  {t("subscription.freeCommunityEdition")}
                 </p>
-                <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
-                  {t("subscription.trialEndDateLabel")}: {formattedTrialEndDate}
+                <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5 leading-relaxed">
+                  {t("subscription.freeCommunityAllUnlocked")}
                 </p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-xs font-extrabold text-amber-700 dark:text-amber-300 tabular-nums shrink-0 self-start sm:self-center whitespace-nowrap">
-              <Clock className="w-3.5 h-3.5" />
-              {trialDaysRemaining === 1
-                ? t("subscription.daysRemainingSingular", { count: trialDaysRemaining })
-                : t("subscription.daysRemainingPlural", { count: trialDaysRemaining })}
-            </span>
-          </div>
-        )}
-
-        {!isTrialActive && currentPlan === "BASIC" && canStartTrial && !trialUsed && (
-          <div className="mt-4 rounded-2xl bg-indigo-50/90 dark:bg-indigo-950/35 border border-indigo-200/90 dark:border-indigo-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-bold text-indigo-950 dark:text-indigo-100">
-                  {t("subscription.trialPrompt.subtitle")}
-                </p>
-                <p className="text-xs text-indigo-800/90 dark:text-indigo-300 mt-0.5">
-                  {t("subscription.trialPrompt.itemOcr")} · {t("subscription.trialPrompt.itemAiChat")} ·{" "}
-                  {t("subscription.trialPrompt.itemAiAnalysis")} ·{" "}
-                  {t("subscription.trialPrompt.itemHomeInventory")}
+            {ocrEmergencyStop && (
+              <div
+                role="alert"
+                className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 p-3.5 sm:p-4 flex items-start gap-2.5"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                <p className="text-xs font-semibold text-rose-800 dark:text-rose-200">
+                  {t("ocr.serviceTemporarilyDisabledErr")}
                 </p>
               </div>
-            </div>
-            <button
-              type="button"
-              disabled={startingTrial}
-              onClick={handleActivateTrial}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60"
-            >
-              {startingTrial ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>
-                {startingTrial
-                  ? t("subscription.trialPrompt.activatingBtn")
-                  : t("subscription.trialPrompt.startTrialBtn")}
-              </span>
-            </button>
+            )}
           </div>
         )}
 
-        {!isTrialActive && currentPlan === "BASIC" && (isTrialExpired || trialUsed) && (
-          <div className="mt-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 sm:p-4 flex items-start gap-2.5">
-            <Clock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              {t("subscription.trialEndedNotice")}
+        {/* Active Trial / Opt-In Trial CTA / Expired Trial Notice & Summary Pills (hidden in Community Mode unless Admin Simulation is active) */}
+        {(!freeCommunityMode || isSimulationActive) && (
+          <>
+            {isTrialActive && (
+              <div className="mt-4 rounded-2xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/90 dark:border-amber-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Sparkles className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-bold text-amber-950 dark:text-amber-100">
+                      {t("subscription.trialActiveTitle")}
+                    </p>
+                    <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
+                      {t("subscription.trialEndDateLabel")}: {formattedTrialEndDate}
+                    </p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 text-xs font-extrabold text-amber-700 dark:text-amber-300 tabular-nums shrink-0 self-start sm:self-center whitespace-nowrap">
+                  <Clock className="w-3.5 h-3.5" />
+                  {trialDaysRemaining === 1
+                    ? t("subscription.daysRemainingSingular", { count: trialDaysRemaining })
+                    : t("subscription.daysRemainingPlural", { count: trialDaysRemaining })}
+                </span>
+              </div>
+            )}
+
+            {!isTrialActive && currentPlan === "BASIC" && canStartTrial && !trialUsed && (
+              <div className="mt-4 rounded-2xl bg-indigo-50/90 dark:bg-indigo-950/35 border border-indigo-200/90 dark:border-indigo-800/70 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="text-xs sm:text-sm font-bold text-indigo-950 dark:text-indigo-100">
+                      {t("subscription.trialPrompt.subtitle")}
+                    </p>
+                    <p className="text-xs text-indigo-800/90 dark:text-indigo-300 mt-0.5">
+                      {t("subscription.trialPrompt.itemOcr")} · {t("subscription.trialPrompt.itemAiChat")} ·{" "}
+                      {t("subscription.trialPrompt.itemAiAnalysis")} ·{" "}
+                      {t("subscription.trialPrompt.itemHomeInventory")}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={startingTrial}
+                  onClick={handleActivateTrial}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-60"
+                >
+                  {startingTrial ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>
+                    {startingTrial
+                      ? t("subscription.trialPrompt.activatingBtn")
+                      : t("subscription.trialPrompt.startTrialBtn")}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {!isTrialActive && currentPlan === "BASIC" && (isTrialExpired || trialUsed) && (
+              <div className="mt-4 rounded-2xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-3.5 sm:p-4 flex items-start gap-2.5">
+                <Clock className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {t("subscription.trialEndedNotice")}
+                </p>
+              </div>
+            )}
+
+            <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
+              {t("subscription.analyticsTrackedNotice")}
+            </p>
+
+            {/* Subscription Status & 7-Day Trial Eligibility Summary Pills */}
+            <div className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-500 dark:text-slate-400">
+                  {t("subscription.statusLabel")}
+                </span>
+                <span className="font-extrabold text-slate-900 dark:text-white">
+                  {isAdminUnrestricted
+                    ? t("subscription.adminUnrestrictedBadge")
+                    : String(effectivePlanState.subscriptionStatus || "ACTIVE").toUpperCase()}
+                </span>
+              </div>
+              <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-500 dark:text-slate-400">
+                  {t("subscription.trialEligibilityLabel")}
+                </span>
+                <span className="font-extrabold text-slate-900 dark:text-white">
+                  {isAdminUnrestricted
+                    ? t("subscription.unlimitedAccess")
+                    : isTrialActive
+                    ? t("subscription.trialActiveBadge")
+                    : canStartTrial && !trialUsed
+                    ? t("subscription.trialEligibleValue")
+                    : t("subscription.trialUsedValue")}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* Settings Sub-Navigation Tabs */}
+        <div
+          role="tablist"
+          aria-label={t("subscription.screenTitle")}
+          className="mt-4 grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === "subscription"}
+            onClick={() => handleSwitchSection("subscription")}
+            className={`min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeSection === "subscription"
+                ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-300 shadow-2xs"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+            }`}
+          >
+            <Crown className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t("subscription.tabSubscription")}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === "account"}
+            onClick={() => handleSwitchSection("account")}
+            className={`min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeSection === "account"
+                ? "bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-300 shadow-2xs"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+            }`}
+          >
+            <UserCog className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t("subscription.tabAccount")}</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeSection === "legal"}
+            onClick={() => handleSwitchSection("legal")}
+            className={`min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeSection === "legal"
+                ? "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-300 shadow-2xs"
+                : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+            }`}
+          >
+            <Shield className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{t("subscription.tabLegal")}</span>
+          </button>
+        </div>
+      </div>
+
+      {activeSection === "account" ? (
+        <AccountDeletionCard onOpenLegal={handleOpenLegalDoc} />
+      ) : activeSection === "legal" ? (
+        <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs space-y-4 animate-in fade-in duration-200">
+          <div>
+            <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+              {t("legal.settingsSectionTitle")}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {t("legal.settingsSectionSubtitle")}
             </p>
           </div>
-        )}
 
-        <p className="mt-3 text-[11px] text-slate-500 dark:text-slate-400">
-          {t("subscription.analyticsTrackedNotice")}
-        </p>
-      </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => handleOpenLegalDoc("privacy")}
+              className="text-left p-4 rounded-2xl bg-slate-50 hover:bg-slate-100/90 dark:bg-slate-800/50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 transition-colors cursor-pointer space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-sm font-extrabold text-emerald-700 dark:text-emerald-300">
+                  <Shield className="w-4 h-4 shrink-0" />
+                  <span>{t("legal.privacyPolicy")}</span>
+                </span>
+                <span className="text-[11px] font-semibold text-slate-400">
+                  {LEGAL_LAST_UPDATED_DATE}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {t("legal.privacyCardDesc")}
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenLegalDoc("terms")}
+              className="text-left p-4 rounded-2xl bg-slate-50 hover:bg-slate-100/90 dark:bg-slate-800/50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700/80 transition-colors cursor-pointer space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 text-sm font-extrabold text-indigo-700 dark:text-indigo-300">
+                  <FileText className="w-4 h-4 shrink-0" />
+                  <span>{t("legal.termsOfService")}</span>
+                </span>
+                <span className="text-[11px] font-semibold text-slate-400">
+                  {CURRENT_TERMS_VERSION}
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {t("legal.termsCardDesc")}
+              </p>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
 
       {/* Upgrade Request Confirmation / Error */}
       {upgradeBanner && (
@@ -464,27 +707,77 @@ export const SubscriptionUsageSection: React.FC = () => {
               <span className="text-xs sm:text-sm font-extrabold text-violet-700 dark:text-violet-300 shrink-0">
                 {t("subscription.unlimitedAccess")}
               </span>
-            ) : (
+            ) : !isCommunityEdition ? (
               <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
                 {ocrUsed} / {ocrLimit}
+              </span>
+            ) : (
+              <span className="text-xs sm:text-sm font-extrabold text-blue-700 dark:text-blue-300 tabular-nums shrink-0">
+                {ocrDailyUsed}/{ocrDailyLimit} · {ocrUsed}/{ocrLimit}
               </span>
             )}
           </div>
 
-          <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                isAdminUnrestricted
-                  ? "bg-violet-600 dark:bg-violet-500"
-                  : getProgressBarColor(ocrUsed, ocrLimit, "bg-blue-600 dark:bg-blue-500")
-              }`}
-              style={{ width: `${isAdminUnrestricted || ocrLimit > 0 ? ocrPercent : 0}%` }}
-            />
-          </div>
+          {isCommunityEdition && !isAdminUnrestricted ? (
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <span>{t("subscription.communityDailyOcrLabel")}</span>
+                  <span className="tabular-nums font-extrabold text-slate-900 dark:text-white">
+                    {ocrDailyUsed} / {ocrDailyLimit}
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
+                      ocrDailyUsed,
+                      ocrDailyLimit,
+                      "bg-blue-600 dark:bg-blue-500"
+                    )}`}
+                    style={{ width: `${ocrDailyLimit > 0 ? ocrDailyPercent : 0}%` }}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  <span>{t("subscription.communityMonthlyOcrLabel")}</span>
+                  <span className="tabular-nums font-extrabold text-slate-900 dark:text-white">
+                    {ocrUsed} / {ocrLimit}
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
+                      ocrUsed,
+                      ocrLimit,
+                      "bg-indigo-600 dark:bg-indigo-500"
+                    )}`}
+                    style={{ width: `${ocrLimit > 0 ? ocrPercent : 0}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  isAdminUnrestricted
+                    ? "bg-violet-600 dark:bg-violet-500"
+                    : getProgressBarColor(ocrUsed, ocrLimit, "bg-blue-600 dark:bg-blue-500")
+                }`}
+                style={{ width: `${isAdminUnrestricted || ocrLimit > 0 ? ocrPercent : 0}%` }}
+              />
+            </div>
+          )}
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             {isAdminUnrestricted
               ? t("subscription.recordedUsageLabel", { count: ocrUsed })
+              : isCommunityEdition
+              ? t("subscription.technicalOcrDailyMonthlyHint", {
+                  daily: Number.isFinite(ocrDailyLimit) ? ocrDailyLimit : 0,
+                  monthly: Number.isFinite(ocrLimit) ? ocrLimit : 0,
+                })
               : currentPlan === "TRIAL"
               ? t("subscription.trialQuotaWindow")
               : t("subscription.monthlyQuotaWindow")}
@@ -506,6 +799,10 @@ export const SubscriptionUsageSection: React.FC = () => {
               <span className="text-xs sm:text-sm font-extrabold text-violet-700 dark:text-violet-300 shrink-0">
                 {t("subscription.unlimitedAccess")}
               </span>
+            ) : isCommunityEdition ? (
+              <span className="text-xs sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-300 shrink-0">
+                {t("subscription.unlimitedAccess")}
+              </span>
             ) : (
               <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
                 {aiUsed} / {aiLimit}
@@ -518,15 +815,21 @@ export const SubscriptionUsageSection: React.FC = () => {
               className={`h-full rounded-full transition-all duration-300 ${
                 isAdminUnrestricted
                   ? "bg-violet-600 dark:bg-violet-500"
+                  : isCommunityEdition
+                  ? "bg-emerald-500 dark:bg-emerald-400"
                   : getProgressBarColor(aiUsed, aiLimit, "bg-indigo-600 dark:bg-indigo-500")
               }`}
-              style={{ width: `${isAdminUnrestricted || aiLimit > 0 ? aiPercent : 0}%` }}
+              style={{
+                width: `${isAdminUnrestricted || isCommunityEdition || aiLimit > 0 ? aiPercent : 0}%`,
+              }}
             />
           </div>
 
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             {isAdminUnrestricted
               ? t("subscription.recordedUsageLabel", { count: aiUsed })
+              : isCommunityEdition
+              ? t("subscription.aiUnlimitedIncluded")
               : currentPlan === "TRIAL"
               ? t("subscription.trialQuotaWindow")
               : t("subscription.monthlyQuotaWindow")}
@@ -544,8 +847,8 @@ export const SubscriptionUsageSection: React.FC = () => {
                 {t("subscription.usageResetLabel")}
               </span>
             </div>
-            <span className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0">
-              {formattedResetDate}
+            <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0 text-right">
+              {isCommunityEdition ? t("subscription.resetsAtMidnightUtc") : formattedResetDate}
             </span>
           </div>
 
@@ -555,7 +858,11 @@ export const SubscriptionUsageSection: React.FC = () => {
                 {t("subscription.lifetimeOcrLabel")}
               </span>
               <span className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                {isAuthenticated ? usageStats?.ocr_used ?? 0 : analytics.total_ocr_usage}
+                {isCommunityEdition
+                  ? ocrUsed
+                  : isAuthenticated
+                  ? usageStats?.ocr_used ?? 0
+                  : analytics.total_ocr_usage}
               </span>
             </div>
             <div className="min-w-0 text-right">
@@ -581,7 +888,9 @@ export const SubscriptionUsageSection: React.FC = () => {
         </div>
       </div>
 
-      {/* Plans & Upgrade Requests */}
+      {/* Plans & Upgrade Requests (hidden during Free Community Mode unless Admin Simulation is active) */}
+      {(!freeCommunityMode || isSimulationActive) && (
+        <>
       <div className="space-y-3">
         <div>
           <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
@@ -804,6 +1113,64 @@ export const SubscriptionUsageSection: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Plan Upgrade Requests History */}
+      <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs space-y-3">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center justify-center shrink-0">
+            <History className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+              {t("subscription.upgradeHistoryTitle")}
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {t("subscription.upgradeHistorySubtitle")}
+            </p>
+          </div>
+        </div>
+
+        {upgradeRequests.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+            {t("subscription.upgradeHistoryEmpty")}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {upgradeRequests.map((req, idx) => {
+              const statusUpper = String(req.status || "PENDING").toUpperCase();
+              const statusClass =
+                statusUpper === "APPROVED"
+                  ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"
+                  : statusUpper === "REJECTED"
+                  ? "bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300"
+                  : "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200";
+              return (
+                <div
+                  key={req.id || `${req.requested_plan}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/60 text-xs"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-extrabold text-slate-800 dark:text-slate-100">
+                      {t(`subscription.plans.${req.requested_plan}.name`)}
+                    </span>
+                    <span className="text-slate-400">·</span>
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {formatShortLocaleDate(req.created_at, locale)}
+                    </span>
+                  </div>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${statusClass}`}>
+                    {statusUpper}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+        </>
+      )}
+        </>
+      )}
     </div>
   );
 };

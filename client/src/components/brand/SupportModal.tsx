@@ -91,17 +91,19 @@ export const SupportModal: React.FC<SupportModalProps> = ({ isOpen, onClose }) =
             </div>
 
             {/* Personal Message */}
-            <div className="space-y-2 text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+            <div className="space-y-2.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
               <p>{t("brand.support.body1")}</p>
               <p>{t("brand.support.body2")}</p>
+              <p>{t("brand.support.body3")}</p>
             </div>
 
             {/* Appreciation Box */}
             <div className="flex items-start gap-2.5 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200/80 dark:border-amber-800/60 px-3.5 py-2.5 text-[11.5px] sm:text-xs text-amber-900 dark:text-amber-200">
               <Heart className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-              <span className="font-medium leading-relaxed">
-                {t("brand.support.appreciation")}
-              </span>
+              <div className="space-y-1 font-medium leading-relaxed">
+                <p>{t("brand.support.appreciation")}</p>
+                <p>{t("brand.support.voluntaryNotice")}</p>
+              </div>
             </div>
 
             {/* Revolut CTA + QR Card */}

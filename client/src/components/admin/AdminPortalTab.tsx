@@ -3,14 +3,17 @@ import {
   Activity,
   AlertTriangle,
   ArrowUpRight,
+  CheckCircle2,
   Clock,
   Crown,
   FlaskConical,
   History,
   Loader2,
   RefreshCw,
+  Save,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Users,
 } from "lucide-react";
 import type { UserRole } from "@shared/adminAccess";
@@ -22,6 +25,7 @@ import {
   fetchAdminOverview,
   recoverAdminUserProfile,
   resetAdminUserUsage,
+  updateAdminRuntimeOcrConfig,
   updateAdminUserPlan,
   updateAdminUserRole,
 } from "@/utils/adminApi";
@@ -50,6 +54,8 @@ export const AdminPortalTab: React.FC = () => {
     userRole,
     effectivePlanState,
     effectiveEntitlement,
+    freeCommunityMode,
+    runtimeConfig,
     isSimulationActive,
     simulatedPlan,
     startPlanSimulation,
@@ -63,6 +69,20 @@ export const AdminPortalTab: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+
+  const [showRuntimeControls, setShowRuntimeControls] = useState(false);
+  const [draftFreeCommunityMode, setDraftFreeCommunityMode] = useState(true);
+  const [draftEmergencyStop, setDraftEmergencyStop] = useState(false);
+  const [draftDailyLimit, setDraftDailyLimit] = useState("1");
+  const [draftMonthlyLimit, setDraftMonthlyLimit] = useState("30");
+  const [draftGlobalDailyLimit, setDraftGlobalDailyLimit] = useState("100");
+  const [draftGlobalMonthlyLimit, setDraftGlobalMonthlyLimit] = useState("2000");
+  const [draftRuntimeNote, setDraftRuntimeNote] = useState("");
+  const [isSavingRuntimeConfig, setIsSavingRuntimeConfig] = useState(false);
+  const [runtimeConfigFeedback, setRuntimeConfigFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   const loadOverview = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -92,6 +112,78 @@ export const AdminPortalTab: React.FC = () => {
   useEffect(() => {
     loadOverview();
   }, [loadOverview]);
+
+  useEffect(() => {
+    const monitoring = overview?.runtimeMode;
+    if (!monitoring || monitoring.telemetryUnavailable) return;
+    setDraftFreeCommunityMode(monitoring.freeCommunityMode);
+    setDraftEmergencyStop(monitoring.ocrEmergencyStop);
+    if (monitoring.communityOcrDailyLimit !== null) {
+      setDraftDailyLimit(String(monitoring.communityOcrDailyLimit));
+    }
+    if (monitoring.communityOcrMonthlyLimit !== null) {
+      setDraftMonthlyLimit(String(monitoring.communityOcrMonthlyLimit));
+    }
+    if (monitoring.communityOcrGlobalDailyLimit !== null) {
+      setDraftGlobalDailyLimit(String(monitoring.communityOcrGlobalDailyLimit));
+    }
+    if (monitoring.communityOcrGlobalMonthlyLimit !== null) {
+      setDraftGlobalMonthlyLimit(String(monitoring.communityOcrGlobalMonthlyLimit));
+    }
+  }, [overview?.runtimeMode]);
+
+  const handleSaveRuntimeConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRuntimeConfigFeedback(null);
+
+    const dailyLimit = Math.trunc(Number(draftDailyLimit));
+    const monthlyLimit = Math.trunc(Number(draftMonthlyLimit));
+    const globalDailyLimit = Math.trunc(Number(draftGlobalDailyLimit));
+    const globalMonthlyLimit = Math.trunc(Number(draftGlobalMonthlyLimit));
+
+    if (
+      !Number.isFinite(dailyLimit) ||
+      dailyLimit < 1 ||
+      !Number.isFinite(monthlyLimit) ||
+      monthlyLimit < 1 ||
+      !Number.isFinite(globalDailyLimit) ||
+      globalDailyLimit < 1 ||
+      !Number.isFinite(globalMonthlyLimit) ||
+      globalMonthlyLimit < 1
+    ) {
+      setRuntimeConfigFeedback({
+        type: "error",
+        text: "All daily and monthly OCR limits must be positive integers (>= 1).",
+      });
+      return;
+    }
+
+    setIsSavingRuntimeConfig(true);
+    try {
+      await updateAdminRuntimeOcrConfig({
+        freeCommunityMode: draftFreeCommunityMode,
+        ocrEmergencyStop: draftEmergencyStop,
+        communityOcrDailyLimit: dailyLimit,
+        communityOcrMonthlyLimit: monthlyLimit,
+        communityOcrGlobalDailyLimit: globalDailyLimit,
+        communityOcrGlobalMonthlyLimit: globalMonthlyLimit,
+        note: draftRuntimeNote.trim() || undefined,
+      });
+      setDraftRuntimeNote("");
+      await Promise.all([loadOverview({ silent: true }), refreshAccountState()]);
+      setRuntimeConfigFeedback({
+        type: "success",
+        text: "Runtime OCR configuration updated and logged in Audit History.",
+      });
+    } catch (err: any) {
+      setRuntimeConfigFeedback({
+        type: "error",
+        text: err?.message || "Failed updating runtime OCR configuration.",
+      });
+    } finally {
+      setIsSavingRuntimeConfig(false);
+    }
+  };
 
   const selectedUser: AdminUserRecord | null = useMemo(() => {
     if (!selectedUserId || !overview) return null;
@@ -245,6 +337,321 @@ export const AdminPortalTab: React.FC = () => {
           <span>Refresh Telemetry</span>
         </button>
       </div>
+
+      {/* Community Mode & OCR Guardrail Status Banner */}
+      {(() => {
+        const monitoring = overview?.runtimeMode;
+        const telemetryUnavailable = Boolean(monitoring?.telemetryUnavailable);
+        const isCommunityActive = monitoring
+          ? monitoring.freeCommunityMode
+          : freeCommunityMode;
+        const perUserDailyCap = monitoring
+          ? monitoring.communityOcrDailyLimit
+          : runtimeConfig.communityOcrDailyLimit;
+        const perUserMonthlyCap = monitoring
+          ? monitoring.communityOcrMonthlyLimit
+          : runtimeConfig.communityOcrMonthlyLimit;
+        const emergencyStopActive = monitoring
+          ? monitoring.ocrEmergencyStop
+          : runtimeConfig.ocrEmergencyStop;
+        const configAvailable = monitoring
+          ? monitoring.runtimeConfigAvailable
+          : runtimeConfig.runtimeConfigAvailable;
+
+        const topBlockedReasons = monitoring
+          ? Object.entries(monitoring.blockedMonthlyByReason || {})
+              .filter(([, count]) => count > 0)
+              .sort((a, b) => b[1] - a[1])
+          : [];
+
+        return (
+          <div
+            className={`rounded-2xl border p-4 space-y-4 ${
+              telemetryUnavailable || emergencyStopActive || !configAvailable
+                ? "bg-rose-50/90 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/80 text-rose-950 dark:text-rose-100"
+                : isCommunityActive
+                ? "bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/80 text-emerald-950 dark:text-emerald-100"
+                : "bg-indigo-50/90 dark:bg-indigo-950/35 border-indigo-200 dark:border-indigo-800/80 text-indigo-950 dark:text-indigo-100"
+            }`}
+          >
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-start gap-3 min-w-0">
+                {telemetryUnavailable || emergencyStopActive || !configAvailable ? (
+                  <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                ) : (
+                  <ShieldCheck
+                    className={`w-5 h-5 shrink-0 mt-0.5 ${
+                      isCommunityActive
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-indigo-600 dark:text-indigo-400"
+                    }`}
+                  />
+                )}
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs sm:text-sm font-extrabold tracking-wide uppercase">
+                      {telemetryUnavailable
+                        ? "OCR TELEMETRY UNAVAILABLE"
+                        : isCommunityActive
+                        ? "COMMUNITY MODE ACTIVE"
+                        : "COMMERCIAL MODE ACTIVE"}
+                    </span>
+                    {telemetryUnavailable && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-600 text-white">
+                        TELEMETRY UNAVAILABLE
+                      </span>
+                    )}
+                    {emergencyStopActive && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-600 text-white">
+                        OCR EMERGENCY STOP
+                      </span>
+                    )}
+                    {!configAvailable && !telemetryUnavailable && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-600 text-white">
+                        CONFIG UNAVAILABLE (FAIL-CLOSED)
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs opacity-90">
+                    {telemetryUnavailable
+                      ? monitoring?.errorMessage ||
+                        "Runtime OCR monitoring RPC is unavailable. OCR requests fail closed until configuration telemetry recovers."
+                      : isCommunityActive
+                      ? "All application features are currently available free of charge with per-user daily/monthly & global OCR technical guardrails."
+                      : "Standard commercial subscription plans (BASIC / PLUS / PREMIUM / TRIAL) are currently enforced."}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowRuntimeControls((prev) => !prev)}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-300/80 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 hover:bg-white dark:hover:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer shrink-0 self-start lg:self-auto"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>{showRuntimeControls ? "Hide Controls" : "Configure Guardrails"}</span>
+              </button>
+            </div>
+
+            {telemetryUnavailable ? (
+              <div className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-800 text-xs font-medium text-rose-900 dark:text-rose-200 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                <span>
+                  Telemetry unavailable — apply Migration 014 or refresh after verifying RPC permissions (`admin_get_runtime_ocr_monitoring`).
+                </span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 text-xs">
+                <div className="px-3 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900/75 border border-slate-200/70 dark:border-slate-700/70">
+                  <span className="block text-[11px] opacity-75">User OCR Quotas</span>
+                  <span className="font-bold tabular-nums">
+                    {perUserDailyCap === null ||
+                    perUserDailyCap < 1 ||
+                    perUserMonthlyCap === null ||
+                    perUserMonthlyCap < 1
+                      ? "Blocked (Fail-Closed)"
+                      : `${perUserDailyCap} / day · ${perUserMonthlyCap} / mo`}
+                  </span>
+                </div>
+
+                <div className="px-3 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900/75 border border-slate-200/70 dark:border-slate-700/70">
+                  <span className="block text-[11px] opacity-75">
+                    Global OCR Today ({monitoring?.utcDayKey || "UTC"})
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    {monitoring
+                      ? `${monitoring.globalDailyOcrUsed} / ${
+                          monitoring.communityOcrGlobalDailyLimit ?? "Unavailable"
+                        }${
+                          monitoring.globalDailyOcrRemaining !== null
+                            ? ` (${monitoring.globalDailyOcrRemaining} left)`
+                            : ""
+                        }`
+                      : "Unavailable"}
+                  </span>
+                </div>
+
+                <div className="px-3 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900/75 border border-slate-200/70 dark:border-slate-700/70">
+                  <span className="block text-[11px] opacity-75">
+                    Global OCR Month ({monitoring?.utcMonthKey || "UTC"})
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    {monitoring
+                      ? `${monitoring.globalMonthlyOcrUsed} / ${
+                          monitoring.communityOcrGlobalMonthlyLimit ?? "Unavailable"
+                        }${
+                          monitoring.globalMonthlyOcrRemaining !== null
+                            ? ` (${monitoring.globalMonthlyOcrRemaining} left)`
+                            : ""
+                        }`
+                      : "Unavailable"}
+                  </span>
+                </div>
+
+                <div className="px-3 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900/75 border border-slate-200/70 dark:border-slate-700/70">
+                  <span className="block text-[11px] opacity-75">
+                    Blocked Attempts (Today / Month)
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    {monitoring
+                      ? `${monitoring.blockedDailyCount} / ${monitoring.blockedMonthlyCount}`
+                      : "Unavailable"}
+                  </span>
+                  {topBlockedReasons.length > 0 && (
+                    <span className="block text-[10px] opacity-75 truncate mt-0.5">
+                      {topBlockedReasons
+                        .slice(0, 2)
+                        .map(([reason, cnt]) => `${reason}: ${cnt}`)
+                        .join(" · ")}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {showRuntimeControls && (
+              <form
+                onSubmit={handleSaveRuntimeConfig}
+                className="p-4 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs sm:text-sm font-bold">
+                    Runtime OCR Guardrails & Mode Configuration
+                  </h3>
+                  {monitoring?.updatedAt && (
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Last updated {new Date(monitoring.updatedAt).toLocaleString()}
+                    </span>
+                  )}
+                </div>
+
+                {runtimeConfigFeedback && (
+                  <div
+                    className={`p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
+                      runtimeConfigFeedback.type === "success"
+                        ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200"
+                        : "border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200"
+                    }`}
+                  >
+                    {runtimeConfigFeedback.type === "success" ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{runtimeConfigFeedback.text}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 cursor-pointer sm:col-span-1">
+                    <input
+                      type="checkbox"
+                      checked={draftFreeCommunityMode}
+                      onChange={(e) => setDraftFreeCommunityMode(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span className="font-semibold">Community Mode</span>
+                  </label>
+
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 cursor-pointer sm:col-span-1">
+                    <input
+                      type="checkbox"
+                      checked={draftEmergencyStop}
+                      onChange={(e) => setDraftEmergencyStop(e.target.checked)}
+                      className="rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+                    />
+                    <span className="font-semibold text-rose-800 dark:text-rose-200">
+                      OCR Emergency Stop
+                    </span>
+                  </label>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      User Daily Limit
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      required
+                      value={draftDailyLimit}
+                      onChange={(e) => setDraftDailyLimit(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      User Monthly Limit
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100000}
+                      required
+                      value={draftMonthlyLimit}
+                      onChange={(e) => setDraftMonthlyLimit(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Global Daily Limit
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000000}
+                      required
+                      value={draftGlobalDailyLimit}
+                      onChange={(e) => setDraftGlobalDailyLimit(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      Global Monthly Limit
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000000}
+                      required
+                      value={draftGlobalMonthlyLimit}
+                      onChange={(e) => setDraftGlobalMonthlyLimit(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={draftRuntimeNote}
+                    onChange={(e) => setDraftRuntimeNote(e.target.value)}
+                    placeholder="Audit note (optional, e.g. Adjusted daily OCR guardrail)"
+                    className="flex-1 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSavingRuntimeConfig}
+                    className="min-h-[38px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {isSavingRuntimeConfig ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    <span>Save Runtime Config</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Sub-navigation */}
       <div className="flex items-center gap-2 overflow-x-auto pb-1 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -497,6 +904,7 @@ export const AdminPortalTab: React.FC = () => {
           {activeSection === "users" && (
             <AdminUsersSection
               users={overview.users}
+              freeCommunityMode={Boolean(overview.runtimeMode?.freeCommunityMode ?? freeCommunityMode)}
               onSelectUser={(u) => setSelectedUserId(u.id)}
             />
           )}
@@ -542,6 +950,7 @@ export const AdminPortalTab: React.FC = () => {
       <AdminUserDetailsModal
         user={selectedUser}
         currentAdminUserId={user?.id || null}
+        freeCommunityMode={Boolean(overview?.runtimeMode?.freeCommunityMode ?? freeCommunityMode)}
         onClose={() => setSelectedUserId(null)}
         onUpdatePlan={handleUpdateUserPlan}
         onExpireTrial={handleExpireUserTrial}

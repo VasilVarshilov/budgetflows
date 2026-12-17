@@ -63,21 +63,40 @@ export interface SubscriptionRecord {
 export type AccessDeniedReason =
   | "plan_restricted"
   | "limit_reached"
+  | "service_unavailable"
   | "entitlement_loading"
   | "entitlement_error";
+
+export type FeatureDenialCode =
+  | "daily_limit_reached"
+  | "monthly_limit_reached"
+  | "global_daily_limit_reached"
+  | "global_monthly_limit_reached"
+  | "ocr_emergency_stop"
+  | "ocr_config_unavailable"
+  | "plan_restricted"
+  | "limit_reached";
 
 export interface FeatureAccessCheckResult {
   allowed: boolean;
   reason?: AccessDeniedReason;
+  denialCode?: FeatureDenialCode;
   messageKey?: string;
   plan: UserPlan;
   effectiveEntitlement: EffectiveEntitlement;
   isAdminUnrestricted: boolean;
+  freeCommunityMode?: boolean;
   isLoading?: boolean;
   error?: string | null;
   used: number;
   limit: number;
   remaining: number;
+  dailyUsed?: number;
+  dailyLimit?: number;
+  dailyRemaining?: number;
+  monthlyUsed?: number;
+  monthlyLimit?: number;
+  monthlyRemaining?: number;
 }
 
 export interface UserMonthlyUsageAnalytics {
@@ -160,6 +179,16 @@ export interface SubscriptionSnapshot {
   effectiveEntitlement: EffectiveEntitlement;
   isAdminUnrestricted: boolean;
   isUnlimited: boolean;
+  freeCommunityMode: boolean;
+  communityOcrDailyLimit: number | null;
+  communityOcrLimit: number | null;
+  communityOcrDailyUsed: number;
+  communityOcrMonthlyUsed: number;
+  communityOcrDailyRemaining: number | null;
+  communityOcrMonthlyRemaining: number | null;
+  communityOcrUtcDayKey: string;
+  communityOcrUtcMonthKey: string;
+  ocrEmergencyStop: boolean;
   isSimulated: boolean;
   simulatedPlan: UserPlan | null;
   isEntitlementLoading: boolean;

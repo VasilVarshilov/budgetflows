@@ -803,12 +803,20 @@ interface UsageRpcResult {
   consumed: boolean;
   idempotent_replay?: boolean;
   reason?: string | null;
+  free_community_mode?: boolean;
+  ocr_emergency_stop?: boolean;
   request_id?: string | null;
   effective_entitlement?: string;
   is_admin_unrestricted?: boolean;
   used?: number;
   limit?: number | null;
   remaining?: number | null;
+  daily_used?: number;
+  daily_limit?: number | null;
+  daily_remaining?: number | null;
+  monthly_used?: number;
+  monthly_limit?: number | null;
+  monthly_remaining?: number | null;
   usage_stats?: Record<string, unknown> | null;
 }
 
@@ -816,12 +824,27 @@ interface SafeUsageMetadata {
   request_id: string;
   effective_entitlement: string;
   is_admin_unrestricted: boolean;
+  free_community_mode?: boolean;
   used: number;
   limit: number | null;
   remaining: number | null;
+  daily_used?: number;
+  daily_limit?: number | null;
+  daily_remaining?: number | null;
+  monthly_used?: number;
+  monthly_limit?: number | null;
+  monthly_remaining?: number | null;
   consumed: boolean;
   refunded: boolean;
   usage_stats: SanitizedUsageStats | null;
+}
+
+function toOptionalCount(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const num = Number(value);
+  if (!Number.isFinite(num)) return undefined;
+  return Math.max(0, Math.floor(num));
 }
 
 function buildSafeUsageMetadata(
@@ -847,13 +870,42 @@ function buildSafeUsageMetadata(
       : null
     : Math.max(0, Math.floor(Number(rpc.remaining)));
 
+  const dailyUsed = toOptionalCount(rpc.daily_used);
+  const dailyLimit = isAdmin ? null : toOptionalCount(rpc.daily_limit);
+  const dailyRemaining = isAdmin
+    ? null
+    : toOptionalCount(rpc.daily_remaining) ??
+      (dailyLimit !== null && dailyLimit !== undefined && dailyUsed !== null && dailyUsed !== undefined
+        ? Math.max(0, dailyLimit - dailyUsed)
+        : undefined);
+  const monthlyUsed = toOptionalCount(rpc.monthly_used);
+  const monthlyLimit = isAdmin ? null : toOptionalCount(rpc.monthly_limit);
+  const monthlyRemaining = isAdmin
+    ? null
+    : toOptionalCount(rpc.monthly_remaining) ??
+      (monthlyLimit !== null &&
+      monthlyLimit !== undefined &&
+      monthlyUsed !== null &&
+      monthlyUsed !== undefined
+        ? Math.max(0, monthlyLimit - monthlyUsed)
+        : undefined);
+
   return {
     request_id: requestId,
     effective_entitlement: String(rpc.effective_entitlement || "BASIC"),
     is_admin_unrestricted: isAdmin,
+    ...(typeof rpc.free_community_mode === "boolean"
+      ? { free_community_mode: rpc.free_community_mode }
+      : {}),
     used: usedNum,
     limit: limitNum,
     remaining: remainingNum,
+    ...(typeof dailyUsed === "number" ? { daily_used: dailyUsed } : {}),
+    ...(dailyLimit !== undefined ? { daily_limit: dailyLimit } : {}),
+    ...(dailyRemaining !== undefined ? { daily_remaining: dailyRemaining } : {}),
+    ...(typeof monthlyUsed === "number" ? { monthly_used: monthlyUsed } : {}),
+    ...(monthlyLimit !== undefined ? { monthly_limit: monthlyLimit } : {}),
+    ...(monthlyRemaining !== undefined ? { monthly_remaining: monthlyRemaining } : {}),
     consumed: Boolean(rpc.consumed),
     refunded: false,
     usage_stats: cleanStats,
@@ -977,12 +1029,23 @@ async function fetchExistingOcrUsageLog(params: {
   }
 }
 
+interface RefundRpcOutcome {
+  refunded: boolean;
+  usage_stats?: SanitizedUsageStats | null;
+  daily_used?: number;
+  daily_limit?: number | null;
+  daily_remaining?: number | null;
+  monthly_used?: number;
+  monthly_limit?: number | null;
+  monthly_remaining?: number | null;
+}
+
 async function callRefundOcrQuota(params: {
   config: { supabaseUrl: string; publishableKey: string };
   token: string;
   requestId: string;
   reason: string;
-}): Promise<{ refunded: boolean; usage_stats?: SanitizedUsageStats | null }> {
+}): Promise<RefundRpcOutcome> {
   const safeReason =
     params.reason
       .replace(/[^A-Za-z0-9_.:-]/g, "_")
@@ -1015,10 +1078,28 @@ async function callRefundOcrQuota(params: {
     const data = (await res.json()) as {
       refunded?: boolean;
       usage_stats?: Record<string, unknown> | null;
+      daily_used?: unknown;
+      daily_limit?: unknown;
+      daily_remaining?: unknown;
+      monthly_used?: unknown;
+      monthly_limit?: unknown;
+      monthly_remaining?: unknown;
     };
+    const dailyUsed = toOptionalCount(data?.daily_used);
+    const dailyLimit = toOptionalCount(data?.daily_limit);
+    const dailyRemaining = toOptionalCount(data?.daily_remaining);
+    const monthlyUsed = toOptionalCount(data?.monthly_used);
+    const monthlyLimit = toOptionalCount(data?.monthly_limit);
+    const monthlyRemaining = toOptionalCount(data?.monthly_remaining);
     return {
       refunded: Boolean(data?.refunded),
       usage_stats: sanitizeUsageStats(data?.usage_stats),
+      ...(typeof dailyUsed === "number" ? { daily_used: dailyUsed } : {}),
+      ...(dailyLimit !== undefined ? { daily_limit: dailyLimit } : {}),
+      ...(dailyRemaining !== undefined ? { daily_remaining: dailyRemaining } : {}),
+      ...(typeof monthlyUsed === "number" ? { monthly_used: monthlyUsed } : {}),
+      ...(monthlyLimit !== undefined ? { monthly_limit: monthlyLimit } : {}),
+      ...(monthlyRemaining !== undefined ? { monthly_remaining: monthlyRemaining } : {}),
     };
   } catch {
     return { refunded: false };
@@ -1110,9 +1191,75 @@ async function storeCachedSuccessResult(
   }
 }
 
+function buildRefundedUsageOverrides(
+  initialRpc: UsageRpcResult,
+  refundResult: RefundRpcOutcome
+): Partial<SafeUsageMetadata> {
+  const updatedStats = refundResult.refunded
+    ? refundResult.usage_stats ?? sanitizeUsageStats(initialRpc.usage_stats)
+    : sanitizeUsageStats(initialRpc.usage_stats);
+
+  const isFree = initialRpc.free_community_mode === true;
+  const restoredMonthlyUsed =
+    refundResult.monthly_used !== undefined
+      ? refundResult.monthly_used
+      : isFree
+      ? refundResult.refunded
+        ? Math.max(0, Number(initialRpc.monthly_used ?? initialRpc.used ?? 1) - 1)
+        : Number(initialRpc.monthly_used ?? initialRpc.used ?? 0)
+      : undefined;
+
+  const restoredDailyUsed =
+    refundResult.daily_used !== undefined
+      ? refundResult.daily_used
+      : isFree
+      ? refundResult.refunded
+        ? Math.max(0, Number(initialRpc.daily_used ?? 1) - 1)
+        : Number(initialRpc.daily_used ?? 0)
+      : undefined;
+
+  const restoredUsed = refundResult.refunded
+    ? isFree
+      ? restoredMonthlyUsed ?? Math.max(0, Number(initialRpc.used || 1) - 1)
+      : updatedStats?.ocr_used ?? Math.max(0, Number(initialRpc.used || 1) - 1)
+    : Number(initialRpc.used || 0);
+
+  return {
+    consumed: !refundResult.refunded,
+    refunded: refundResult.refunded,
+    used: restoredUsed,
+    remaining: initialRpc.is_admin_unrestricted
+      ? null
+      : initialRpc.limit !== null && initialRpc.limit !== undefined
+      ? Math.max(0, Number(initialRpc.limit) - restoredUsed)
+      : null,
+    ...(typeof restoredDailyUsed === "number" ? { daily_used: restoredDailyUsed } : {}),
+    ...(refundResult.daily_limit !== undefined ? { daily_limit: refundResult.daily_limit } : {}),
+    ...(refundResult.daily_remaining !== undefined
+      ? { daily_remaining: refundResult.daily_remaining }
+      : typeof restoredDailyUsed === "number" &&
+        !initialRpc.is_admin_unrestricted &&
+        initialRpc.daily_limit !== null &&
+        initialRpc.daily_limit !== undefined
+      ? { daily_remaining: Math.max(0, Number(initialRpc.daily_limit) - restoredDailyUsed) }
+      : {}),
+    ...(typeof restoredMonthlyUsed === "number" ? { monthly_used: restoredMonthlyUsed } : {}),
+    ...(refundResult.monthly_limit !== undefined ? { monthly_limit: refundResult.monthly_limit } : {}),
+    ...(refundResult.monthly_remaining !== undefined
+      ? { monthly_remaining: refundResult.monthly_remaining }
+      : typeof restoredMonthlyUsed === "number" &&
+        !initialRpc.is_admin_unrestricted &&
+        initialRpc.monthly_limit !== null &&
+        initialRpc.monthly_limit !== undefined
+      ? { monthly_remaining: Math.max(0, Number(initialRpc.monthly_limit) - restoredMonthlyUsed) }
+      : {}),
+    usage_stats: updatedStats,
+  };
+}
+
 function buildSanitizedGeminiFailurePayload(params: {
   geminiBody: Record<string, unknown>;
-  refundResult: { refunded: boolean; usage_stats?: SanitizedUsageStats | null };
+  refundResult: RefundRpcOutcome;
   initialRpc: UsageRpcResult;
   requestId: string;
 }): { status: number; body: Record<string, unknown> } {
@@ -1125,26 +1272,11 @@ function buildSanitizedGeminiFailurePayload(params: {
   const isTimeout = rawCategory === "timeout" || rawErrorCode === "GEMINI_TIMEOUT";
   const httpStatus = isTimeout ? 504 : 503;
 
-  const updatedStats = params.refundResult.refunded
-    ? params.refundResult.usage_stats ?? sanitizeUsageStats(params.initialRpc.usage_stats)
-    : sanitizeUsageStats(params.initialRpc.usage_stats);
-
-  const restoredUsed = params.refundResult.refunded
-    ? updatedStats?.ocr_used ??
-      Math.max(0, Number(params.initialRpc.used || 1) - 1)
-    : Number(params.initialRpc.used || 0);
-
-  const safeUsage = buildSafeUsageMetadata(params.initialRpc, params.requestId, {
-    consumed: !params.refundResult.refunded,
-    refunded: params.refundResult.refunded,
-    used: restoredUsed,
-    remaining: params.initialRpc.is_admin_unrestricted
-      ? null
-      : params.initialRpc.limit !== null && params.initialRpc.limit !== undefined
-      ? Math.max(0, Number(params.initialRpc.limit) - restoredUsed)
-      : null,
-    usage_stats: updatedStats,
-  });
+  const safeUsage = buildSafeUsageMetadata(
+    params.initialRpc,
+    params.requestId,
+    buildRefundedUsageOverrides(params.initialRpc, params.refundResult)
+  );
 
   return {
     status: httpStatus,
@@ -1608,9 +1740,15 @@ export default {
           rpcResult = quotaCheck.data;
 
           const denyReason = String(rpcResult.reason || "");
+          const isFreeCommunityMode = rpcResult.free_community_mode === true;
           if (
             !rpcResult.allowed &&
             (denyReason === "auth_required" ||
+              denyReason === "ocr_emergency_stop" ||
+              denyReason === "ocr_config_unavailable" ||
+              denyReason === "global_daily_limit_reached" ||
+              denyReason === "global_monthly_limit_reached" ||
+              denyReason === "global_limit_reached" ||
               denyReason.startsWith("request_already_") ||
               !rpcResult.is_admin_unrestricted)
           ) {
@@ -1630,6 +1768,124 @@ export default {
               );
             }
 
+            if (denyReason === "ocr_emergency_stop") {
+              return jsonResponse(
+                {
+                  success: false,
+                  error: "OCR_SERVICE_DISABLED",
+                  errorCode: "OCR_SERVICE_DISABLED",
+                  workerErrorCode: "OCR_SERVICE_DISABLED",
+                  errorCategory: "service_unavailable",
+                  message: "Receipt scanning service is temporarily disabled.",
+                  usage: usageMeta,
+                },
+                503,
+                cors
+              );
+            }
+
+            if (denyReason === "ocr_config_unavailable") {
+              return jsonResponse(
+                {
+                  success: false,
+                  error: "OCR_CONFIG_UNAVAILABLE",
+                  errorCode: "OCR_CONFIG_UNAVAILABLE",
+                  workerErrorCode: "OCR_CONFIG_UNAVAILABLE",
+                  errorCategory: "service_unavailable",
+                  message: "Receipt scanning service is temporarily unavailable.",
+                  usage: usageMeta,
+                },
+                503,
+                cors
+              );
+            }
+
+            if (denyReason === "global_daily_limit_reached") {
+              return jsonResponse(
+                {
+                  success: false,
+                  error: "GLOBAL_DAILY_LIMIT_REACHED",
+                  errorCode: "GLOBAL_DAILY_LIMIT_REACHED",
+                  workerErrorCode: "GLOBAL_DAILY_LIMIT_REACHED",
+                  errorCategory: "technical_quota",
+                  message: "Daily service receipt scanning capacity reached. Please try again tomorrow (00:00 UTC).",
+                  usage: usageMeta,
+                },
+                429,
+                cors
+              );
+            }
+
+            if (denyReason === "global_monthly_limit_reached") {
+              return jsonResponse(
+                {
+                  success: false,
+                  error: "GLOBAL_MONTHLY_LIMIT_REACHED",
+                  errorCode: "GLOBAL_MONTHLY_LIMIT_REACHED",
+                  workerErrorCode: "GLOBAL_MONTHLY_LIMIT_REACHED",
+                  errorCategory: "technical_quota",
+                  message: "Monthly service receipt scanning capacity reached. Please try again next month.",
+                  usage: usageMeta,
+                },
+                429,
+                cors
+              );
+            }
+
+            if (denyReason === "global_limit_reached") {
+              return jsonResponse(
+                {
+                  success: false,
+                  error: "GLOBAL_LIMIT_REACHED",
+                  errorCode: "GLOBAL_LIMIT_REACHED",
+                  workerErrorCode: "GLOBAL_LIMIT_REACHED",
+                  errorCategory: "technical_quota",
+                  message: "Service receipt scanning capacity reached. Please try again later.",
+                  usage: usageMeta,
+                },
+                429,
+                cors
+              );
+            }
+
+            if (denyReason === "daily_limit_reached") {
+              return jsonResponse(
+                {
+                  success: false,
+                  error: "DAILY_LIMIT_REACHED",
+                  errorCode: "DAILY_LIMIT_REACHED",
+                  workerErrorCode: "DAILY_LIMIT_REACHED",
+                  errorCategory: "technical_quota",
+                  message: "Daily free OCR scan limit reached. Resets at 00:00 UTC.",
+                  usage: usageMeta,
+                },
+                429,
+                cors
+              );
+            }
+
+            if (denyReason === "monthly_limit_reached") {
+              return jsonResponse(
+                {
+                  success: false,
+                  error: "MONTHLY_LIMIT_REACHED",
+                  errorCode: "MONTHLY_LIMIT_REACHED",
+                  workerErrorCode: "MONTHLY_LIMIT_REACHED",
+                  errorCategory: isFreeCommunityMode
+                    ? "technical_quota"
+                    : "subscription_quota",
+                  message: isFreeCommunityMode
+                    ? "Monthly free OCR scan limit reached."
+                    : usageMeta.effective_entitlement === "TRIAL"
+                    ? "Your trial receipt scanning limit has been reached."
+                    : "Monthly receipt scanning limit reached.",
+                  usage: usageMeta,
+                },
+                429,
+                cors
+              );
+            }
+
             if (denyReason === "limit_reached") {
               return jsonResponse(
                 {
@@ -1637,11 +1893,14 @@ export default {
                   error: "LIMIT_REACHED",
                   errorCode: "LIMIT_REACHED",
                   workerErrorCode: "LIMIT_REACHED",
-                  errorCategory: "subscription_quota",
-                  message:
-                    usageMeta.effective_entitlement === "TRIAL"
-                      ? "Your trial receipt scanning limit has been reached."
-                      : "Monthly receipt scanning limit reached.",
+                  errorCategory: isFreeCommunityMode
+                    ? "technical_quota"
+                    : "subscription_quota",
+                  message: isFreeCommunityMode
+                    ? "Monthly free OCR scan limit reached."
+                    : usageMeta.effective_entitlement === "TRIAL"
+                    ? "Your trial receipt scanning limit has been reached."
+                    : "Monthly receipt scanning limit reached.",
                   usage: usageMeta,
                 },
                 429,
@@ -1842,7 +2101,7 @@ export default {
           });
           return jsonResponse(sanitizedFailure.body, sanitizedFailure.status, cors);
         } catch {
-          let refundResult: { refunded: boolean; usage_stats?: SanitizedUsageStats | null } = {
+          let refundResult: RefundRpcOutcome = {
             refunded: false,
           };
           if (consumedThisCall && !geminiSucceeded && rpcResult) {
@@ -1854,25 +2113,12 @@ export default {
             });
           }
 
-          const restoredStats = refundResult.refunded
-            ? refundResult.usage_stats ?? sanitizeUsageStats(rpcResult?.usage_stats)
-            : sanitizeUsageStats(rpcResult?.usage_stats);
-          const restoredUsed =
-            rpcResult && refundResult.refunded
-              ? restoredStats?.ocr_used ?? Math.max(0, Number(rpcResult.used || 1) - 1)
-              : Number(rpcResult?.used || 0);
           const fallbackUsage = rpcResult
-            ? buildSafeUsageMetadata(rpcResult, payload.requestId, {
-                consumed: !refundResult.refunded,
-                refunded: refundResult.refunded,
-                used: restoredUsed,
-                remaining: rpcResult.is_admin_unrestricted
-                  ? null
-                  : rpcResult.limit !== null && rpcResult.limit !== undefined
-                  ? Math.max(0, Number(rpcResult.limit) - restoredUsed)
-                  : null,
-                usage_stats: restoredStats,
-              })
+            ? buildSafeUsageMetadata(
+                rpcResult,
+                payload.requestId,
+                buildRefundedUsageOverrides(rpcResult, refundResult)
+              )
             : undefined;
 
           return jsonResponse(

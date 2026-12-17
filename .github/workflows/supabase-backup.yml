@@ -28,7 +28,7 @@ jobs:
       - name: Setup official Supabase CLI
         uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: "3.6.0"
 
       - name: Validate secrets and prepare isolated temporary directories
         shell: bash

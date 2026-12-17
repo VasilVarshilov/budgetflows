@@ -27,6 +27,7 @@ import {
 interface AdminUserDetailsModalProps {
   user: AdminUserRecord | null;
   currentAdminUserId: string | null;
+  freeCommunityMode?: boolean;
   onClose: () => void;
   onUpdatePlan: (
     userId: string,
@@ -91,6 +92,7 @@ function renderDeviceIcon(label: string) {
 export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
   user,
   currentAdminUserId,
+  freeCommunityMode = false,
   onClose,
   onUpdatePlan,
   onExpireTrial,
@@ -780,10 +782,32 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                     </button>
                   </div>
                 </div>
-                <div className="flex items-center justify-between py-1.5">
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800/80">
                   <span className="text-slate-600 dark:text-slate-400">Usage Reset Date</span>
                   <span className="font-medium tabular-nums text-slate-900 dark:text-white">
                     {formatDateTime(user.usageResetDate)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800/80">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    Community OCR Today (UTC)
+                    {freeCommunityMode ? "" : " (Paused)"}
+                  </span>
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {isAdminAccount
+                      ? `${user.communityOcrDailyUsed ?? 0} (Exempt per-user; global cap applies)`
+                      : user.communityOcrDailyUsed ?? 0}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    Community OCR Month (UTC)
+                    {freeCommunityMode ? "" : " (Paused)"}
+                  </span>
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {isAdminAccount
+                      ? `${user.communityOcrMonthlyUsed ?? 0} (Exempt per-user; global cap applies)`
+                      : user.communityOcrMonthlyUsed ?? 0}
                   </span>
                 </div>
               </div>
