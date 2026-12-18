@@ -140,11 +140,11 @@ export const BrandHeaderLockup: React.FC<{
   showText?: boolean;
 }> = ({ className = "", showText = true }) => {
   return (
-    <div className={`inline-flex items-center gap-1.5 sm:gap-2.5 shrink min-w-0 max-w-full ${className}`}>
+    <div className={`inline-flex items-center gap-1.5 sm:gap-2.5 shrink-0 ${className}`}>
       <BrandMark size={32} className="w-6 h-6 min-[390px]:w-7 min-[390px]:h-7 sm:w-8 sm:h-8 shrink-0" />
       {showText && (
-        <div className="flex flex-col leading-none min-w-0">
-          <span className="font-extrabold text-[12.5px] min-[390px]:text-[14px] sm:text-[17px] leading-[1.1] tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
+        <div className="flex flex-col leading-none shrink-0">
+          <span className="font-extrabold text-[12.5px] min-[375px]:text-[13.5px] min-[420px]:text-[15px] sm:text-[17px] leading-[1.1] tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
             Budget Force{" "}
             <span className="text-sky-600 dark:text-sky-400">365</span>
           </span>

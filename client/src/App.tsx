@@ -60,7 +60,7 @@ import {
 } from "@/components/brand/BrandLogo";
 import { AboutModal } from "@/components/brand/AboutModal";
 import { SupportModal } from "@/components/brand/SupportModal";
-import { Cloud, Coffee, Crown, DownloadCloud, FileText, FlaskConical, Info, Lock, LogOut, Share2, Shield, ShieldCheck, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
+import { Cloud, CloudAlert, CloudOff, Coffee, Crown, DownloadCloud, FlaskConical, Info, Lock, LogOut, Share2, ShieldCheck, UploadCloud, AlertTriangle, UserCheck } from "lucide-react";
 import { AdminPortalTab } from "@/components/admin/AdminPortalTab";
 import { getOrCreateDeviceId } from "@/storage/supabase/SupabaseCloudLayer";
 import { sendDeviceHeartbeat } from "@/utils/adminApi";
@@ -1823,6 +1823,10 @@ const AppContent: React.FC = () => {
             setIsAboutOpen(false);
             setIsSupportOpen(true);
           }}
+          onOpenLegal={(doc) => {
+            setIsAboutOpen(false);
+            setLegalModalDoc(doc);
+          }}
         />
         <SupportModal
           isOpen={isSupportOpen}
@@ -1900,13 +1904,13 @@ const AppContent: React.FC = () => {
         <div className="max-w-6xl mx-auto header-safe-x">
           {/* Row 1: Brand Logo, Active Month & Controls */}
           <div className="flex justify-between items-center h-14 sm:h-15 gap-1.5 sm:gap-2 border-b border-slate-100 dark:border-slate-800/80">
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink min-w-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={handleHeaderHomeClick}
                 aria-label={`${APP_NAME} — ${t("nav.dashboard")}`}
                 title={t("nav.dashboard")}
-                className="inline-flex items-center text-left rounded-xl py-1 pr-1 -ml-1 pl-1 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 active:scale-[0.98] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70 shrink min-w-0 max-w-full"
+                className="inline-flex items-center text-left rounded-xl py-1 pr-1 -ml-1 pl-1 hover:bg-slate-100/80 dark:hover:bg-slate-800/70 active:scale-[0.98] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70 shrink-0"
               >
                 <BrandHeaderLockup />
               </button>
@@ -1915,7 +1919,7 @@ const AppContent: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div className="flex items-center gap-0.5 min-[360px]:gap-1 sm:gap-1.5 shrink-0">
               {/* Compact Account Icon Entry Point (Avatar or Initial) */}
               <div ref={userMenuRef} className="relative shrink-0">
                 <button
@@ -1925,7 +1929,7 @@ const AppContent: React.FC = () => {
                   aria-expanded={userMenuOpen}
                   aria-label={t("auth.accountIconAria")}
                   title={accountDisplayName}
-                  className={`h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 overflow-hidden ${
+                  className={`h-7 w-7 min-[360px]:h-8 min-[360px]:w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 overflow-hidden ${
                     userMenuOpen
                       ? "ring-2 ring-indigo-500/70 border-indigo-400 dark:border-indigo-500"
                       : "border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-600"
@@ -2013,7 +2017,7 @@ const AppContent: React.FC = () => {
                         )}
                         <span className="truncate">
                           {freeCommunityMode && !isSimulationActive
-                            ? t("subscription.freeCommunityEdition")
+                            ? t("nav.settings")
                             : t("auth.subscriptionMenu")}
                         </span>
                       </button>
@@ -2065,40 +2069,54 @@ const AppContent: React.FC = () => {
               {(isSupabaseCloudActive ||
                 cloudAuthMethod === "email" ||
                 cloudAuthMethod === "google") &&
-              supabaseUser ? (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("backup")}
-                  title={
-                    !isOnline || supabaseSyncStatus === "offline"
-                      ? t("header.cloudOfflineShort")
-                      : supabaseSyncStatus === "syncing"
-                      ? t("header.cloudSyncingShort")
-                      : supabaseSyncStatus === "error"
-                      ? t("header.cloudError")
-                      : supabaseLastSyncTime
-                      ? `${t("header.cloudActiveTooltip")} (${new Date(supabaseLastSyncTime).toLocaleTimeString()})`
-                      : t("header.cloudActiveTooltip")
-                  }
-                  className="h-8 w-8 sm:h-9 sm:w-auto inline-flex items-center justify-center gap-1.5 sm:px-2.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer border border-slate-200 dark:border-slate-700 whitespace-nowrap shrink-0"
-                >
-                  <Cloud className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="hidden lg:inline text-[11px] font-semibold">
-                    {t("header.cloudShort")}
-                  </span>
-                  <span
-                    className={`w-2 h-2 rounded-full shrink-0 ${
-                      !isOnline || supabaseSyncStatus === "offline"
-                        ? "bg-amber-400"
-                        : supabaseSyncStatus === "syncing"
-                        ? "bg-blue-500 animate-pulse"
-                        : supabaseSyncStatus === "error"
-                        ? "bg-rose-500"
-                        : "bg-emerald-500"
-                    }`}
-                  />
-                </button>
-              ) : null}
+              supabaseUser ? (() => {
+                const isCloudOffline = !isOnline || supabaseSyncStatus === "offline";
+                const isCloudSyncing = !isCloudOffline && supabaseSyncStatus === "syncing";
+                const isCloudError = !isCloudOffline && supabaseSyncStatus === "error";
+                const cloudTooltip = isCloudOffline
+                  ? t("header.cloudOfflineShort")
+                  : isCloudSyncing
+                  ? t("header.cloudSyncingShort")
+                  : isCloudError
+                  ? t("header.cloudError")
+                  : supabaseLastSyncTime
+                  ? `${t("header.cloudActiveTooltip")} (${new Date(supabaseLastSyncTime).toLocaleTimeString()})`
+                  : t("header.cloudActiveTooltip");
+
+                const cloudSurfaceClass = isCloudOffline
+                  ? "border-amber-200/90 dark:border-amber-800/70 bg-amber-50/90 hover:bg-amber-100/80 dark:bg-amber-950/35 dark:hover:bg-amber-950/55 text-amber-700 dark:text-amber-300"
+                  : isCloudSyncing
+                  ? "border-sky-200/90 dark:border-sky-800/70 bg-sky-50/90 hover:bg-sky-100/80 dark:bg-sky-950/35 dark:hover:bg-sky-950/55 text-sky-700 dark:text-sky-300"
+                  : isCloudError
+                  ? "border-rose-200/90 dark:border-rose-800/70 bg-rose-50/90 hover:bg-rose-100/80 dark:bg-rose-950/35 dark:hover:bg-rose-950/55 text-rose-700 dark:text-rose-300"
+                  : "border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-800 dark:hover:bg-slate-700/80 text-slate-700 dark:text-slate-200";
+
+                return (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("backup")}
+                    aria-label={cloudTooltip}
+                    title={cloudTooltip}
+                    className={`h-7 w-7 min-[360px]:h-8 min-[360px]:w-8 sm:h-9 sm:w-auto inline-flex items-center justify-center gap-1.5 sm:px-2.5 rounded-xl border text-xs font-semibold shadow-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/70 ${cloudSurfaceClass}`}
+                  >
+                    {isCloudOffline ? (
+                      <CloudOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ) : isCloudError ? (
+                      <CloudAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    ) : isCloudSyncing ? (
+                      <Cloud className="w-4 h-4 animate-pulse shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Cloud
+                        className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="hidden lg:inline text-[11px] font-semibold">
+                      {t("header.cloudShort")}
+                    </span>
+                  </button>
+                );
+              })() : null}
 
               <ThemeToggle />
               <LanguageSwitcher />
@@ -2358,22 +2376,6 @@ const AppContent: React.FC = () => {
               <Share2 className="w-3.5 h-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
               <span>{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => setLegalModalDoc("privacy")}
-              className="shrink-0 inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Shield className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
-              <span>{t("legal.privacyPolicy")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setLegalModalDoc("terms")}
-              className="shrink-0 inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <FileText className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
-              <span>{t("legal.termsOfService")}</span>
-            </button>
           </div>
         </div>
       </footer>
@@ -2384,6 +2386,10 @@ const AppContent: React.FC = () => {
         onOpenSupport={() => {
           setIsAboutOpen(false);
           setIsSupportOpen(true);
+        }}
+        onOpenLegal={(doc) => {
+          setIsAboutOpen(false);
+          setLegalModalDoc(doc);
         }}
       />
       <SupportModal
@@ -2510,28 +2516,6 @@ const AppContent: React.FC = () => {
                   <span>
                     {shareCopied ? t("header.copiedShort") : t("brand.share")}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMoreOpen(false);
-                    setLegalModalDoc("privacy");
-                  }}
-                  className="min-h-[44px] shrink-0 px-1 inline-flex items-center justify-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white active:opacity-75 font-medium transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <Shield className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
-                  <span>{t("legal.privacyPolicy")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileMoreOpen(false);
-                    setLegalModalDoc("terms");
-                  }}
-                  className="min-h-[44px] shrink-0 px-1 inline-flex items-center justify-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white active:opacity-75 font-medium transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  <FileText className="w-3.5 h-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
-                  <span>{t("legal.termsOfService")}</span>
                 </button>
               </div>
             </div>

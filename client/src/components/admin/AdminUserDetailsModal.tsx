@@ -790,7 +790,7 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                 </div>
                 <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800/80">
                   <span className="text-slate-600 dark:text-slate-400">
-                    Community OCR Today (UTC)
+                    OCR Used Today (UTC)
                     {freeCommunityMode ? "" : " (Paused)"}
                   </span>
                   <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
@@ -799,15 +799,35 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                       : user.communityOcrDailyUsed ?? 0}
                   </span>
                 </div>
-                <div className="flex items-center justify-between py-1.5">
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800/80">
                   <span className="text-slate-600 dark:text-slate-400">
-                    Community OCR Month (UTC)
+                    OCR Used This Month (UTC)
                     {freeCommunityMode ? "" : " (Paused)"}
                   </span>
                   <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
                     {isAdminAccount
                       ? `${user.communityOcrMonthlyUsed ?? 0} (Exempt per-user; global cap applies)`
                       : user.communityOcrMonthlyUsed ?? 0}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800/80">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    Credits Earned This Month (UTC)
+                  </span>
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {isAdminAccount
+                      ? "Exempt (Admin Unrestricted)"
+                      : `${user.communityOcrEarnedCredits ?? "—"} / ${user.communityOcrMonthlyMaxCredits ?? "—"}`}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    Credits Available Now
+                  </span>
+                  <span className="font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
+                    {isAdminAccount
+                      ? "Unlimited (Global cap applies)"
+                      : user.communityOcrAvailableCredits ?? "—"}
                   </span>
                 </div>
               </div>

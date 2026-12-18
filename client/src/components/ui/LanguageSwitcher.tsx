@@ -45,7 +45,7 @@ export const LanguageSwitcher: React.FC = () => {
         aria-haspopup="menu"
         aria-expanded={isOpen}
         title={`${t("language.label")}: ${activeOption.nativeName}`}
-        className="flex h-8 w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 sm:px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 shadow-xs hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-colors cursor-pointer shrink-0"
+        className="flex h-7 w-7 min-[360px]:h-8 min-[360px]:w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 sm:px-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 shadow-xs hover:bg-slate-50 dark:hover:bg-slate-700/80 transition-colors cursor-pointer shrink-0"
       >
         <BookOpen className="h-4 w-4 text-slate-600 dark:text-slate-300 shrink-0" />
         <span className="hidden sm:inline uppercase tracking-wide">

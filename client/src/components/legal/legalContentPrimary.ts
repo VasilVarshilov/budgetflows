@@ -15,7 +15,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "1. Data Controller & Contact Details",
           paragraphs: [
             "Budget Force 365 is operated by Vasil Varshilov, acting as an Individual / Natural Person based in Bulgaria, European Union. No registered commercial company, registration number, or VAT entity currently exists.",
-            "For privacy inquiries, GDPR requests, or data access/erasure questions, contact vasil.varshilov13@gmail.com. Formal postal correspondence address (if required): [PLACEHOLDER: Formal Correspondence Address, Bulgaria, European Union]. Data Protection Officer (DPO): Not applicable (no statutory DPO appointed; direct contact at vasil.varshilov13@gmail.com).",
+            "For privacy inquiries, GDPR requests, or data access/erasure questions, contact vasil.varshilov@yahoo.com. Formal postal correspondence address (if required): [PLACEHOLDER: Formal Correspondence Address, Bulgaria, European Union]. Data Protection Officer (DPO): Not applicable (no statutory DPO appointed; direct contact at vasil.varshilov@yahoo.com).",
           ],
         },
         {
@@ -97,7 +97,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "9. Your Rights (GDPR / EEA / UK)",
           paragraphs: [
             "Subject to applicable law, you have the right to access, rectify, export (via JSON/CSV backup tools), restrict processing, object to legitimate-interest processing, withdraw optional consent (such as disconnecting Google Drive), and permanently erase your account (`Settings → Account & Deletion`).",
-            "To exercise your rights, contact vasil.varshilov13@gmail.com. You also have the right to lodge a complaint with the Bulgarian Commission for Personal Data Protection (CPDP) or your local EU/EEA Data Protection Supervisory Authority ([PLACEHOLDER: Supervisory Authority Contact URL]).",
+            "To exercise your rights, contact vasil.varshilov@yahoo.com. You also have the right to lodge a complaint with the Bulgarian Commission for Personal Data Protection (CPDP) or your local EU/EEA Data Protection Supervisory Authority ([PLACEHOLDER: Supervisory Authority Contact URL]).",
           ],
         },
         {
@@ -125,7 +125,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
     },
     terms: {
       title: "Terms of Service",
-      subtitle: "Budget Force 365 — Free Community Service Terms & Voluntary Support",
+      subtitle: "Budget Force 365 — Free Service Terms & Voluntary Support",
       effectiveLabel: "Review / Publication Date",
       versionLabel: "Version",
       placeholderBanner:
@@ -136,7 +136,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "1. Acceptance of Terms",
           paragraphs: [
             "By creating an account, checking the consent box during registration, or continuing to use Budget Force 365, you agree to these Terms of Service (Version 2.0-community) and acknowledge our Privacy Policy.",
-            "Operator: Vasil Varshilov (Individual / Natural Person), Bulgaria, European Union. Contact email: vasil.varshilov13@gmail.com. No registered company currently exists. Formal correspondence address (if applicable): [PLACEHOLDER: Correspondence Address, Bulgaria, EU].",
+            "Operator: Vasil Varshilov (Individual / Natural Person), Bulgaria, European Union. Contact email: vasil.varshilov@yahoo.com. No registered company currently exists. Formal correspondence address (if applicable): [PLACEHOLDER: Correspondence Address, Bulgaria, EU].",
           ],
         },
         {
@@ -158,7 +158,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "accounts",
           heading: "4. Account Registration & Security",
           paragraphs: [
-            "You are responsible for keeping your login password and Google OAuth account secure. Report suspected unauthorized access promptly to vasil.varshilov13@gmail.com.",
+            "You are responsible for keeping your login password and Google OAuth account secure. Report suspected unauthorized access promptly to vasil.varshilov@yahoo.com.",
           ],
         },
         {
@@ -242,7 +242,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "availability",
           heading: "14. Service Availability & Maintenance",
           paragraphs: [
-            "Budget Force 365 relies on third-party infrastructure (GitHub Pages, Supabase, Cloudflare, Google APIs) and is provided as a free community service without a guaranteed uptime SLA.",
+            "Budget Force 365 relies on third-party infrastructure (GitHub Pages, Supabase, Cloudflare, Google APIs) and is provided free of charge without a guaranteed uptime SLA.",
           ],
         },
         {
@@ -277,7 +277,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "contact",
           heading: "19. Contact & Legal Notices",
           paragraphs: [
-            "Legal notices and support inquiries may be sent to Vasil Varshilov at vasil.varshilov13@gmail.com (Bulgaria, European Union; postal notice details: [PLACEHOLDER: Formal Correspondence Address if Applicable]).",
+            "Legal notices and support inquiries may be sent to Vasil Varshilov at vasil.varshilov@yahoo.com (Bulgaria, European Union; postal notice details: [PLACEHOLDER: Formal Correspondence Address if Applicable]).",
           ],
         },
       ],
@@ -297,7 +297,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "1. Администратор на лични данни и контакти",
           paragraphs: [
             "Budget Force 365 се управлява от Васил Вършилов като Физическо лице (индивидуален оператор) с местонахождение в България, Европейски съюз. Към момента няма регистрирано търговско дружество, ЕИК или ДДС регистрация.",
-            "За въпроси относно поверителността, GDPR права или изтриване на данни пишете на vasil.varshilov13@gmail.com. Адрес за писмена кореспонденция (ако е приложим): [PLACEHOLDER: Адрес за кореспонденция, България, ЕС]. Длъжностно лице по защита на данните (ДЛЗД): Неприложимо (няма назначено ДЛЗД за индивидуален оператор; директен контакт: vasil.varshilov13@gmail.com).",
+            "За въпроси относно поверителността, GDPR права или изтриване на данни пишете на vasil.varshilov@yahoo.com. Адрес за писмена кореспонденция (ако е приложим): [PLACEHOLDER: Адрес за кореспонденция, България, ЕС]. Длъжностно лице по защита на данните (ДЛЗД): Неприложимо (няма назначено ДЛЗД за индивидуален оператор; директен контакт: vasil.varshilov@yahoo.com).",
           ],
         },
         {
@@ -379,7 +379,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "9. Вашите права по GDPR",
           paragraphs: [
             "Имате право на достъп, корекция, експорт (JSON/CSV), ограничаване, възражение, оттегляне на съгласие и трайно изтриване чрез `Настройки → Профил и изтриване`.",
-            "За упражняване на правата пишете на vasil.varshilov13@gmail.com. Имате право на жалба до Комисията за защита на личните данни (КЗЛД) в България или вашия местен надзорен орган ([PLACEHOLDER: Линк към надзорния орган]).",
+            "За упражняване на правата пишете на vasil.varshilov@yahoo.com. Имате право на жалба до Комисията за защита на личните данни (КЗЛД) в България или вашия местен надзорен орган ([PLACEHOLDER: Линк към надзорния орган]).",
           ],
         },
         {
@@ -407,7 +407,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
     },
     terms: {
       title: "Условия за ползване",
-      subtitle: "Budget Force 365 — Условия за безплатната общностна версия и доброволна подкрепа",
+      subtitle: "Budget Force 365 — Условия за безплатната услуга и доброволна подкрепа",
       effectiveLabel: "Дата на преглед / публикация",
       versionLabel: "Версия",
       placeholderBanner:
@@ -418,7 +418,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "1. Приемане на условията",
           paragraphs: [
             "С регистрацията си, отметката за съгласие или продължаващото използване на Budget Force 365 приемате тези Условия за ползване (версия 2.0-community) и се запознавате с Политиката за поверителност.",
-            "Оператор: Васил Вършилов (Физическо лице / Индивидуален оператор), България, Европейски съюз. Имейл за контакт: vasil.varshilov13@gmail.com. Няма регистрирано търговско дружество. Адрес за официална кореспонденция (при нужда): [PLACEHOLDER: Адрес за кореспонденция, България, ЕС].",
+            "Оператор: Васил Вършилов (Физическо лице / Индивидуален оператор), България, Европейски съюз. Имейл за контакт: vasil.varshilov@yahoo.com. Няма регистрирано търговско дружество. Адрес за официална кореспонденция (при нужда): [PLACEHOLDER: Адрес за кореспонденция, България, ЕС].",
           ],
         },
         {
@@ -439,7 +439,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "accounts",
           heading: "4. Регистрация и сигурност на профила",
           paragraphs: [
-            "Вие носите отговорност за защитата на своята парола и Google сесия. Уведомете ни незабавно на vasil.varshilov13@gmail.com при съмнение за неоторизиран достъп.",
+            "Вие носите отговорност за защитата на своята парола и Google сесия. Уведомете ни незабавно на vasil.varshilov@yahoo.com при съмнение за неоторизиран достъп.",
           ],
         },
         {
@@ -558,7 +558,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "contact",
           heading: "19. Контакти за правни уведомления",
           paragraphs: [
-            "Свържете се с Васил Вършилов на vasil.varshilov13@gmail.com (България, ЕС; адрес за официална кореспонденция при нужда: [PLACEHOLDER: Адрес за кореспонденция]).",
+            "Свържете се с Васил Вършилов на vasil.varshilov@yahoo.com (България, ЕС; адрес за официална кореспонденция при нужда: [PLACEHOLDER: Адрес за кореспонденция]).",
           ],
         },
       ],
@@ -578,7 +578,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "1. Verantwortlicher und Kontaktdaten",
           paragraphs: [
             "Budget Force 365 wird betrieben von Vasil Varshilov als Einzelperson / natürliche Person mit Sitz in Bulgarien, Europäische Union. Derzeit besteht kein eingetragenes Unternehmen, keine Handelsregister- und keine USt-IdNr.",
-            "Datenschutzanfragen und DSGVO-Ersuchen richten Sie bitte an vasil.varshilov13@gmail.com. Postanschrift für förmliche Mitteilungen (falls erforderlich): [PLACEHOLDER: Korrespondenzadresse, Bulgarien, EU]. Datenschutzbeauftragter (DSB): Nicht anwendbar (kein gesetzlich bestellter DSB; direkter Kontakt unter vasil.varshilov13@gmail.com).",
+            "Datenschutzanfragen und DSGVO-Ersuchen richten Sie bitte an vasil.varshilov@yahoo.com. Postanschrift für förmliche Mitteilungen (falls erforderlich): [PLACEHOLDER: Korrespondenzadresse, Bulgarien, EU]. Datenschutzbeauftragter (DSB): Nicht anwendbar (kein gesetzlich bestellter DSB; direkter Kontakt unter vasil.varshilov@yahoo.com).",
           ],
         },
         {
@@ -660,7 +660,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "9. Ihre Rechte nach DSGVO",
           paragraphs: [
             "Sie haben das Recht auf Auskunft, Berichtigung, Export (JSON/CSV), Einschränkung, Widerspruch, Widerruf von Einwilligungen sowie dauerhafte Löschung unter `Einstellungen → Konto & Löschung`.",
-            "Kontakt: vasil.varshilov13@gmail.com. Beschwerderecht bei der bulgarischen Datenschutzkommission (CPDP) oder Ihrer zuständigen EU-Aufsichtsbehörde ([PLACEHOLDER: Link zur Aufsichtsbehörde]).",
+            "Kontakt: vasil.varshilov@yahoo.com. Beschwerderecht bei der bulgarischen Datenschutzkommission (CPDP) oder Ihrer zuständigen EU-Aufsichtsbehörde ([PLACEHOLDER: Link zur Aufsichtsbehörde]).",
           ],
         },
         {
@@ -688,7 +688,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
     },
     terms: {
       title: "Nutzungsbedingungen",
-      subtitle: "Budget Force 365 — Kostenlose Community-Version & freiwillige Unterstützung",
+      subtitle: "Budget Force 365 — Kostenlose Nutzung & freiwillige Unterstützung",
       effectiveLabel: "Prüf- / Veröffentlichungsdatum",
       versionLabel: "Version",
       placeholderBanner:
@@ -699,7 +699,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "1. Zustimmung zu den Bedingungen",
           paragraphs: [
             "Mit Registrierung, Aktivierung der Zustimmungs-Checkbox oder weiterer Nutzung akzeptieren Sie diese Nutzungsbedingungen (Version 2.0-community) und nehmen die Datenschutzerklärung zur Kenntnis.",
-            "Betreiber: Vasil Varshilov (Einzelperson / natürliche Person), Bulgarien, Europäische Union. Kontakt: vasil.varshilov13@gmail.com. Kein eingetragenes Unternehmen. Postanschrift (falls erforderlich): [PLACEHOLDER: Korrespondenzadresse, Bulgarien, EU].",
+            "Betreiber: Vasil Varshilov (Einzelperson / natürliche Person), Bulgarien, Europäische Union. Kontakt: vasil.varshilov@yahoo.com. Kein eingetragenes Unternehmen. Postanschrift (falls erforderlich): [PLACEHOLDER: Korrespondenzadresse, Bulgarien, EU].",
           ],
         },
         {
@@ -720,7 +720,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "accounts",
           heading: "4. Kontoregistrierung und Sicherheit",
           paragraphs: [
-            "Schützen Sie Ihre Zugangsdaten und Google-Anmeldung vertraulich. Melden Sie unbefugte Zugriffe bitte an vasil.varshilov13@gmail.com.",
+            "Schützen Sie Ihre Zugangsdaten und Google-Anmeldung vertraulich. Melden Sie unbefugte Zugriffe bitte an vasil.varshilov@yahoo.com.",
           ],
         },
         {
@@ -839,7 +839,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "contact",
           heading: "19. Rechtlicher Kontakt",
           paragraphs: [
-            "Rechtliche Mitteilungen an Vasil Varshilov: vasil.varshilov13@gmail.com (Bulgarien, EU; Postanschrift falls anwendbar: [PLACEHOLDER: Korrespondenzadresse]).",
+            "Rechtliche Mitteilungen an Vasil Varshilov: vasil.varshilov@yahoo.com (Bulgarien, EU; Postanschrift falls anwendbar: [PLACEHOLDER: Korrespondenzadresse]).",
           ],
         },
       ],

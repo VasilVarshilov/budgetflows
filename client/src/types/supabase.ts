@@ -96,6 +96,11 @@ export interface AppRuntimeConfig {
   freeCommunityMode: boolean;
   communityOcrDailyLimit: number | null;
   communityOcrMonthlyLimit: number | null;
+  creditModel?: string;
+  monthlyMaxCredits?: number | null;
+  utcMonthDays?: number | null;
+  nextCreditAt?: string | null;
+  monthlyResetAt?: string | null;
   ocrEmergencyStop: boolean;
   runtimeConfigAvailable: boolean;
   updatedAt?: string | null;
@@ -103,12 +108,22 @@ export interface AppRuntimeConfig {
 
 export interface CommunityOcrUsageSnapshot {
   freeCommunityMode: boolean;
+  creditModel?: string;
   dailyUsed: number;
   dailyLimit: number | null;
   dailyRemaining: number | null;
   monthlyUsed: number;
   monthlyLimit: number | null;
   monthlyRemaining: number | null;
+  earnedCredits?: number | null;
+  usedCredits?: number;
+  availableCredits?: number | null;
+  monthlyMaxCredits?: number | null;
+  daysInMonth?: number | null;
+  registrationUtcDate?: string | null;
+  registeredAt?: string | null;
+  nextCreditAt?: string | null;
+  monthlyResetAt?: string | null;
   utcDayKey: string;
   utcMonthKey: string;
 }

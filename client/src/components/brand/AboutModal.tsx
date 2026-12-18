@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, Coffee, Copy, Mail, Share2, X } from "lucide-react";
+import { Check, Coffee, Copy, FileText, Mail, Share2, Shield, X } from "lucide-react";
 import {
   APP_NAME,
   APP_PRODUCTION_URL,
@@ -7,15 +7,22 @@ import {
   BrandMark,
   BrandTagline,
 } from "./BrandLogo";
+import type { LegalDocKind } from "@/components/legal/legalTypes";
 import { useI18n } from "@/i18n";
 
 interface AboutModalProps {
   isOpen: boolean;
   onClose: () => void;
   onOpenSupport?: () => void;
+  onOpenLegal?: (doc: LegalDocKind) => void;
 }
 
-export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, onOpenSupport }) => {
+export const AboutModal: React.FC<AboutModalProps> = ({
+  isOpen,
+  onClose,
+  onOpenSupport,
+  onOpenLegal,
+}) => {
   const [shareCopied, setShareCopied] = useState(false);
   const [emailCopied, setEmailCopied] = useState(false);
   const { t } = useI18n();
@@ -190,6 +197,33 @@ export const AboutModal: React.FC<AboutModalProps> = ({ isOpen, onClose, onOpenS
                 )}
               </button>
             </div>
+
+            {onOpenLegal && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenLegal("privacy");
+                  }}
+                  className="min-h-[40px] min-w-0 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 border border-slate-200/90 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <Shield className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="truncate">{t("legal.privacyPolicy")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenLegal("terms");
+                  }}
+                  className="min-h-[40px] min-w-0 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 border border-slate-200/90 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span className="truncate">{t("legal.termsOfService")}</span>
+                </button>
+              </div>
+            )}
 
             <button
               type="button"

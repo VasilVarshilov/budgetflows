@@ -79,7 +79,8 @@ check("Privacy Policy and Terms disclose accurate infrastructure, placeholders, 
     assert.match(combined, /appDataFolder/, `${lang}: missing Google Drive appDataFolder disclosure`);
     assert.match(combined, /Google.?Drive/i, `${lang}: missing Google Drive disclosure`);
     assert.match(combined, /Revolut/i, `${lang}: missing Revolut disclosure`);
-    assert.match(combined, /vasil\.varshilov13@gmail\.com/, `${lang}: missing controller contact email`);
+    assert.match(combined, /vasil\.varshilov@yahoo\.com/, `${lang}: missing controller contact email`);
+    assert.doesNotMatch(combined, /vasil\.varshilov13@gmail\.com/, `${lang}: stale admin email leaked into legal docs`);
     if (lang === "bg") {
       assert.match(combined, /Васил Вършилов/, "bg: missing Cyrillic operator name");
     } else {
@@ -231,6 +232,7 @@ check("Account Deletion UI, Subscription Management tabs, Legal Modal, and App w
   const appTsx = readRepoFile("client/src/App.tsx");
   assert.match(appTsx, /TermsAcceptanceGate/);
   assert.match(appTsx, /LegalDocumentModal/);
+  assert.match(appTsx, /onOpenLegal=\{\(doc\) =>/);
   assert.match(appTsx, /new URLSearchParams\(window\.location\.search\)\.get\("legal"\)/);
   assert.match(appTsx, /budgetflows:open-legal/);
   assert.match(appTsx, /POST_REAUTH_TAB_KEY/);

@@ -417,7 +417,7 @@ export const AdminPortalTab: React.FC = () => {
                       ? monitoring?.errorMessage ||
                         "Runtime OCR monitoring RPC is unavailable. OCR requests fail closed until configuration telemetry recovers."
                       : isCommunityActive
-                      ? "All application features are currently available free of charge with per-user daily/monthly & global OCR technical guardrails."
+                      ? "All application features are free with accumulating daily OCR credits (1 credit/UTC day, resets on the 1st UTC) and global capacity guardrails."
                       : "Standard commercial subscription plans (BASIC / PLUS / PREMIUM / TRIAL) are currently enforced."}
                   </p>
                 </div>
@@ -437,20 +437,23 @@ export const AdminPortalTab: React.FC = () => {
               <div className="p-3 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-rose-200 dark:border-rose-800 text-xs font-medium text-rose-900 dark:text-rose-200 flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
                 <span>
-                  Telemetry unavailable — apply Migration 014 or refresh after verifying RPC permissions (`admin_get_runtime_ocr_monitoring`).
+                  Telemetry unavailable — apply Migration 014 / 015 or refresh after verifying RPC permissions (`admin_get_runtime_ocr_monitoring`).
                 </span>
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 text-xs">
                 <div className="px-3 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900/75 border border-slate-200/70 dark:border-slate-700/70">
-                  <span className="block text-[11px] opacity-75">User OCR Quotas</span>
+                  <span className="block text-[11px] opacity-75">User OCR Credit Model</span>
                   <span className="font-bold tabular-nums">
                     {perUserDailyCap === null ||
                     perUserDailyCap < 1 ||
                     perUserMonthlyCap === null ||
                     perUserMonthlyCap < 1
                       ? "Blocked (Fail-Closed)"
-                      : `${perUserDailyCap} / day · ${perUserMonthlyCap} / mo`}
+                      : `+${perUserDailyCap} credit / UTC day · Max ${monitoring?.monthlyMaxCredits ?? monitoring?.utcMonthDays ?? perUserMonthlyCap}/mo`}
+                  </span>
+                  <span className="block text-[10px] opacity-70 mt-0.5">
+                    Accumulates daily · Resets 1st UTC
                   </span>
                 </div>
 

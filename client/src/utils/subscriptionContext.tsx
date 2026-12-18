@@ -48,6 +48,13 @@ interface SubscriptionContextValue {
   communityOcrMonthlyUsed: number;
   communityOcrDailyRemaining: number | null;
   communityOcrMonthlyRemaining: number | null;
+  communityOcrEarnedCredits: number | null;
+  communityOcrUsedCredits: number;
+  communityOcrAvailableCredits: number | null;
+  communityOcrMonthlyMaxCredits: number | null;
+  communityOcrDaysInMonth: number | null;
+  communityOcrNextCreditAt: string | null;
+  communityOcrMonthlyResetAt: string | null;
   ocrEmergencyStop: boolean;
   isEntitlementLoading: boolean;
   entitlementError: string | null;
@@ -239,6 +246,13 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
         communityOcrMonthlyUsed: snapshot.communityOcrMonthlyUsed,
         communityOcrDailyRemaining: snapshot.communityOcrDailyRemaining,
         communityOcrMonthlyRemaining: snapshot.communityOcrMonthlyRemaining,
+        communityOcrEarnedCredits: snapshot.communityOcrEarnedCredits,
+        communityOcrUsedCredits: snapshot.communityOcrUsedCredits,
+        communityOcrAvailableCredits: snapshot.communityOcrAvailableCredits,
+        communityOcrMonthlyMaxCredits: snapshot.communityOcrMonthlyMaxCredits,
+        communityOcrDaysInMonth: snapshot.communityOcrDaysInMonth,
+        communityOcrNextCreditAt: snapshot.communityOcrNextCreditAt,
+        communityOcrMonthlyResetAt: snapshot.communityOcrMonthlyResetAt,
         ocrEmergencyStop: snapshot.ocrEmergencyStop,
         isEntitlementLoading: snapshot.isEntitlementLoading,
         entitlementError: snapshot.entitlementError,
@@ -290,6 +304,13 @@ export function useSubscription(): SubscriptionContextValue {
     communityOcrMonthlyUsed: snapshot.communityOcrMonthlyUsed,
     communityOcrDailyRemaining: snapshot.communityOcrDailyRemaining,
     communityOcrMonthlyRemaining: snapshot.communityOcrMonthlyRemaining,
+    communityOcrEarnedCredits: snapshot.communityOcrEarnedCredits,
+    communityOcrUsedCredits: snapshot.communityOcrUsedCredits,
+    communityOcrAvailableCredits: snapshot.communityOcrAvailableCredits,
+    communityOcrMonthlyMaxCredits: snapshot.communityOcrMonthlyMaxCredits,
+    communityOcrDaysInMonth: snapshot.communityOcrDaysInMonth,
+    communityOcrNextCreditAt: snapshot.communityOcrNextCreditAt,
+    communityOcrMonthlyResetAt: snapshot.communityOcrMonthlyResetAt,
     ocrEmergencyStop: snapshot.ocrEmergencyStop,
     isEntitlementLoading: snapshot.isEntitlementLoading,
     entitlementError: snapshot.entitlementError,

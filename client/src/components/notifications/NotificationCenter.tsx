@@ -560,7 +560,7 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
             ? t("notifications.unreadCountAria", { count: unreadCount })
             : t("notifications.centerAria")
         }
-        className={`relative h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
+        className={`relative h-7 w-7 min-[360px]:h-8 min-[360px]:w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
           isOpen
             ? "bg-indigo-50 dark:bg-indigo-950/70 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300"
             : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"

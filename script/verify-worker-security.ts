@@ -65,6 +65,7 @@ interface SimulatedUserRow {
   ocr_used: number;
   ai_requests_used: number;
   usage_reset_date: string;
+  created_at?: string;
   community_daily_used?: number;
   community_monthly_used?: number;
 }
@@ -106,6 +107,8 @@ async function runVerification() {
     syncSupabaseSubscriptionSnapshot,
     clearAuthenticatedEntitlementSession,
   } = await import("../client/src/utils/subscriptionStorage");
+
+  const { computeAccumulatingOcrCredits } = await import("../shared/ocrCredits");
 
   const {
     parseReceiptTextLocally,
@@ -370,6 +373,13 @@ async function runVerification() {
         const mLim = mockCommunityMonthlyLimit ?? 0;
         const gdLim = mockGlobalDailyLimit ?? 0;
         const gmLim = mockGlobalMonthlyLimit ?? 0;
+        const nowDate = new Date(`${utcDay}T12:00:00.000Z`);
+        const regAt = user.created_at || `${utcDay}T00:00:00.000Z`;
+        const creditBefore = computeAccumulatingOcrCredits({
+          registeredAt: regAt,
+          now: nowDate,
+          usedThisMonth: curMonthlyUsed,
+        });
 
         if (dLim <= 0 || mLim <= 0 || gdLim <= 0 || gmLim <= 0) {
           return new Response(
@@ -396,17 +406,25 @@ async function runVerification() {
               consumed: false,
               reason: "global_daily_limit_reached",
               free_community_mode: true,
+              credit_model: "accumulating_daily_utc",
               effective_entitlement: effEnt,
               is_admin_unrestricted: isAdmin,
               used: curMonthlyUsed,
-              limit: isAdmin ? null : mLim,
-              remaining: isAdmin ? null : Math.max(0, mLim - curMonthlyUsed),
+              limit: isAdmin ? null : creditBefore.earnedCredits,
+              remaining: isAdmin ? null : creditBefore.availableCredits,
               daily_used: curDailyUsed,
               daily_limit: isAdmin ? null : dLim,
-              daily_remaining: isAdmin ? null : Math.max(0, dLim - curDailyUsed),
+              daily_remaining: isAdmin ? null : creditBefore.availableCredits,
               monthly_used: curMonthlyUsed,
-              monthly_limit: isAdmin ? null : mLim,
-              monthly_remaining: isAdmin ? null : Math.max(0, mLim - curMonthlyUsed),
+              monthly_limit: isAdmin ? null : creditBefore.daysInMonth,
+              monthly_remaining: isAdmin ? null : creditBefore.availableCredits,
+              earned_credits: isAdmin ? null : creditBefore.earnedCredits,
+              used_credits: curMonthlyUsed,
+              available_credits: isAdmin ? null : creditBefore.availableCredits,
+              monthly_max_credits: creditBefore.monthlyMaxCredits,
+              days_in_month: creditBefore.daysInMonth,
+              next_credit_at: creditBefore.nextCreditAt,
+              monthly_reset_at: creditBefore.monthlyResetAt,
               usage_stats: {
                 user_id: uid,
                 ocr_used: user.ocr_used,
@@ -425,17 +443,25 @@ async function runVerification() {
               consumed: false,
               reason: "global_monthly_limit_reached",
               free_community_mode: true,
+              credit_model: "accumulating_daily_utc",
               effective_entitlement: effEnt,
               is_admin_unrestricted: isAdmin,
               used: curMonthlyUsed,
-              limit: isAdmin ? null : mLim,
-              remaining: isAdmin ? null : Math.max(0, mLim - curMonthlyUsed),
+              limit: isAdmin ? null : creditBefore.earnedCredits,
+              remaining: isAdmin ? null : creditBefore.availableCredits,
               daily_used: curDailyUsed,
               daily_limit: isAdmin ? null : dLim,
-              daily_remaining: isAdmin ? null : Math.max(0, dLim - curDailyUsed),
+              daily_remaining: isAdmin ? null : creditBefore.availableCredits,
               monthly_used: curMonthlyUsed,
-              monthly_limit: isAdmin ? null : mLim,
-              monthly_remaining: isAdmin ? null : Math.max(0, mLim - curMonthlyUsed),
+              monthly_limit: isAdmin ? null : creditBefore.daysInMonth,
+              monthly_remaining: isAdmin ? null : creditBefore.availableCredits,
+              earned_credits: isAdmin ? null : creditBefore.earnedCredits,
+              used_credits: curMonthlyUsed,
+              available_credits: isAdmin ? null : creditBefore.availableCredits,
+              monthly_max_credits: creditBefore.monthlyMaxCredits,
+              days_in_month: creditBefore.daysInMonth,
+              next_credit_at: creditBefore.nextCreditAt,
+              monthly_reset_at: creditBefore.monthlyResetAt,
               usage_stats: {
                 user_id: uid,
                 ocr_used: user.ocr_used,
@@ -447,53 +473,32 @@ async function runVerification() {
           );
         }
 
-        if (!isAdmin && curDailyUsed >= dLim) {
+        if (!isAdmin && creditBefore.availableCredits <= 0) {
           return new Response(
             JSON.stringify({
               allowed: false,
               consumed: false,
-              reason: "daily_limit_reached",
+              reason: "no_credits_remaining",
               free_community_mode: true,
+              credit_model: "accumulating_daily_utc",
               effective_entitlement: effEnt,
               is_admin_unrestricted: false,
-              used: curDailyUsed,
-              limit: dLim,
+              used: curMonthlyUsed,
+              limit: creditBefore.earnedCredits,
               remaining: 0,
               daily_used: curDailyUsed,
               daily_limit: dLim,
               daily_remaining: 0,
               monthly_used: curMonthlyUsed,
-              monthly_limit: mLim,
-              monthly_remaining: Math.max(0, mLim - curMonthlyUsed),
-              usage_stats: {
-                user_id: uid,
-                ocr_used: user.ocr_used,
-                ai_requests_used: user.ai_requests_used,
-                usage_reset_date: user.usage_reset_date,
-              },
-            }),
-            { status: 200, headers: { "Content-Type": "application/json" } }
-          );
-        }
-
-        if (!isAdmin && curMonthlyUsed >= mLim) {
-          return new Response(
-            JSON.stringify({
-              allowed: false,
-              consumed: false,
-              reason: "monthly_limit_reached",
-              free_community_mode: true,
-              effective_entitlement: effEnt,
-              is_admin_unrestricted: false,
-              used: curMonthlyUsed,
-              limit: mLim,
-              remaining: 0,
-              daily_used: curDailyUsed,
-              daily_limit: dLim,
-              daily_remaining: Math.max(0, dLim - curDailyUsed),
-              monthly_used: curMonthlyUsed,
-              monthly_limit: mLim,
+              monthly_limit: creditBefore.daysInMonth,
               monthly_remaining: 0,
+              earned_credits: creditBefore.earnedCredits,
+              used_credits: curMonthlyUsed,
+              available_credits: 0,
+              monthly_max_credits: creditBefore.monthlyMaxCredits,
+              days_in_month: creditBefore.daysInMonth,
+              next_credit_at: creditBefore.nextCreditAt,
+              monthly_reset_at: creditBefore.monthlyResetAt,
               usage_stats: {
                 user_id: uid,
                 ocr_used: user.ocr_used,
@@ -512,6 +517,12 @@ async function runVerification() {
         communityMonthlyBuckets.set(`${uid}:${utcMonth}`, nextMonthly);
         globalDailyBuckets.set(utcDay, curGlobalDailyUsed + 1);
         globalMonthlyBuckets.set(utcMonth, curGlobalMonthlyUsed + 1);
+
+        const creditAfter = computeAccumulatingOcrCredits({
+          registeredAt: regAt,
+          now: nowDate,
+          usedThisMonth: nextMonthly,
+        });
 
         usageLogs.set(logKey, {
           user_id: uid,
@@ -537,19 +548,25 @@ async function runVerification() {
             consumed: true,
             idempotent_replay: false,
             free_community_mode: true,
+            credit_model: "accumulating_daily_utc",
             effective_entitlement: effEnt,
             is_admin_unrestricted: isAdmin,
             used: nextMonthly,
-            limit: isAdmin ? null : mLim,
-            remaining: isAdmin
-              ? null
-              : Math.min(Math.max(0, dLim - nextDaily), Math.max(0, mLim - nextMonthly)),
+            limit: isAdmin ? null : creditAfter.earnedCredits,
+            remaining: isAdmin ? null : creditAfter.availableCredits,
             daily_used: nextDaily,
             daily_limit: isAdmin ? null : dLim,
-            daily_remaining: isAdmin ? null : Math.max(0, dLim - nextDaily),
+            daily_remaining: isAdmin ? null : creditAfter.availableCredits,
             monthly_used: nextMonthly,
-            monthly_limit: isAdmin ? null : mLim,
-            monthly_remaining: isAdmin ? null : Math.max(0, mLim - nextMonthly),
+            monthly_limit: isAdmin ? null : creditAfter.daysInMonth,
+            monthly_remaining: isAdmin ? null : creditAfter.availableCredits,
+            earned_credits: isAdmin ? null : creditAfter.earnedCredits,
+            used_credits: nextMonthly,
+            available_credits: isAdmin ? null : creditAfter.availableCredits,
+            monthly_max_credits: creditAfter.monthlyMaxCredits,
+            days_in_month: creditAfter.daysInMonth,
+            next_credit_at: creditAfter.nextCreditAt,
+            monthly_reset_at: creditAfter.monthlyResetAt,
             usage_stats: {
               user_id: uid,
               ocr_used: user.ocr_used,
@@ -692,17 +709,27 @@ async function runVerification() {
         const curDaily = communityDailyBuckets.get(`${uid}:${activeDay}`) || 0;
         const curMonthly = communityMonthlyBuckets.get(`${uid}:${activeMonth}`) || 0;
         const dLim = mockCommunityDailyLimit ?? 0;
-        const mLim = mockCommunityMonthlyLimit ?? 0;
+        const creditAfterRefund = computeAccumulatingOcrCredits({
+          registeredAt: user.created_at || `${activeDay}T00:00:00.000Z`,
+          now: new Date(`${activeDay}T12:00:00.000Z`),
+          usedThisMonth: curMonthly,
+        });
 
         return new Response(
           JSON.stringify({
             refunded: true,
+            credit_model: "accumulating_daily_utc",
             daily_used: curDaily,
             daily_limit: isAdmin ? null : dLim,
-            daily_remaining: isAdmin ? null : Math.max(0, dLim - curDaily),
+            daily_remaining: isAdmin ? null : creditAfterRefund.availableCredits,
             monthly_used: curMonthly,
-            monthly_limit: isAdmin ? null : mLim,
-            monthly_remaining: isAdmin ? null : Math.max(0, mLim - curMonthly),
+            monthly_limit: isAdmin ? null : creditAfterRefund.daysInMonth,
+            monthly_remaining: isAdmin ? null : creditAfterRefund.availableCredits,
+            earned_credits: isAdmin ? null : creditAfterRefund.earnedCredits,
+            used_credits: curMonthly,
+            available_credits: isAdmin ? null : creditAfterRefund.availableCredits,
+            monthly_max_credits: creditAfterRefund.monthlyMaxCredits,
+            days_in_month: creditAfterRefund.daysInMonth,
             usage_stats: {
               user_id: uid,
               ocr_used: user.ocr_used,
@@ -1804,18 +1831,18 @@ async function runVerification() {
     );
   });
 
-  // TEST 20: Phase B FREE_COMMUNITY_MODE Daily (1/day) & Monthly (30/month) + Isolated Counters + Exact-Bucket Refunds
-  await runTest(20, "Phase B Community OCR Daily/Monthly Quotas, Isolated usage_stats & Cross-Boundary Refund", async () => {
+  // TEST 20: Accumulating Daily OCR Credits + Multiple Same-Day Scans + Exact-Bucket Refunds + Isolated usage_stats
+  await runTest(20, "Accumulating Daily OCR Credits, Multiple Same-Day Scans, Isolated usage_stats & Cross-Boundary Refund", async () => {
     resetMockDb();
     mockFreeCommunityMode = true;
     mockCommunityDailyLimit = 1;
-    mockCommunityMonthlyLimit = 30;
+    mockCommunityMonthlyLimit = 31;
     mockGlobalDailyLimit = 100;
     mockGlobalMonthlyLimit = 2000;
     mockUtcDayOverride = "2026-12-15";
     mockUtcMonthOverride = "2026-12";
 
-    // Basic user starts with preserved commercial ocr_used = 4
+    // Basic user registered Dec 14 -> on Dec 15 earned = 2 credits; commercial ocr_used = 4 preserved
     const basicTok = registerUser({
       id: "user-community-basic",
       email: "comm@example.com",
@@ -1824,6 +1851,7 @@ async function runVerification() {
       ocr_used: 4,
       ai_requests_used: 0,
       usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+      created_at: "2026-12-14T00:00:00.000Z",
       community_daily_used: 0,
       community_monthly_used: 0,
     });
@@ -1837,27 +1865,42 @@ async function runVerification() {
     const body1 = (await scan1.json()) as any;
     assert.equal(body1.usage.free_community_mode, true);
     assert.equal(body1.usage.daily_used, 1);
-    assert.equal(body1.usage.daily_limit, 1);
-    assert.equal(body1.usage.daily_remaining, 0);
+    assert.equal(body1.usage.earned_credits, 2);
+    assert.equal(body1.usage.available_credits, 1);
     assert.equal(body1.usage.monthly_used, 1);
-    assert.equal(body1.usage.monthly_limit, 30);
-    assert.equal(body1.usage.monthly_remaining, 29);
+    assert.equal(body1.usage.monthly_max_credits, 31);
     assert.equal(body1.usage.usage_stats.ocr_used, 4);
     assert.equal(geminiCallsCount, 1);
 
-    // 2nd scan same UTC day blocked -> 429 DAILY_LIMIT_REACHED
+    // 2nd scan on the SAME UTC day also succeeds because 1 accumulated credit remains!
     const scan2 = await worker.fetch(
       makeOcrReq(validBody("req_comm_day2"), { token: basicTok, ip: "203.0.115.10" }),
       env
     );
-    assert.equal(scan2.status, 429);
+    assert.equal(scan2.status, 200);
     const body2 = (await scan2.json()) as any;
-    assert.equal(body2.errorCode, "DAILY_LIMIT_REACHED");
-    assert.equal(body2.errorCategory, "technical_quota");
-    assert.equal(geminiCallsCount, 1);
+    assert.equal(body2.usage.daily_used, 2);
+    assert.equal(body2.usage.monthly_used, 2);
+    assert.equal(body2.usage.available_credits, 0);
+    assert.equal(geminiCallsCount, 2);
 
-    // User with daily=0 on new UTC day but monthly=30 blocked -> 429 MONTHLY_LIMIT_REACHED
-    const monthlyMaxTok = registerUser({
+    // 3rd scan on the same day blocked with 429 NO_CREDITS_REMAINING and exact user message
+    const scan3 = await worker.fetch(
+      makeOcrReq(validBody("req_comm_day3"), { token: basicTok, ip: "203.0.115.10" }),
+      env
+    );
+    assert.equal(scan3.status, 429);
+    const body3 = (await scan3.json()) as any;
+    assert.equal(body3.errorCode, "NO_CREDITS_REMAINING");
+    assert.equal(body3.errorCategory, "technical_quota");
+    assert.equal(
+      body3.message,
+      "You have used all your available receipt scans. Your next free scan will become available tomorrow."
+    );
+    assert.equal(geminiCallsCount, 2);
+
+    // User registered Dec 1 with monthly=15 on Dec 15 (0 available) blocked -> 429 NO_CREDITS_REMAINING
+    const exhaustedTok = registerUser({
       id: "user-community-monthly-max",
       email: "comm-month@example.com",
       role: "USER",
@@ -1865,18 +1908,19 @@ async function runVerification() {
       ocr_used: 2,
       ai_requests_used: 0,
       usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+      created_at: "2026-12-01T00:00:00.000Z",
       community_daily_used: 0,
-      community_monthly_used: 30,
+      community_monthly_used: 15,
     });
     const scanMonthly = await worker.fetch(
-      makeOcrReq(validBody("req_comm_month31"), { token: monthlyMaxTok, ip: "203.0.115.14" }),
+      makeOcrReq(validBody("req_comm_month31"), { token: exhaustedTok, ip: "203.0.115.14" }),
       env
     );
     assert.equal(scanMonthly.status, 429);
     const bodyMonthly = (await scanMonthly.json()) as any;
-    assert.equal(bodyMonthly.errorCode, "MONTHLY_LIMIT_REACHED");
+    assert.equal(bodyMonthly.errorCode, "NO_CREDITS_REMAINING");
     assert.equal(bodyMonthly.errorCategory, "technical_quota");
-    assert.equal(geminiCallsCount, 1);
+    assert.equal(geminiCallsCount, 2);
 
     // Gemini failure in Community Mode refunds original day/month & global buckets cleanly without touching commercial ocr_used
     const refundTok = registerUser({
@@ -1887,6 +1931,7 @@ async function runVerification() {
       ocr_used: 7,
       ai_requests_used: 0,
       usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+      created_at: "2026-12-01T00:00:00.000Z",
       community_daily_used: 0,
       community_monthly_used: 5,
     });
@@ -1900,12 +1945,13 @@ async function runVerification() {
     assert.equal(failBody.refunded, true);
     assert.equal(failBody.usage.daily_used, 0);
     assert.equal(failBody.usage.monthly_used, 5);
+    assert.equal(failBody.usage.available_credits, 10);
     assert.equal(failBody.usage.usage_stats.ocr_used, 7);
-    // Global counters also restored back to 1 (from the 1 successful scan earlier)
-    assert.equal(globalDailyBuckets.get("2026-12-15"), 1);
-    assert.equal(globalMonthlyBuckets.get("2026-12"), 1);
+    // Global counters also restored back to 2 (from the 2 successful scans earlier)
+    assert.equal(globalDailyBuckets.get("2026-12-15"), 2);
+    assert.equal(globalMonthlyBuckets.get("2026-12"), 2);
 
-    // Retrying with a new request_id and healthy Gemini now succeeds because daily/monthly were refunded!
+    // Retrying with a new request_id and healthy Gemini now succeeds cleanly!
     geminiMode = "success";
     const retryScan = await worker.fetch(
       makeOcrReq(validBody("req_comm_retry_ok"), { token: refundTok, ip: "203.0.115.15" }),
@@ -1915,15 +1961,16 @@ async function runVerification() {
     const retryBody = (await retryScan.json()) as any;
     assert.equal(retryBody.usage.daily_used, 1);
     assert.equal(retryBody.usage.monthly_used, 6);
+    assert.equal(retryBody.usage.available_credits, 9);
     assert.equal(retryBody.usage.usage_stats.ocr_used, 7);
   });
 
   // TEST 21: Admin Exemptions & Unbypassable Global Daily/Monthly & Emergency Guards
-  await runTest(21, "Phase B Admin Per-User Exemption vs Unbypassable Global & Emergency Guardrails", async () => {
+  await runTest(21, "Admin Per-User Exemption vs Unbypassable Global & Emergency Guardrails", async () => {
     resetMockDb();
     mockFreeCommunityMode = true;
     mockCommunityDailyLimit = 1;
-    mockCommunityMonthlyLimit = 30;
+    mockCommunityMonthlyLimit = 31;
     mockGlobalDailyLimit = 100;
     mockGlobalMonthlyLimit = 2000;
     mockUtcDayOverride = "2026-12-15";
@@ -1937,6 +1984,7 @@ async function runVerification() {
       ocr_used: 0,
       ai_requests_used: 0,
       usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+      created_at: "2026-12-15T00:00:00.000Z",
     });
     const freshUserTok = registerUser({
       id: "user-community-fresh",
@@ -1946,9 +1994,10 @@ async function runVerification() {
       ocr_used: 0,
       ai_requests_used: 0,
       usage_reset_date: new Date(Date.now() + 20 * 86400_000).toISOString(),
+      created_at: "2026-12-15T00:00:00.000Z",
     });
 
-    // Admin is exempt from per-user 1/day limit (can perform 2 consecutive scans when global allows)
+    // Admin registered today still bypasses personal accumulating credit count (1 credit earned, 2 scans allowed)
     const adminScan1 = await worker.fetch(
       makeOcrReq(validBody("req_admin_1"), { token: adminTok, ip: "203.0.115.11" }),
       env
@@ -1980,7 +2029,7 @@ async function runVerification() {
     assert.equal(cfgRes.status, 503);
     assert.equal(((await cfgRes.json()) as any).errorCode, "OCR_CONFIG_UNAVAILABLE");
 
-    // Global daily cap (100) blocks BOTH regular users AND ADMIN_UNRESTRICTED with 429 GLOBAL_DAILY_LIMIT_REACHED
+    // Global daily cap (100) blocks BOTH regular users AND ADMIN_UNRESTRICTED with exact capacity message
     mockOcrConfigUnavailable = false;
     globalDailyBuckets.set("2026-12-15", 100);
     const globalDailyUserRes = await worker.fetch(
@@ -1988,16 +2037,26 @@ async function runVerification() {
       env
     );
     assert.equal(globalDailyUserRes.status, 429);
-    assert.equal(((await globalDailyUserRes.json()) as any).errorCode, "GLOBAL_DAILY_LIMIT_REACHED");
+    const globalDailyUserJson = (await globalDailyUserRes.json()) as any;
+    assert.equal(globalDailyUserJson.errorCode, "GLOBAL_DAILY_LIMIT_REACHED");
+    assert.equal(
+      globalDailyUserJson.message,
+      "Receipt scanning is temporarily unavailable due to high demand."
+    );
 
     const globalDailyAdminRes = await worker.fetch(
       makeOcrReq(validBody("req_comm_gd_admin"), { token: adminTok, ip: "203.0.115.11" }),
       env
     );
     assert.equal(globalDailyAdminRes.status, 429);
-    assert.equal(((await globalDailyAdminRes.json()) as any).errorCode, "GLOBAL_DAILY_LIMIT_REACHED");
+    const globalDailyAdminJson = (await globalDailyAdminRes.json()) as any;
+    assert.equal(globalDailyAdminJson.errorCode, "GLOBAL_DAILY_LIMIT_REACHED");
+    assert.equal(
+      globalDailyAdminJson.message,
+      "Receipt scanning is temporarily unavailable due to high demand."
+    );
 
-    // Global monthly cap (2000) blocks BOTH regular users AND ADMIN_UNRESTRICTED with 429 GLOBAL_MONTHLY_LIMIT_REACHED
+    // Global monthly cap (2000) blocks BOTH regular users AND ADMIN_UNRESTRICTED with exact capacity message
     globalDailyBuckets.set("2026-12-15", 0);
     globalMonthlyBuckets.set("2026-12", 2000);
     const globalMonthlyUserRes = await worker.fetch(
@@ -2005,7 +2064,12 @@ async function runVerification() {
       env
     );
     assert.equal(globalMonthlyUserRes.status, 429);
-    assert.equal(((await globalMonthlyUserRes.json()) as any).errorCode, "GLOBAL_MONTHLY_LIMIT_REACHED");
+    const globalMonthlyUserJson = (await globalMonthlyUserRes.json()) as any;
+    assert.equal(globalMonthlyUserJson.errorCode, "GLOBAL_MONTHLY_LIMIT_REACHED");
+    assert.equal(
+      globalMonthlyUserJson.message,
+      "Receipt scanning is temporarily unavailable due to high demand."
+    );
 
     const globalMonthlyAdminRes = await worker.fetch(
       makeOcrReq(validBody("req_comm_gm_admin"), { token: adminTok, ip: "203.0.115.11" }),

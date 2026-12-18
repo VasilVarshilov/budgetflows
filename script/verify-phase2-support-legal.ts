@@ -128,8 +128,11 @@ check(6, "Developer name and contact identity consistent across support & legal 
   for (const lang of LANGUAGES) {
     const pText = JSON.stringify(getLegalDocument(lang, "privacy"));
     const tText = JSON.stringify(getLegalDocument(lang, "terms"));
-    assert.match(pText, /vasil\.varshilov13@gmail\.com/);
-    assert.match(tText, /vasil\.varshilov13@gmail\.com/);
+    assert.equal(BUNDLES[lang].brand.feedbackEmail, "vasil.varshilov@yahoo.com");
+    assert.match(pText, /vasil\.varshilov@yahoo\.com/);
+    assert.match(tText, /vasil\.varshilov@yahoo\.com/);
+    assert.doesNotMatch(pText, /vasil\.varshilov13@gmail\.com/);
+    assert.doesNotMatch(tText, /vasil\.varshilov13@gmail\.com/);
     if (lang === "bg") {
       assert.match(pText, /Васил Вършилов/);
       assert.match(tText, /Васил Вършилов/);
@@ -152,13 +155,29 @@ check(7, "All 7 languages updated cleanly with 100% leaf key parity", () => {
 });
 
 // 8 & 9: Privacy Policy and Terms of Service accessible & versioned without overwriting history
-check(8, "Privacy Policy accessible via LegalDocumentModal and standalone ?legal=privacy", () => {
+check(8, "Privacy Policy & Terms accessible via AboutModal, LegalDocumentModal, standalone ?legal=privacy, and removed from persistent footers", () => {
   const appTsx = readRepoFile("client/src/App.tsx");
   const modal = readRepoFile("client/src/components/legal/LegalDocumentModal.tsx");
+  const aboutModal = readRepoFile("client/src/components/brand/AboutModal.tsx");
+  const welcomeScreen = readRepoFile("client/src/components/auth/WelcomeAuthScreen.tsx");
+  const brandLogo = readRepoFile("client/src/components/brand/BrandLogo.tsx");
+
   assert.match(appTsx, /<LegalDocumentModal/);
   assert.match(appTsx, /new URLSearchParams\(window\.location\.search\)\.get\("legal"\)/);
   assert.match(modal, /\?legal=\$\{doc\}/);
   assert.equal(LEGAL_LAST_UPDATED_DATE, "2026-12-16");
+
+  // Legal links moved into AboutModal
+  assert.match(aboutModal, /onOpenLegal\("privacy"\)/);
+  assert.match(aboutModal, /onOpenLegal\("terms"\)/);
+  // Persistent footers in App.tsx and WelcomeAuthScreen.tsx should not carry footer Privacy/Terms buttons
+  assert.doesNotMatch(appTsx, /legal\.privacyPolicy/);
+  assert.doesNotMatch(appTsx, /legal\.termsOfService/);
+  assert.doesNotMatch(welcomeScreen, /<footer[\s\S]*legal\.(privacyPolicy|termsOfService)/);
+  // Header lockup renders full Budget Force 365 without truncation & Cloud indicator has no floating dot
+  assert.doesNotMatch(brandLogo, /truncate/);
+  assert.match(appTsx, /CloudOff/);
+  assert.match(appTsx, /CloudAlert/);
 });
 
 check(9, "Terms of Service accessible & versioned (2.0-community) preserving historical consent", () => {

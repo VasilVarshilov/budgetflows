@@ -4,8 +4,8 @@ import {
   Loader2,
   LogOut,
   Mail,
+  Settings,
   ShieldCheck,
-  Sparkles,
   UserCheck,
   X,
 } from "lucide-react";
@@ -133,23 +133,18 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div className="p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 block">
-                {t("auth.profilePlanLabel")}
-              </span>
-              {isCommunityEdition ? (
-                <span className="inline-flex items-center gap-1.5 text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                  <Sparkles className="w-4 h-4 shrink-0" />
-                  <span>{t("subscription.freeCommunityEdition")}</span>
+          <div className={`grid grid-cols-1 ${isCommunityEdition ? "" : "sm:grid-cols-2"} gap-3 text-xs`}>
+            {!isCommunityEdition && (
+              <div className="p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 block">
+                  {t("auth.profilePlanLabel")}
                 </span>
-              ) : (
                 <span className="inline-flex items-center gap-1.5 text-sm font-bold text-indigo-600 dark:text-indigo-400">
                   <Crown className="w-4 h-4 shrink-0" />
                   <span>{t(`subscription.plans.${effectivePlanState.effectivePlan}.name`)}</span>
                 </span>
-              )}
-            </div>
+              </div>
+            )}
 
             <div className="p-3.5 rounded-2xl bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 space-y-1">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500 block">
@@ -186,10 +181,14 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 }}
                 className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm transition-colors cursor-pointer"
               >
-                <Crown className="w-4 h-4 shrink-0" />
+                {isCommunityEdition ? (
+                  <Settings className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Crown className="w-4 h-4 shrink-0" />
+                )}
                 <span>
                   {isCommunityEdition
-                    ? t("subscription.freeCommunityEdition")
+                    ? t("nav.settings")
                     : t("auth.subscriptionMenu")}
                 </span>
               </button>

@@ -7,6 +7,7 @@ import {
   Clock,
   Crown,
   FileText,
+  Gauge,
   History,
   Loader2,
   ScanLine,
@@ -95,6 +96,13 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
     communityOcrLimit,
     communityOcrDailyUsed,
     communityOcrMonthlyUsed,
+    communityOcrEarnedCredits,
+    communityOcrUsedCredits,
+    communityOcrAvailableCredits,
+    communityOcrMonthlyMaxCredits,
+    communityOcrDaysInMonth,
+    communityOcrNextCreditAt,
+    communityOcrMonthlyResetAt,
     ocrEmergencyStop,
     isEntitlementLoading,
     entitlementError,
@@ -139,20 +147,34 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
     ? (communityOcrDailyLimit !== null && communityOcrDailyLimit >= 1 ? communityOcrDailyLimit : 0)
     : Number.POSITIVE_INFINITY;
   const ocrDailyUsed = isCommunityEdition ? communityOcrDailyUsed : 0;
+  const ocrMonthlyMaxCredits = isCommunityEdition
+    ? communityOcrMonthlyMaxCredits ??
+      communityOcrDaysInMonth ??
+      (communityOcrLimit !== null && communityOcrLimit >= 1 ? communityOcrLimit : 0)
+    : 0;
+  const ocrEarnedCredits = isCommunityEdition
+    ? Math.max(0, communityOcrEarnedCredits ?? 0)
+    : 0;
   const ocrLimit = isAdminUnrestricted
     ? Number.POSITIVE_INFINITY
     : isCommunityEdition
-    ? (communityOcrLimit !== null && communityOcrLimit >= 1 ? communityOcrLimit : 0)
+    ? ocrMonthlyMaxCredits
     : activeLimitRow?.ocr_limit ?? snapshot.ocrLimit;
   const aiLimit = isAdminUnrestricted || isCommunityEdition
     ? Number.POSITIVE_INFINITY
     : activeLimitRow?.ai_limit ?? snapshot.aiLimit;
 
   const ocrUsed = isCommunityEdition
-    ? communityOcrMonthlyUsed
+    ? Math.max(communityOcrUsedCredits, communityOcrMonthlyUsed)
     : isAuthenticated
     ? usageStats?.ocr_used ?? snapshot.record.ocr_used
     : snapshot.record.ocr_used;
+  const ocrAvailableCredits = isCommunityEdition
+    ? Math.max(
+        0,
+        communityOcrAvailableCredits ?? Math.max(0, ocrEarnedCredits - ocrUsed)
+      )
+    : Math.max(0, ocrLimit - ocrUsed);
   const aiUsed = isAuthenticated
     ? usageStats?.ai_requests_used ?? snapshot.record.ai_requests_used
     : snapshot.record.ai_requests_used;
@@ -172,9 +194,14 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
 
   const formattedResetDate = formatShortLocaleDate(usageResetDateIso, locale);
   const formattedTrialEndDate = formatShortLocaleDate(trialEndDateIso, locale);
+  const formattedNextCreditDate = formatShortLocaleDate(communityOcrNextCreditAt, locale);
+  const formattedMonthlyResetDate = formatShortLocaleDate(communityOcrMonthlyResetAt, locale);
 
-  const ocrDailyPercent = isAdminUnrestricted ? 100 : getProgressPercent(ocrDailyUsed, ocrDailyLimit);
-  const ocrPercent = isAdminUnrestricted ? 100 : getProgressPercent(ocrUsed, ocrLimit);
+  const ocrPercent = isAdminUnrestricted
+    ? 100
+    : isCommunityEdition
+    ? getProgressPercent(ocrUsed, ocrEarnedCredits)
+    : getProgressPercent(ocrUsed, ocrLimit);
   const aiPercent = isAdminUnrestricted || isCommunityEdition ? 100 : getProgressPercent(aiUsed, aiLimit);
 
   const pendingPlusRequest = upgradeRequests.some(
@@ -318,12 +345,6 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
 
           {isAdminUnrestricted ? (
             <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
-              {isCommunityEdition && (
-                <div className="inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 text-xs font-bold whitespace-nowrap">
-                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-600 dark:text-emerald-300" />
-                  <span>{t("subscription.freeCommunityEdition")}</span>
-                </div>
-              )}
               <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-violet-200 dark:border-violet-800/80 bg-violet-50 dark:bg-violet-950/50 text-violet-900 dark:text-violet-200 text-xs font-bold whitespace-nowrap">
                 <ShieldCheck className="w-4 h-4 shrink-0 text-violet-600 dark:text-violet-300" />
                 <span>
@@ -336,12 +357,7 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
               <Loader2 className="w-4 h-4 animate-spin shrink-0" />
               <span>{t("subscription.loadingEntitlementTitle")}</span>
             </div>
-          ) : isCommunityEdition ? (
-            <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-emerald-200 dark:border-emerald-800/80 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap">
-              <Sparkles className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
-              <span>{t("subscription.freeCommunityEdition")}</span>
-            </div>
-          ) : (
+          ) : isCommunityEdition ? null : (
             <div
               className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap ${planBadgeStyles[currentPlan]}`}
             >
@@ -426,31 +442,18 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
           </div>
         )}
 
-        {/* Community Edition All-Unlocked Callout & Emergency OCR Notice */}
-        {isCommunityEdition && (
-          <div className="mt-4 space-y-2.5">
-            <div className="rounded-2xl bg-emerald-50/90 dark:bg-emerald-950/35 border border-emerald-200/90 dark:border-emerald-800/70 p-3.5 sm:p-4 flex items-start gap-2.5">
-              <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-              <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-bold text-emerald-950 dark:text-emerald-100">
-                  {t("subscription.freeCommunityEdition")}
-                </p>
-                <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5 leading-relaxed">
-                  {t("subscription.freeCommunityAllUnlocked")}
-                </p>
-              </div>
+        {/* Emergency OCR Notice */}
+        {isCommunityEdition && ocrEmergencyStop && (
+          <div className="mt-4">
+            <div
+              role="alert"
+              className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 p-3.5 sm:p-4 flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              <p className="text-xs font-semibold text-rose-800 dark:text-rose-200">
+                {t("ocr.serviceTemporarilyDisabledErr")}
+              </p>
             </div>
-            {ocrEmergencyStop && (
-              <div
-                role="alert"
-                className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 p-3.5 sm:p-4 flex items-start gap-2.5"
-              >
-                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
-                <p className="text-xs font-semibold text-rose-800 dark:text-rose-200">
-                  {t("ocr.serviceTemporarilyDisabledErr")}
-                </p>
-              </div>
-            )}
           </div>
         )}
 
@@ -574,7 +577,11 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
             }`}
           >
-            <Crown className="w-3.5 h-3.5 shrink-0" />
+            {isCommunityEdition ? (
+              <Gauge className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Crown className="w-3.5 h-3.5 shrink-0" />
+            )}
             <span className="truncate">{t("subscription.tabSubscription")}</span>
           </button>
 
@@ -712,48 +719,48 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
                 {ocrUsed} / {ocrLimit}
               </span>
             ) : (
-              <span className="text-xs sm:text-sm font-extrabold text-blue-700 dark:text-blue-300 tabular-nums shrink-0">
-                {ocrDailyUsed}/{ocrDailyLimit} · {ocrUsed}/{ocrLimit}
+              <span className="text-sm sm:text-base font-black text-blue-700 dark:text-blue-300 tabular-nums shrink-0">
+                {ocrAvailableCredits} {t("subscription.creditsAvailableShort")}
               </span>
             )}
           </div>
 
           {isCommunityEdition && !isAdminUnrestricted ? (
             <div className="space-y-2.5">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  <span>{t("subscription.communityDailyOcrLabel")}</span>
-                  <span className="tabular-nums font-extrabold text-slate-900 dark:text-white">
-                    {ocrDailyUsed} / {ocrDailyLimit}
-                  </span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
-                      ocrDailyUsed,
-                      ocrDailyLimit,
-                      "bg-blue-600 dark:bg-blue-500"
-                    )}`}
-                    style={{ width: `${ocrDailyLimit > 0 ? ocrDailyPercent : 0}%` }}
-                  />
-                </div>
+              <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
+                    ocrUsed,
+                    ocrEarnedCredits,
+                    "bg-blue-600 dark:bg-blue-500"
+                  )}`}
+                  style={{ width: `${ocrEarnedCredits > 0 ? ocrPercent : 0}%` }}
+                />
               </div>
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                  <span>{t("subscription.communityMonthlyOcrLabel")}</span>
+              <div className="space-y-1.5 text-[11px] pt-0.5">
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>{t("subscription.creditsEarnedThisMonth")}</span>
                   <span className="tabular-nums font-extrabold text-slate-900 dark:text-white">
-                    {ocrUsed} / {ocrLimit}
+                    {ocrEarnedCredits} / {ocrMonthlyMaxCredits}
                   </span>
                 </div>
-                <div className="w-full h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
-                      ocrUsed,
-                      ocrLimit,
-                      "bg-indigo-600 dark:bg-indigo-500"
-                    )}`}
-                    style={{ width: `${ocrLimit > 0 ? ocrPercent : 0}%` }}
-                  />
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>{t("subscription.creditsUsedThisMonth")}</span>
+                  <span className="tabular-nums font-extrabold text-slate-900 dark:text-white">
+                    {ocrUsed}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>{t("subscription.creditsAvailableNow")}</span>
+                  <span
+                    className={`tabular-nums font-extrabold ${
+                      ocrAvailableCredits > 0
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-amber-600 dark:text-amber-400"
+                    }`}
+                  >
+                    {ocrAvailableCredits}
+                  </span>
                 </div>
               </div>
             </div>
@@ -770,13 +777,13 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
             </div>
           )}
 
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
             {isAdminUnrestricted
               ? t("subscription.recordedUsageLabel", { count: ocrUsed })
               : isCommunityEdition
-              ? t("subscription.technicalOcrDailyMonthlyHint", {
-                  daily: Number.isFinite(ocrDailyLimit) ? ocrDailyLimit : 0,
-                  monthly: Number.isFinite(ocrLimit) ? ocrLimit : 0,
+              ? t("subscription.accumulatingOcrCreditsHint", {
+                  daily: Number.isFinite(ocrDailyLimit) && ocrDailyLimit > 0 ? ocrDailyLimit : 1,
+                  max: ocrMonthlyMaxCredits,
                 })
               : currentPlan === "TRIAL"
               ? t("subscription.trialQuotaWindow")
@@ -836,30 +843,59 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
           </p>
         </div>
 
-        {/* Usage Reset & Trial Dates Card */}
+        {/* Usage Reset & Schedule Dates Card */}
         <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 shadow-xs flex flex-col justify-between space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <CalendarClock className="w-4 h-4" />
+          {isCommunityEdition ? (
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <CalendarClock className="w-4 h-4" />
+                </div>
+                <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 truncate">
+                  {t("subscription.creditScheduleTitle")}
+                </span>
               </div>
-              <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 truncate">
-                {t("subscription.usageResetLabel")}
+              <div className="space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                  <span className="truncate">{t("subscription.nextCreditAvailability")}</span>
+                  <span className="font-bold text-slate-900 dark:text-white tabular-nums shrink-0">
+                    {formattedNextCreditDate} · 00:00 UTC
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                  <span className="truncate">{t("subscription.monthlyResetDate")}</span>
+                  <span className="font-bold text-slate-900 dark:text-white tabular-nums shrink-0">
+                    {formattedMonthlyResetDate} · 00:00 UTC
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <CalendarClock className="w-4 h-4" />
+                </div>
+                <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 truncate">
+                  {t("subscription.usageResetLabel")}
+                </span>
+              </div>
+              <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0 text-right">
+                {formattedResetDate}
               </span>
             </div>
-            <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0 text-right">
-              {isCommunityEdition ? t("subscription.resetsAtMidnightUtc") : formattedResetDate}
-            </span>
-          </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
             <div className="min-w-0">
               <span className="text-slate-400 dark:text-slate-500 block truncate">
-                {t("subscription.lifetimeOcrLabel")}
+                {isCommunityEdition
+                  ? t("subscription.scansTodayUtcLabel")
+                  : t("subscription.lifetimeOcrLabel")}
               </span>
               <span className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
                 {isCommunityEdition
-                  ? ocrUsed
+                  ? ocrDailyUsed
                   : isAuthenticated
                   ? usageStats?.ocr_used ?? 0
                   : analytics.total_ocr_usage}

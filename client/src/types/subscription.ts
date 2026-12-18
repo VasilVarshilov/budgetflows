@@ -68,6 +68,7 @@ export type AccessDeniedReason =
   | "entitlement_error";
 
 export type FeatureDenialCode =
+  | "no_credits_remaining"
   | "daily_limit_reached"
   | "monthly_limit_reached"
   | "global_daily_limit_reached"
@@ -97,6 +98,13 @@ export interface FeatureAccessCheckResult {
   monthlyUsed?: number;
   monthlyLimit?: number;
   monthlyRemaining?: number;
+  earnedCredits?: number | null;
+  usedCredits?: number;
+  availableCredits?: number | null;
+  monthlyMaxCredits?: number | null;
+  daysInMonth?: number | null;
+  nextCreditAt?: string | null;
+  monthlyResetAt?: string | null;
 }
 
 export interface UserMonthlyUsageAnalytics {
@@ -186,6 +194,14 @@ export interface SubscriptionSnapshot {
   communityOcrMonthlyUsed: number;
   communityOcrDailyRemaining: number | null;
   communityOcrMonthlyRemaining: number | null;
+  communityOcrEarnedCredits: number | null;
+  communityOcrUsedCredits: number;
+  communityOcrAvailableCredits: number | null;
+  communityOcrMonthlyMaxCredits: number | null;
+  communityOcrDaysInMonth: number;
+  communityOcrNextCreditAt: string;
+  communityOcrMonthlyResetAt: string;
+  communityOcrRegistrationUtcDate: string | null;
   communityOcrUtcDayKey: string;
   communityOcrUtcMonthKey: string;
   ocrEmergencyStop: boolean;

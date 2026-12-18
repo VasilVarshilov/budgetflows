@@ -121,14 +121,27 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
     !isLimitReached &&
     (isAuthenticated ? effectivePlanState.canStartTrial : snapshot.canStartTrial);
 
-  const isDailyLimitDenied =
-    isLimitReached && check.denialCode === "daily_limit_reached";
+  const isGlobalLimitDenied =
+    isLimitReached &&
+    (check.denialCode === "global_daily_limit_reached" ||
+      check.denialCode === "global_monthly_limit_reached" ||
+      check.messageKey === "ocr.globalLimitReachedErr" ||
+      check.messageKey === "ocr.globalDailyLimitReachedErr" ||
+      check.messageKey === "ocr.globalMonthlyLimitReachedErr");
+
+  const isNoCreditsDenied =
+    isLimitReached &&
+    !isGlobalLimitDenied &&
+    (check.denialCode === "no_credits_remaining" ||
+      check.denialCode === "daily_limit_reached" ||
+      check.denialCode === "monthly_limit_reached" ||
+      isCommunity);
 
   const message =
-    isDailyLimitDenied
-      ? t("ocr.dailyLimitReachedErr")
-      : isCommunity && isLimitReached
-      ? t("ocr.freeLimitReachedErr")
+    isGlobalLimitDenied
+      ? t("ocr.globalLimitReachedErr")
+      : isNoCreditsDenied
+      ? t("ocr.noCreditsRemainingErr")
       : check.messageKey
       ? t(check.messageKey)
       : isLimitReached
@@ -211,19 +224,31 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
             <p className="text-xs sm:text-sm font-bold leading-snug break-words">
               {message}
             </p>
-            <p className="text-[11px] opacity-80 mt-0.5 tabular-nums">
-              {isCommunity ? (
-                <span className="font-semibold">{t("subscription.freeCommunityEdition")}</span>
-              ) : (
-                <>
-                  {t("subscription.planLabel")}:{" "}
-                  <span className="font-semibold">
-                    {t(`subscription.plans.${check.plan}.name`)}
-                  </span>
-                </>
-              )}
-              {Number.isFinite(check.limit) && check.limit > 0 && ` · ${check.used} / ${check.limit}`}
-            </p>
+            {(isCommunity
+              ? Number.isFinite(check.limit) && check.limit > 0
+              : true) && (
+              <p className="text-[11px] opacity-80 mt-0.5 tabular-nums">
+                {isCommunity ? (
+                  <>
+                    {t("subscription.creditsAvailableNow")}:{" "}
+                    <span className="font-semibold">
+                      {check.availableCredits ?? 0}
+                    </span>{" "}
+                    ({check.used} / {check.earnedCredits ?? check.limit})
+                  </>
+                ) : (
+                  <>
+                    {t("subscription.planLabel")}:{" "}
+                    <span className="font-semibold">
+                      {t(`subscription.plans.${check.plan}.name`)}
+                    </span>
+                    {Number.isFinite(check.limit) &&
+                      check.limit > 0 &&
+                      ` · ${check.used} / ${check.limit}`}
+                  </>
+                )}
+              </p>
+            )}
             {trialError && (
               <p className="text-[11px] font-semibold text-rose-600 dark:text-rose-300 mt-1">
                 {trialError}
@@ -301,19 +326,26 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
       </div>
 
       <div className="space-y-1.5 max-w-md mx-auto">
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-          <Sparkles className="w-3 h-3 text-indigo-500" />
-          <span>
-            {isCommunity
-              ? t("subscription.freeCommunityEdition")
-              : t(`subscription.plans.${check.plan}.name`)}
+        {(!isCommunity || (Number.isFinite(check.limit) && check.limit > 0)) && (
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+            {isCommunity ? (
+              <span>
+                {t("subscription.creditsAvailableNow")}: {check.availableCredits ?? 0} ({check.used} /{" "}
+                {check.earnedCredits ?? check.limit})
+              </span>
+            ) : (
+              <>
+                <Sparkles className="w-3 h-3 text-indigo-500" />
+                <span>{t(`subscription.plans.${check.plan}.name`)}</span>
+                {Number.isFinite(check.limit) && check.limit > 0 && (
+                  <span>
+                    · {check.used} / {check.limit}
+                  </span>
+                )}
+              </>
+            )}
           </span>
-          {Number.isFinite(check.limit) && check.limit > 0 && (
-            <span className="tabular-nums">
-              · {check.used} / {check.limit}
-            </span>
-          )}
-        </span>
+        )}
         <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
           {isCommunity
             ? message
@@ -326,13 +358,12 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
             : message}
         </h3>
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-          {isDailyLimitDenied
-            ? t("subscription.technicalOcrDailyQuotaHint", {
-                count: Number.isFinite(check.limit) ? check.limit : 1,
-              })
-            : isCommunity && isLimitReached
-            ? t("subscription.technicalOcrQuotaHint", {
-                count: Number.isFinite(check.limit) ? check.limit : 30,
+          {isGlobalLimitDenied
+            ? t("subscription.globalOcrCapacityHint")
+            : isNoCreditsDenied
+            ? t("subscription.accumulatingOcrCreditsHint", {
+                daily: 1,
+                max: check.monthlyMaxCredits ?? check.daysInMonth ?? 30,
               })
             : isLimitReached
             ? t("subscription.errors.limitReachedHint")

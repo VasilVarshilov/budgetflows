@@ -637,18 +637,46 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           userRef.current?.id === targetUid &&
           result.freeCommunityMode &&
           featureName === "OCR_SCAN" &&
-          (result.dailyUsed !== undefined || result.monthlyUsed !== undefined)
+          (result.dailyUsed !== undefined ||
+            result.monthlyUsed !== undefined ||
+            result.availableCredits !== undefined)
         ) {
           const nowDate = new Date();
+          const nextMonthlyUsed =
+            result.usedCredits ?? result.monthlyUsed ?? undefined;
           pendingSyncSourceRef.current = "usage_mutation";
           setCommunityOcrUsage((prev) => ({
             freeCommunityMode: true,
+            creditModel: "accumulating_daily_utc",
             dailyUsed: result.dailyUsed ?? prev?.dailyUsed ?? 0,
             dailyLimit: result.dailyLimit ?? prev?.dailyLimit ?? null,
-            dailyRemaining: result.dailyRemaining ?? prev?.dailyRemaining ?? null,
-            monthlyUsed: result.monthlyUsed ?? prev?.monthlyUsed ?? 0,
-            monthlyLimit: result.monthlyLimit ?? prev?.monthlyLimit ?? null,
-            monthlyRemaining: result.monthlyRemaining ?? prev?.monthlyRemaining ?? null,
+            dailyRemaining:
+              result.availableCredits ??
+              result.dailyRemaining ??
+              prev?.dailyRemaining ??
+              null,
+            monthlyUsed: nextMonthlyUsed ?? prev?.monthlyUsed ?? 0,
+            monthlyLimit:
+              result.monthlyMaxCredits ??
+              result.monthlyLimit ??
+              prev?.monthlyLimit ??
+              null,
+            monthlyRemaining:
+              result.availableCredits ??
+              result.monthlyRemaining ??
+              prev?.monthlyRemaining ??
+              null,
+            earnedCredits: result.earnedCredits ?? prev?.earnedCredits ?? null,
+            usedCredits: nextMonthlyUsed ?? prev?.usedCredits ?? prev?.monthlyUsed ?? 0,
+            availableCredits:
+              result.availableCredits ?? prev?.availableCredits ?? null,
+            monthlyMaxCredits:
+              result.monthlyMaxCredits ?? prev?.monthlyMaxCredits ?? null,
+            daysInMonth: result.daysInMonth ?? prev?.daysInMonth ?? null,
+            registrationUtcDate:
+              result.registrationUtcDate ?? prev?.registrationUtcDate ?? null,
+            nextCreditAt: result.nextCreditAt ?? prev?.nextCreditAt ?? null,
+            monthlyResetAt: result.monthlyResetAt ?? prev?.monthlyResetAt ?? null,
             utcDayKey: prev?.utcDayKey || nowDate.toISOString().slice(0, 10),
             utcMonthKey: prev?.utcMonthKey || nowDate.toISOString().slice(0, 7),
           }));
@@ -713,10 +741,54 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           requestId,
           detail?.reason || "execution_failed"
         );
-        if (res.refunded && res.updatedStats && userRef.current?.id === targetUid) {
-          pendingSyncSourceRef.current = "usage_mutation";
-          setUsageStats(res.updatedStats);
-          window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+        if (res.refunded && userRef.current?.id === targetUid) {
+          if (res.freeCommunityMode && featureName === "OCR_SCAN") {
+            const nowDate = new Date();
+            pendingSyncSourceRef.current = "usage_mutation";
+            setCommunityOcrUsage((prev) => {
+              const nextDailyUsed =
+                res.dailyUsed ??
+                Math.max(0, (prev?.dailyUsed ?? 1) - 1);
+              const nextMonthlyUsed =
+                res.usedCredits ??
+                res.monthlyUsed ??
+                Math.max(0, (prev?.monthlyUsed ?? 1) - 1);
+              const nextEarned =
+                res.earnedCredits ?? prev?.earnedCredits ?? null;
+              const nextAvailable =
+                res.availableCredits ??
+                (nextEarned !== null
+                  ? Math.max(0, nextEarned - nextMonthlyUsed)
+                  : prev?.availableCredits ?? null);
+              return {
+                freeCommunityMode: true,
+                creditModel: "accumulating_daily_utc",
+                dailyUsed: nextDailyUsed,
+                dailyLimit: prev?.dailyLimit ?? null,
+                dailyRemaining: nextAvailable,
+                monthlyUsed: nextMonthlyUsed,
+                monthlyLimit:
+                  res.monthlyMaxCredits ?? prev?.monthlyLimit ?? null,
+                monthlyRemaining: nextAvailable,
+                earnedCredits: nextEarned,
+                usedCredits: nextMonthlyUsed,
+                availableCredits: nextAvailable,
+                monthlyMaxCredits:
+                  res.monthlyMaxCredits ?? prev?.monthlyMaxCredits ?? null,
+                daysInMonth: res.daysInMonth ?? prev?.daysInMonth ?? null,
+                registrationUtcDate: prev?.registrationUtcDate ?? null,
+                nextCreditAt: res.nextCreditAt ?? prev?.nextCreditAt ?? null,
+                monthlyResetAt: res.monthlyResetAt ?? prev?.monthlyResetAt ?? null,
+                utcDayKey: prev?.utcDayKey || nowDate.toISOString().slice(0, 10),
+                utcMonthKey: prev?.utcMonthKey || nowDate.toISOString().slice(0, 7),
+              };
+            });
+            window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+          } else if (res.updatedStats) {
+            pendingSyncSourceRef.current = "usage_mutation";
+            setUsageStats(res.updatedStats);
+            window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+          }
         }
       });
     };
@@ -1250,6 +1322,10 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         role: nextRole,
         email: activeUser.email || res.profile.email,
       });
+      const trialRegCandidates = [activeUser.created_at, res.profile.created_at]
+        .map((v) => (typeof v === "string" && v.trim() ? v.trim() : null))
+        .filter((v): v is string => Boolean(v))
+        .sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
       syncSupabaseSubscriptionSnapshot({
         uid: activeUser.id,
         role: nextRole,
@@ -1261,6 +1337,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         simulatedPlan: nextRole === "ADMIN" ? simulatedPlan : null,
         runtimeConfig,
         communityOcrUsage,
+        registeredAt: trialRegCandidates[0] ?? null,
         runtimeConfigError,
         syncSource: "trial_start",
       });
@@ -1366,6 +1443,15 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     exitAdminSubscriptionSimulation(true);
   }, []);
 
+  const resolvedRegisteredAt = useMemo(() => {
+    const candidates = [user?.created_at, profile?.created_at]
+      .map((v) => (typeof v === "string" && v.trim() ? v.trim() : null))
+      .filter((v): v is string => Boolean(v));
+    if (candidates.length === 0) return null;
+    candidates.sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+    return candidates[0];
+  }, [user?.created_at, profile?.created_at]);
+
   // Keep subscriptionStorage + SubscriptionProvider synchronized with authoritative Supabase role, plan, limits, and usage
   useEffect(() => {
     if (!user?.id) {
@@ -1386,6 +1472,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       simulatedPlan: activeSimulatedPlan,
       runtimeConfig,
       communityOcrUsage,
+      registeredAt: resolvedRegisteredAt,
       runtimeConfigError,
       syncSource,
     });
@@ -1399,6 +1486,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     effectivePlanState,
     usageStats,
     communityOcrUsage,
+    resolvedRegisteredAt,
     mergedLimitsMap,
     activeSimulatedPlan,
     runtimeConfig,

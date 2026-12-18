@@ -13,6 +13,12 @@ import {
   resolveUserRole,
   type UserRole,
 } from "@shared/adminAccess";
+import {
+  computeAccumulatingOcrCredits,
+  getNextUtcMidnightIso,
+  getNextUtcMonthResetIso,
+  getUtcDaysInMonth,
+} from "@shared/ocrCredits";
 import { getSupabaseClientAsync } from "./supabaseClient";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -65,11 +71,27 @@ function mapRuntimeOcrMonitoringRpcRow(
   row: Record<string, unknown>
 ): {
   monitoring: AdminRuntimeModeMonitoring;
-  perUserCommunityMap: Map<string, { dailyUsed: number; monthlyUsed: number }>;
+  perUserCommunityMap: Map<
+    string,
+    {
+      dailyUsed: number;
+      monthlyUsed: number;
+      earnedCredits?: number;
+      availableCredits?: number;
+      monthlyMaxCredits?: number;
+    }
+  >;
 } {
+  const now = new Date();
   const runtimeConfigAvailable = Boolean(row.runtime_config_available);
+  const utcMonthDays =
+    parseOptionalPositiveInt(row.utc_month_days) ?? getUtcDaysInMonth(now);
   const dailyLimit = parseOptionalPositiveInt(row.community_ocr_daily_limit);
-  const monthlyLimit = parseOptionalPositiveInt(row.community_ocr_monthly_limit);
+  const monthlyMaxCredits =
+    parseOptionalPositiveInt(row.monthly_max_credits) ??
+    parseOptionalPositiveInt(row.community_ocr_monthly_limit) ??
+    utcMonthDays;
+  const monthlyLimit = monthlyMaxCredits;
   const globalDailyLimit = parseOptionalPositiveInt(row.community_ocr_global_daily_limit);
   const globalMonthlyLimit = parseOptionalPositiveInt(row.community_ocr_global_monthly_limit);
   const globalDailyUsed = Math.max(
@@ -87,16 +109,40 @@ function mapRuntimeOcrMonitoringRpcRow(
     parseOptionalPositiveInt(row.global_monthly_ocr_remaining) ??
     (globalMonthlyLimit !== null ? Math.max(0, globalMonthlyLimit - globalMonthlyUsed) : null);
 
-  const perUserCommunityMap = new Map<string, { dailyUsed: number; monthlyUsed: number }>();
+  const perUserCommunityMap = new Map<
+    string,
+    {
+      dailyUsed: number;
+      monthlyUsed: number;
+      earnedCredits?: number;
+      availableCredits?: number;
+      monthlyMaxCredits?: number;
+    }
+  >();
   if (Array.isArray(row.per_user_community_ocr)) {
     for (const item of row.per_user_community_ocr) {
       if (!item || typeof item !== "object") continue;
       const rec = item as Record<string, unknown>;
       const uid = String(rec.user_id || "").trim().toLowerCase();
       if (!uid) continue;
+      const earnedParsed = parseOptionalPositiveInt(rec.earned_credits);
+      const availParsed =
+        rec.available_credits !== null &&
+        rec.available_credits !== undefined &&
+        rec.available_credits !== "" &&
+        Number.isFinite(Number(rec.available_credits))
+          ? Math.max(0, Math.trunc(Number(rec.available_credits)))
+          : undefined;
+      const maxParsed = parseOptionalPositiveInt(rec.monthly_max_credits);
       perUserCommunityMap.set(uid, {
         dailyUsed: Math.max(0, Number(rec.daily_used ?? 0) || 0),
-        monthlyUsed: Math.max(0, Number(rec.monthly_used ?? 0) || 0),
+        monthlyUsed: Math.max(
+          0,
+          Number(rec.used_credits ?? rec.monthly_used ?? 0) || 0
+        ),
+        ...(earnedParsed !== null ? { earnedCredits: earnedParsed } : {}),
+        ...(availParsed !== undefined ? { availableCredits: availParsed } : {}),
+        ...(maxParsed !== null ? { monthlyMaxCredits: maxParsed } : {}),
       });
     }
   }
@@ -109,8 +155,17 @@ function mapRuntimeOcrMonitoringRpcRow(
         ? null
         : "Runtime OCR configuration row is missing or invalid. Fail-closed protection is active.",
       freeCommunityMode: Boolean(row.free_community_mode),
+      creditModel: row.credit_model ? String(row.credit_model) : "accumulating_daily_utc",
       communityOcrDailyLimit: dailyLimit,
       communityOcrMonthlyLimit: monthlyLimit,
+      monthlyMaxCredits,
+      utcMonthDays,
+      nextCreditAt: row.next_credit_at
+        ? String(row.next_credit_at)
+        : getNextUtcMidnightIso(now),
+      monthlyResetAt: row.monthly_reset_at
+        ? String(row.monthly_reset_at)
+        : getNextUtcMonthResetIso(now),
       communityOcrGlobalDailyLimit: globalDailyLimit,
       communityOcrGlobalMonthlyLimit: globalMonthlyLimit,
       ocrEmergencyStop: Boolean(row.ocr_emergency_stop),
@@ -123,10 +178,10 @@ function mapRuntimeOcrMonitoringRpcRow(
       blockedDailyByReason: normalizeReasonCounts(row.blocked_daily_by_reason),
       blockedMonthlyByReason: normalizeReasonCounts(row.blocked_monthly_by_reason),
       utcDayKey: String(
-        row.utc_day_key ?? row.daily_bucket_key ?? new Date().toISOString().slice(0, 10)
+        row.utc_day_key ?? row.daily_bucket_key ?? now.toISOString().slice(0, 10)
       ),
       utcMonthKey: String(
-        row.utc_month_key ?? row.monthly_bucket_key ?? new Date().toISOString().slice(0, 7)
+        row.utc_month_key ?? row.monthly_bucket_key ?? now.toISOString().slice(0, 7)
       ),
       updatedAt: row.updated_at ? String(row.updated_at) : null,
     },
@@ -632,7 +687,16 @@ export async function fetchAdminOverview(
     countUserIdsFromRelation(supabase, "savings_with_users", "user_savings", warnings),
     (async (): Promise<{
       monitoring: AdminRuntimeModeMonitoring;
-      perUserCommunityMap: Map<string, { dailyUsed: number; monthlyUsed: number }>;
+      perUserCommunityMap: Map<
+        string,
+        {
+          dailyUsed: number;
+          monthlyUsed: number;
+          earnedCredits?: number;
+          availableCredits?: number;
+          monthlyMaxCredits?: number;
+        }
+      >;
     }> => {
       try {
         const { data, error } = await supabase.rpc("admin_get_runtime_ocr_monitoring");
@@ -1015,6 +1079,31 @@ export async function fetchAdminOverview(
       ? String(usage.reset_at)
       : null;
 
+    const communityEntry = perUserCommunityMap.get(uidKey);
+    const communityDailyUsed = communityEntry?.dailyUsed ?? 0;
+    const communityMonthlyUsed = communityEntry?.monthlyUsed ?? 0;
+    const regCandidates = [
+      authEntry?.created_at ? String(authEntry.created_at) : null,
+      prof?.created_at ? String(prof.created_at) : null,
+    ]
+      .filter((v): v is string => Boolean(v))
+      .sort((a, b) => Date.parse(a) - Date.parse(b));
+    const fallbackCredits = computeAccumulatingOcrCredits({
+      registeredAt: regCandidates[0] ?? now,
+      now,
+      usedThisMonth: communityMonthlyUsed,
+    });
+    const earnedCreditsResolved =
+      role === "ADMIN"
+        ? undefined
+        : communityEntry?.earnedCredits ?? fallbackCredits.earnedCredits;
+    const availableCreditsResolved =
+      role === "ADMIN"
+        ? undefined
+        : communityEntry?.availableCredits ?? fallbackCredits.availableCredits;
+    const monthlyMaxCreditsResolved =
+      communityEntry?.monthlyMaxCredits ?? fallbackCredits.monthlyMaxCredits;
+
     return {
       id: canonicalUid,
       email,
@@ -1031,8 +1120,15 @@ export async function fetchAdminOverview(
       hasProfile,
       ocrUsed,
       aiRequestsUsed,
-      communityOcrDailyUsed: perUserCommunityMap.get(uidKey)?.dailyUsed ?? 0,
-      communityOcrMonthlyUsed: perUserCommunityMap.get(uidKey)?.monthlyUsed ?? 0,
+      communityOcrDailyUsed: communityDailyUsed,
+      communityOcrMonthlyUsed: communityMonthlyUsed,
+      ...(earnedCreditsResolved !== undefined
+        ? { communityOcrEarnedCredits: earnedCreditsResolved }
+        : {}),
+      ...(availableCreditsResolved !== undefined
+        ? { communityOcrAvailableCredits: availableCreditsResolved }
+        : {}),
+      communityOcrMonthlyMaxCredits: monthlyMaxCreditsResolved,
       usageResetDate,
       lastFeatureActivityAt,
       currentDeviceCount,

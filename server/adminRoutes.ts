@@ -6,6 +6,12 @@ import {
   resolveUserRole,
   type UserRole,
 } from "../shared/adminAccess";
+import {
+  computeAccumulatingOcrCredits,
+  getNextUtcMidnightIso,
+  getNextUtcMonthResetIso,
+  getUtcDaysInMonth,
+} from "../shared/ocrCredits";
 
 type UserPlan = "TRIAL" | "BASIC" | "PLUS" | "PREMIUM";
 
@@ -640,6 +646,9 @@ export function registerAdminRoutes(app: Express): void {
           const nowUtc = new Date();
           const dailyBucket = nowUtc.toISOString().slice(0, 10);
           const monthlyBucket = nowUtc.toISOString().slice(0, 7);
+          const utcMonthDays = getUtcDaysInMonth(nowUtc);
+          const nextCreditAt = getNextUtcMidnightIso(nowUtc);
+          const monthlyResetAt = getNextUtcMonthResetIso(nowUtc);
           const perUserCommunityMap = new Map<
             string,
             { dailyUsed: number; monthlyUsed: number }
@@ -651,8 +660,13 @@ export function registerAdminRoutes(app: Express): void {
               telemetryUnavailable: true,
               errorMessage: msg,
               freeCommunityMode: false,
+              creditModel: "accumulating_daily_utc",
               communityOcrDailyLimit: null,
               communityOcrMonthlyLimit: null,
+              monthlyMaxCredits: utcMonthDays,
+              utcMonthDays,
+              nextCreditAt,
+              monthlyResetAt,
               communityOcrGlobalDailyLimit: null,
               communityOcrGlobalMonthlyLimit: null,
               ocrEmergencyStop: true,
@@ -802,8 +816,13 @@ export function registerAdminRoutes(app: Express): void {
                   ? null
                   : "Runtime OCR limits are invalid; fail-closed protection active.",
                 freeCommunityMode,
+                creditModel: "accumulating_daily_utc",
                 communityOcrDailyLimit: dailyLimit,
-                communityOcrMonthlyLimit: monthlyLimit,
+                communityOcrMonthlyLimit: utcMonthDays,
+                monthlyMaxCredits: utcMonthDays,
+                utcMonthDays,
+                nextCreditAt,
+                monthlyResetAt,
                 communityOcrGlobalDailyLimit: globalDailyLimit,
                 communityOcrGlobalMonthlyLimit: globalMonthlyLimit,
                 ocrEmergencyStop: Boolean((cfg as any).ocr_emergency_stop),
@@ -1099,6 +1118,20 @@ export function registerAdminRoutes(app: Express): void {
           ? String(usage.reset_at)
           : null;
 
+        const regCandidates = [
+          authUser?.created_at ? String(authUser.created_at) : null,
+          prof?.created_at ? String(prof.created_at) : null,
+        ]
+          .filter((v): v is string => Boolean(v))
+          .sort((a, b) => Date.parse(a) - Date.parse(b));
+        const communityDailyUsed = perUserCommunityMap.get(uidKey)?.dailyUsed ?? 0;
+        const communityMonthlyUsed = perUserCommunityMap.get(uidKey)?.monthlyUsed ?? 0;
+        const creditCalc = computeAccumulatingOcrCredits({
+          registeredAt: regCandidates[0] ?? now,
+          now,
+          usedThisMonth: communityMonthlyUsed,
+        });
+
         return {
           id: canonicalUid,
           email,
@@ -1117,8 +1150,15 @@ export function registerAdminRoutes(app: Express): void {
           hasProfile,
           ocrUsed,
           aiRequestsUsed,
-          communityOcrDailyUsed: perUserCommunityMap.get(uidKey)?.dailyUsed ?? 0,
-          communityOcrMonthlyUsed: perUserCommunityMap.get(uidKey)?.monthlyUsed ?? 0,
+          communityOcrDailyUsed: communityDailyUsed,
+          communityOcrMonthlyUsed: communityMonthlyUsed,
+          ...(role !== "ADMIN"
+            ? {
+                communityOcrEarnedCredits: creditCalc.earnedCredits,
+                communityOcrAvailableCredits: creditCalc.availableCredits,
+              }
+            : {}),
+          communityOcrMonthlyMaxCredits: creditCalc.monthlyMaxCredits,
           usageResetDate,
           lastFeatureActivityAt,
           currentDeviceCount,

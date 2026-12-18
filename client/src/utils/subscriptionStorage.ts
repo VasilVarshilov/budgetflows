@@ -1,5 +1,11 @@
 import type { UserRole } from "@shared/adminAccess";
 import {
+  computeAccumulatingOcrCredits,
+  getNextUtcMidnightIso,
+  getNextUtcMonthResetIso,
+  getUtcDaysInMonth,
+} from "@shared/ocrCredits";
+import {
   AdminUsageAnalyticsReport,
   AiFeatureCategory,
   BillingCheckoutResult,
@@ -194,6 +200,12 @@ interface AuthenticatedEntitlementSession {
   communityOcrLimit: number | null;
   communityOcrDailyUsed: number;
   communityOcrMonthlyUsed: number;
+  communityOcrEarnedCredits: number | null;
+  communityOcrMonthlyMaxCredits: number | null;
+  communityOcrNextCreditAt: string | null;
+  communityOcrMonthlyResetAt: string | null;
+  communityOcrRegistrationUtcDate: string | null;
+  registeredAt: string | null;
   communityOcrUtcDayKey: string;
   communityOcrUtcMonthKey: string;
   ocrEmergencyStop: boolean;
@@ -432,6 +444,7 @@ export function syncSupabaseSubscriptionSnapshot(params: {
   communityOcrLimit?: number | null;
   ocrEmergencyStop?: boolean;
   runtimeConfigError?: string | null;
+  registeredAt?: string | null;
   mirrorUids?: string[];
   syncSource?: "hydration" | "usage_mutation" | "admin_reset" | "trial_start";
 }): SubscriptionRecord {
@@ -599,11 +612,14 @@ export function syncSupabaseSubscriptionSnapshot(params: {
   const resolvedCommunityOcrLimit = parsePositiveIntOrNull(
     params.communityOcrLimit !== undefined
       ? params.communityOcrLimit
+      : params.communityOcrUsage?.monthlyMaxCredits !== undefined &&
+        params.communityOcrUsage?.monthlyMaxCredits !== null
+      ? params.communityOcrUsage.monthlyMaxCredits
       : params.communityOcrUsage?.monthlyLimit !== undefined &&
         params.communityOcrUsage?.monthlyLimit !== null
       ? params.communityOcrUsage.monthlyLimit
       : params.runtimeConfig
-      ? params.runtimeConfig.communityOcrMonthlyLimit
+      ? params.runtimeConfig.monthlyMaxCredits ?? params.runtimeConfig.communityOcrMonthlyLimit
       : null
   );
   const resolvedOcrEmergencyStop =
@@ -641,7 +657,14 @@ export function syncSupabaseSubscriptionSnapshot(params: {
       : 0;
   const incomingCommunityMonthlyUsed =
     params.communityOcrUsage !== undefined && params.communityOcrUsage !== null
-      ? Math.max(0, Math.floor(Number(params.communityOcrUsage.monthlyUsed) || 0))
+      ? Math.max(
+          0,
+          Math.floor(
+            Number(
+              params.communityOcrUsage.usedCredits ?? params.communityOcrUsage.monthlyUsed
+            ) || 0
+          )
+        )
       : prevMonthMatches
       ? prevAuthSession!.communityOcrMonthlyUsed
       : 0;
@@ -661,6 +684,48 @@ export function syncSupabaseSubscriptionSnapshot(params: {
       ? Math.max(incomingCommunityMonthlyUsed, prevAuthSession.communityOcrMonthlyUsed)
       : incomingCommunityMonthlyUsed;
 
+  const parseNullableNonNeg = (val: unknown): number | null => {
+    if (val === null || val === undefined) return null;
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
+  };
+  const resolvedRegisteredAt =
+    (typeof params.registeredAt === "string" && params.registeredAt.trim()
+      ? params.registeredAt.trim()
+      : null) ||
+    (typeof params.communityOcrUsage?.registeredAt === "string" &&
+    params.communityOcrUsage.registeredAt.trim()
+      ? params.communityOcrUsage.registeredAt.trim()
+      : null) ||
+    prevAuthSession?.registeredAt ||
+    null;
+  const resolvedRegUtcDate =
+    (typeof params.communityOcrUsage?.registrationUtcDate === "string" &&
+    params.communityOcrUsage.registrationUtcDate.trim()
+      ? params.communityOcrUsage.registrationUtcDate.trim()
+      : null) ||
+    (resolvedRegisteredAt ? resolvedRegisteredAt.slice(0, 10) : null) ||
+    prevAuthSession?.communityOcrRegistrationUtcDate ||
+    null;
+  const nextCommunityEarnedCredits =
+    params.communityOcrUsage?.earnedCredits !== undefined
+      ? parseNullableNonNeg(params.communityOcrUsage.earnedCredits)
+      : prevDayMatches
+      ? prevAuthSession?.communityOcrEarnedCredits ?? null
+      : null;
+  const nextCommunityMonthlyMaxCredits =
+    params.communityOcrUsage?.monthlyMaxCredits !== undefined
+      ? parsePositiveIntOrNull(params.communityOcrUsage.monthlyMaxCredits)
+      : resolvedCommunityOcrLimit;
+  const nextCommunityNextCreditAt =
+    params.communityOcrUsage?.nextCreditAt ||
+    params.runtimeConfig?.nextCreditAt ||
+    (prevDayMatches ? prevAuthSession?.communityOcrNextCreditAt ?? null : null);
+  const nextCommunityMonthlyResetAt =
+    params.communityOcrUsage?.monthlyResetAt ||
+    params.runtimeConfig?.monthlyResetAt ||
+    (prevMonthMatches ? prevAuthSession?.communityOcrMonthlyResetAt ?? null : null);
+
   const sessionChanged =
     !authenticatedEntitlementSession ||
     authenticatedEntitlementSession.supabaseUid !== targetUid ||
@@ -673,6 +738,9 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     authenticatedEntitlementSession.communityOcrLimit !== resolvedCommunityOcrLimit ||
     authenticatedEntitlementSession.communityOcrDailyUsed !== nextCommunityOcrDailyUsed ||
     authenticatedEntitlementSession.communityOcrMonthlyUsed !== nextCommunityOcrMonthlyUsed ||
+    authenticatedEntitlementSession.communityOcrEarnedCredits !== nextCommunityEarnedCredits ||
+    authenticatedEntitlementSession.communityOcrMonthlyMaxCredits !==
+      nextCommunityMonthlyMaxCredits ||
     authenticatedEntitlementSession.communityOcrUtcDayKey !== currentUtcDayKey ||
     authenticatedEntitlementSession.communityOcrUtcMonthKey !== currentUtcMonthKey ||
     authenticatedEntitlementSession.ocrEmergencyStop !== resolvedOcrEmergencyStop ||
@@ -702,6 +770,12 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     communityOcrLimit: resolvedCommunityOcrLimit,
     communityOcrDailyUsed: nextCommunityOcrDailyUsed,
     communityOcrMonthlyUsed: nextCommunityOcrMonthlyUsed,
+    communityOcrEarnedCredits: nextCommunityEarnedCredits,
+    communityOcrMonthlyMaxCredits: nextCommunityMonthlyMaxCredits,
+    communityOcrNextCreditAt: nextCommunityNextCreditAt,
+    communityOcrMonthlyResetAt: nextCommunityMonthlyResetAt,
+    communityOcrRegistrationUtcDate: resolvedRegUtcDate,
+    registeredAt: resolvedRegisteredAt,
     communityOcrUtcDayKey: currentUtcDayKey,
     communityOcrUtcMonthKey: currentUtcMonthKey,
     ocrEmergencyStop: resolvedOcrEmergencyStop,
@@ -1156,8 +1230,8 @@ export function getSubscriptionSnapshot(
     );
     const currentUtcDay = getUtcDayKey(now);
     const currentUtcMonth = getUtcMonthKey(now);
+    const daysInCurrentUtcMonth = getUtcDaysInMonth(now);
     const communityOcrDailyLimit = freeCommunityMode ? authSess.communityOcrDailyLimit : null;
-    const communityOcrLimit = freeCommunityMode ? authSess.communityOcrLimit : null;
     const communityOcrDailyUsed =
       freeCommunityMode && authSess.communityOcrUtcDayKey === currentUtcDay
         ? authSess.communityOcrDailyUsed
@@ -1174,12 +1248,48 @@ export function getSubscriptionSnapshot(
       communityOcrDailyLimit !== null &&
       Number.isFinite(communityOcrDailyLimit) &&
       communityOcrDailyLimit >= 1;
+    const rawMonthlyMaxFromSession =
+      authSess.communityOcrUtcMonthKey === currentUtcMonth &&
+      authSess.communityOcrMonthlyMaxCredits !== null
+        ? authSess.communityOcrMonthlyMaxCredits
+        : authSess.communityOcrLimit;
     const hasValidCommunityMonthlyLimit =
-      communityOcrLimit !== null &&
-      Number.isFinite(communityOcrLimit) &&
-      communityOcrLimit >= 1;
+      rawMonthlyMaxFromSession !== null &&
+      Number.isFinite(rawMonthlyMaxFromSession) &&
+      rawMonthlyMaxFromSession >= 1;
     const hasValidCommunityLimits =
       hasValidCommunityDailyLimit && hasValidCommunityMonthlyLimit;
+
+    const regForCreditCalc =
+      authSess.registeredAt || authSess.communityOcrRegistrationUtcDate || now;
+    const creditCalc = computeAccumulatingOcrCredits({
+      registeredAt: regForCreditCalc,
+      now,
+      usedThisMonth: communityOcrMonthlyUsed,
+    });
+
+    const sameServerDay =
+      authSess.communityOcrUtcDayKey === currentUtcDay &&
+      authSess.communityOcrUtcMonthKey === currentUtcMonth;
+    const communityOcrDaysInMonth =
+      sameServerDay &&
+      authSess.communityOcrMonthlyMaxCredits !== null &&
+      authSess.communityOcrMonthlyMaxCredits >= 28 &&
+      authSess.communityOcrMonthlyMaxCredits <= 31
+        ? authSess.communityOcrMonthlyMaxCredits
+        : daysInCurrentUtcMonth;
+
+    const computedEarnedCredits =
+      sameServerDay && authSess.communityOcrEarnedCredits !== null
+        ? Math.min(communityOcrDaysInMonth, Math.max(0, authSess.communityOcrEarnedCredits))
+        : creditCalc.earnedCredits;
+
+    const communityOcrLimit = freeCommunityMode ? communityOcrDaysInMonth : null;
+
+    const resolvedEarnedCredits =
+      ocrEmergencyStop || hasRuntimeFailure || !hasValidCommunityLimits
+        ? 0
+        : computedEarnedCredits;
 
     const resolvedCommunityDailyLimitNum =
       ocrEmergencyStop || hasRuntimeFailure || !hasValidCommunityLimits
@@ -1191,14 +1301,16 @@ export function getSubscriptionSnapshot(
         : Number.POSITIVE_INFINITY
       : ocrEmergencyStop || hasRuntimeFailure || !hasValidCommunityLimits
       ? 0
-      : Math.floor(communityOcrLimit!);
+      : communityOcrDaysInMonth;
 
     const entitlements: PlanEntitlements = freeCommunityMode
       ? {
           plan: baseEntitlements.plan,
           effectiveEntitlement: resolved.effectiveEntitlement,
           isAdminUnrestricted: resolved.isAdminUnrestricted,
-          ocrLimit: resolvedCommunityMonthlyLimitNum,
+          ocrLimit: resolved.isAdminUnrestricted
+            ? resolvedCommunityMonthlyLimitNum
+            : resolvedEarnedCredits,
           aiLimit: Number.POSITIVE_INFINITY,
           periodKind: resolved.isAdminUnrestricted ? "unlimited" : "monthly",
           features: {
@@ -1206,7 +1318,7 @@ export function getSubscriptionSnapshot(
             ocrReceiptScanning:
               !ocrEmergencyStop &&
               !hasRuntimeFailure &&
-              (resolved.isAdminUnrestricted || resolvedCommunityMonthlyLimitNum > 0),
+              (resolved.isAdminUnrestricted || hasValidCommunityLimits),
           },
         }
       : baseEntitlements;
@@ -1231,26 +1343,35 @@ export function getSubscriptionSnapshot(
       ? false
       : authSess.effectivePlanState.canStartTrial;
 
-    const communityOcrDailyRemaining = freeCommunityMode
+    const availableAccumulatingCredits = freeCommunityMode
       ? resolved.isAdminUnrestricted
         ? null
-        : Math.max(0, resolvedCommunityDailyLimitNum - communityOcrDailyUsed)
+        : ocrEmergencyStop || hasRuntimeFailure || !hasValidCommunityLimits
+        ? 0
+        : Math.max(0, resolvedEarnedCredits - communityOcrMonthlyUsed)
+      : null;
+
+    const communityOcrDailyRemaining = freeCommunityMode
+      ? availableAccumulatingCredits
       : null;
     const communityOcrMonthlyRemaining = freeCommunityMode
-      ? resolved.isAdminUnrestricted
-        ? null
-        : Math.max(0, resolvedCommunityMonthlyLimitNum - communityOcrMonthlyUsed)
+      ? availableAccumulatingCredits
       : null;
+
+    const communityOcrNextCreditAt =
+      (sameServerDay && authSess.communityOcrNextCreditAt) ||
+      creditCalc.nextCreditAt;
+    const communityOcrMonthlyResetAt =
+      (authSess.communityOcrUtcMonthKey === currentUtcMonth &&
+        authSess.communityOcrMonthlyResetAt) ||
+      creditCalc.monthlyResetAt;
 
     const isUnlimited = resolved.isAdminUnrestricted;
     const ocrRemaining =
       entitlements.ocrLimit === Number.POSITIVE_INFINITY
         ? Number.POSITIVE_INFINITY
         : freeCommunityMode
-        ? Math.min(
-            communityOcrDailyRemaining ?? 0,
-            communityOcrMonthlyRemaining ?? 0
-          )
+        ? availableAccumulatingCredits ?? 0
         : Math.max(0, entitlements.ocrLimit - record.ocr_used);
     const aiRemaining =
       entitlements.aiLimit === Number.POSITIVE_INFINITY
@@ -1265,12 +1386,30 @@ export function getSubscriptionSnapshot(
       isAdminUnrestricted: resolved.isAdminUnrestricted,
       isUnlimited,
       freeCommunityMode,
-      communityOcrDailyLimit,
+      communityOcrDailyLimit: freeCommunityMode ? resolvedCommunityDailyLimitNum : null,
       communityOcrLimit,
       communityOcrDailyUsed,
       communityOcrMonthlyUsed,
       communityOcrDailyRemaining,
       communityOcrMonthlyRemaining,
+      communityOcrEarnedCredits: freeCommunityMode
+        ? resolved.isAdminUnrestricted
+          ? null
+          : resolvedEarnedCredits
+        : null,
+      communityOcrUsedCredits: communityOcrMonthlyUsed,
+      communityOcrAvailableCredits: availableAccumulatingCredits,
+      communityOcrMonthlyMaxCredits: freeCommunityMode
+        ? ocrEmergencyStop || hasRuntimeFailure || !hasValidCommunityLimits
+          ? 0
+          : communityOcrDaysInMonth
+        : null,
+      communityOcrDaysInMonth,
+      communityOcrNextCreditAt,
+      communityOcrMonthlyResetAt,
+      communityOcrRegistrationUtcDate:
+        authSess.communityOcrRegistrationUtcDate ||
+        (authSess.registeredAt ? authSess.registeredAt.slice(0, 10) : null),
       communityOcrUtcDayKey: currentUtcDay,
       communityOcrUtcMonthKey: currentUtcMonth,
       ocrEmergencyStop,
@@ -1321,6 +1460,14 @@ export function getSubscriptionSnapshot(
     communityOcrMonthlyUsed: 0,
     communityOcrDailyRemaining: null,
     communityOcrMonthlyRemaining: null,
+    communityOcrEarnedCredits: null,
+    communityOcrUsedCredits: 0,
+    communityOcrAvailableCredits: null,
+    communityOcrMonthlyMaxCredits: null,
+    communityOcrDaysInMonth: getUtcDaysInMonth(now),
+    communityOcrNextCreditAt: getNextUtcMidnightIso(now),
+    communityOcrMonthlyResetAt: getNextUtcMonthResetIso(now),
+    communityOcrRegistrationUtcDate: null,
     communityOcrUtcDayKey: getUtcDayKey(now),
     communityOcrUtcMonthKey: getUtcMonthKey(now),
     ocrEmergencyStop: false,
@@ -1475,11 +1622,13 @@ export function checkOcrAccess(
 
   if (snapshot.freeCommunityMode && !snapshot.isSimulated) {
     const dailyLimit = snapshot.communityOcrDailyLimit ?? 0;
-    const monthlyLimit = snapshot.communityOcrLimit ?? 0;
+    const monthlyMaxCredits = snapshot.communityOcrMonthlyMaxCredits ?? 0;
     const dailyUsed = snapshot.communityOcrDailyUsed;
-    const monthlyUsed = snapshot.communityOcrMonthlyUsed;
+    const usedCredits = snapshot.communityOcrUsedCredits;
+    const earnedCredits = snapshot.communityOcrEarnedCredits ?? 0;
+    const availableCredits = snapshot.communityOcrAvailableCredits ?? 0;
 
-    if (dailyLimit <= 0 || monthlyLimit <= 0 || !entitlements.features.ocrReceiptScanning) {
+    if (dailyLimit <= 0 || monthlyMaxCredits <= 0 || !entitlements.features.ocrReceiptScanning) {
       return {
         allowed: false,
         reason: "service_unavailable",
@@ -1489,61 +1638,50 @@ export function checkOcrAccess(
         effectiveEntitlement,
         isAdminUnrestricted: false,
         freeCommunityMode: true,
-        used: monthlyUsed,
+        used: usedCredits,
         limit: 0,
         remaining: 0,
+        earnedCredits: 0,
+        usedCredits,
+        availableCredits: 0,
+        monthlyMaxCredits: Math.max(0, monthlyMaxCredits),
+        daysInMonth: snapshot.communityOcrDaysInMonth,
+        nextCreditAt: snapshot.communityOcrNextCreditAt,
+        monthlyResetAt: snapshot.communityOcrMonthlyResetAt,
         dailyUsed,
         dailyLimit: Math.max(0, dailyLimit),
         dailyRemaining: 0,
-        monthlyUsed,
-        monthlyLimit: Math.max(0, monthlyLimit),
+        monthlyUsed: usedCredits,
+        monthlyLimit: Math.max(0, monthlyMaxCredits),
         monthlyRemaining: 0,
       };
     }
 
-    const dailyRemaining = Math.max(0, dailyLimit - dailyUsed);
-    const monthlyRemaining = Math.max(0, monthlyLimit - monthlyUsed);
-
-    if (dailyUsed >= dailyLimit) {
+    if (availableCredits <= 0) {
       return {
         allowed: false,
         reason: "limit_reached",
-        denialCode: "daily_limit_reached",
-        messageKey: "ocr.dailyLimitReachedErr",
+        denialCode: "no_credits_remaining",
+        messageKey: "ocr.noCreditsRemainingErr",
         plan: record.user_plan,
         effectiveEntitlement,
         isAdminUnrestricted: false,
         freeCommunityMode: true,
-        used: dailyUsed,
-        limit: dailyLimit,
+        used: usedCredits,
+        limit: earnedCredits,
         remaining: 0,
+        earnedCredits,
+        usedCredits,
+        availableCredits: 0,
+        monthlyMaxCredits,
+        daysInMonth: snapshot.communityOcrDaysInMonth,
+        nextCreditAt: snapshot.communityOcrNextCreditAt,
+        monthlyResetAt: snapshot.communityOcrMonthlyResetAt,
         dailyUsed,
         dailyLimit,
         dailyRemaining: 0,
-        monthlyUsed,
-        monthlyLimit,
-        monthlyRemaining,
-      };
-    }
-
-    if (monthlyUsed >= monthlyLimit) {
-      return {
-        allowed: false,
-        reason: "limit_reached",
-        denialCode: "monthly_limit_reached",
-        messageKey: "ocr.freeLimitReachedErr",
-        plan: record.user_plan,
-        effectiveEntitlement,
-        isAdminUnrestricted: false,
-        freeCommunityMode: true,
-        used: monthlyUsed,
-        limit: monthlyLimit,
-        remaining: 0,
-        dailyUsed,
-        dailyLimit,
-        dailyRemaining,
-        monthlyUsed,
-        monthlyLimit,
+        monthlyUsed: usedCredits,
+        monthlyLimit: monthlyMaxCredits,
         monthlyRemaining: 0,
       };
     }
@@ -1554,15 +1692,22 @@ export function checkOcrAccess(
       effectiveEntitlement,
       isAdminUnrestricted: false,
       freeCommunityMode: true,
-      used: monthlyUsed,
-      limit: monthlyLimit,
-      remaining: Math.min(dailyRemaining, monthlyRemaining),
+      used: usedCredits,
+      limit: earnedCredits,
+      remaining: availableCredits,
+      earnedCredits,
+      usedCredits,
+      availableCredits,
+      monthlyMaxCredits,
+      daysInMonth: snapshot.communityOcrDaysInMonth,
+      nextCreditAt: snapshot.communityOcrNextCreditAt,
+      monthlyResetAt: snapshot.communityOcrMonthlyResetAt,
       dailyUsed,
       dailyLimit,
-      dailyRemaining,
-      monthlyUsed,
-      monthlyLimit,
-      monthlyRemaining,
+      dailyRemaining: availableCredits,
+      monthlyUsed: usedCredits,
+      monthlyLimit: monthlyMaxCredits,
+      monthlyRemaining: availableCredits,
     };
   }
 
@@ -2194,7 +2339,11 @@ export function consumeOcrUsage(
 
   const entitlements = snapshot.entitlements;
   const dailyLim = snapshot.communityOcrDailyLimit ?? 0;
-  const monthlyLim = snapshot.communityOcrLimit ?? 0;
+  const monthlyLim = snapshot.communityOcrMonthlyMaxCredits ?? snapshot.communityOcrLimit ?? 0;
+  const earnedCredits = snapshot.communityOcrEarnedCredits ?? 0;
+  const nextAvailableCredits = isCommunityActive
+    ? Math.max(0, earnedCredits - nextCommunityMonthlyUsed)
+    : Math.max(0, entitlements.ocrLimit - nextRecord.ocr_used);
   return {
     allowed: true,
     consumed: true,
@@ -2203,21 +2352,23 @@ export function consumeOcrUsage(
     isAdminUnrestricted: false,
     freeCommunityMode: isCommunityActive,
     used: isCommunityActive ? nextCommunityMonthlyUsed : nextRecord.ocr_used,
-    limit: entitlements.ocrLimit,
-    remaining: isCommunityActive
-      ? Math.min(
-          Math.max(0, dailyLim - nextCommunityDailyUsed),
-          Math.max(0, monthlyLim - nextCommunityMonthlyUsed)
-        )
-      : Math.max(0, entitlements.ocrLimit - nextRecord.ocr_used),
+    limit: isCommunityActive ? earnedCredits : entitlements.ocrLimit,
+    remaining: nextAvailableCredits,
     ...(isCommunityActive
       ? {
+          earnedCredits,
+          usedCredits: nextCommunityMonthlyUsed,
+          availableCredits: nextAvailableCredits,
+          monthlyMaxCredits: monthlyLim,
+          daysInMonth: snapshot.communityOcrDaysInMonth,
+          nextCreditAt: snapshot.communityOcrNextCreditAt,
+          monthlyResetAt: snapshot.communityOcrMonthlyResetAt,
           dailyUsed: nextCommunityDailyUsed,
           dailyLimit: dailyLim,
-          dailyRemaining: Math.max(0, dailyLim - nextCommunityDailyUsed),
+          dailyRemaining: nextAvailableCredits,
           monthlyUsed: nextCommunityMonthlyUsed,
           monthlyLimit: monthlyLim,
-          monthlyRemaining: Math.max(0, monthlyLim - nextCommunityMonthlyUsed),
+          monthlyRemaining: nextAvailableCredits,
         }
       : {}),
     record: nextRecord,
@@ -2234,6 +2385,14 @@ export function syncServerConsumedOcrUsage(params: {
   monthlyUsed?: number;
   monthlyLimit?: number;
   monthlyRemaining?: number;
+  earnedCredits?: number;
+  usedCredits?: number;
+  availableCredits?: number;
+  monthlyMaxCredits?: number;
+  daysInMonth?: number;
+  registrationUtcDate?: string;
+  nextCreditAt?: string;
+  monthlyResetAt?: string;
   usageStats?: {
     ocr_used?: number;
     ai_requests_used?: number;
@@ -2284,17 +2443,40 @@ export function syncServerConsumedOcrUsage(params: {
       useSession ? authenticatedEntitlementSession!.communityOcrDailyUsed : 0
     );
     const nextMonthlyUsed = parseOptNonNeg(
-      params.monthlyUsed ?? params.ocrUsed,
+      params.usedCredits ?? params.monthlyUsed ?? params.ocrUsed,
       useSession ? authenticatedEntitlementSession!.communityOcrMonthlyUsed : 0
     );
     const nextDailyLimit = parseOptPos(
       params.dailyLimit,
       useSession ? authenticatedEntitlementSession!.communityOcrDailyLimit : null
     );
-    const nextMonthlyLimit = parseOptPos(
-      params.monthlyLimit,
-      useSession ? authenticatedEntitlementSession!.communityOcrLimit : null
+    const nextMonthlyMax = parseOptPos(
+      params.monthlyMaxCredits ?? params.daysInMonth ?? params.monthlyLimit,
+      useSession
+        ? authenticatedEntitlementSession!.communityOcrMonthlyMaxCredits ??
+            authenticatedEntitlementSession!.communityOcrLimit
+        : getUtcDaysInMonth(now)
     );
+    const nextEarnedCredits =
+      params.earnedCredits !== undefined && params.earnedCredits !== null
+        ? parseOptNonNeg(params.earnedCredits, 0)
+        : useSession
+        ? authenticatedEntitlementSession!.communityOcrEarnedCredits
+        : null;
+    const nextAvailableCredits =
+      params.availableCredits !== undefined && params.availableCredits !== null
+        ? parseOptNonNeg(params.availableCredits, 0)
+        : nextEarnedCredits !== null
+        ? Math.max(0, nextEarnedCredits - nextMonthlyUsed)
+        : null;
+    const nextCreditAt =
+      params.nextCreditAt ||
+      (useSession ? authenticatedEntitlementSession!.communityOcrNextCreditAt : null) ||
+      getNextUtcMidnightIso(now);
+    const monthlyResetAt =
+      params.monthlyResetAt ||
+      (useSession ? authenticatedEntitlementSession!.communityOcrMonthlyResetAt : null) ||
+      getNextUtcMonthResetIso(now);
 
     if (useSession && authenticatedEntitlementSession) {
       authenticatedEntitlementSession = {
@@ -2302,7 +2484,16 @@ export function syncServerConsumedOcrUsage(params: {
         communityOcrDailyUsed: nextDailyUsed,
         communityOcrMonthlyUsed: nextMonthlyUsed,
         communityOcrDailyLimit: nextDailyLimit,
-        communityOcrLimit: nextMonthlyLimit,
+        communityOcrLimit: nextMonthlyMax,
+        communityOcrMonthlyMaxCredits: nextMonthlyMax,
+        ...(nextEarnedCredits !== null
+          ? { communityOcrEarnedCredits: nextEarnedCredits }
+          : {}),
+        communityOcrNextCreditAt: nextCreditAt,
+        communityOcrMonthlyResetAt: monthlyResetAt,
+        ...(params.registrationUtcDate
+          ? { communityOcrRegistrationUtcDate: params.registrationUtcDate }
+          : {}),
         communityOcrUtcDayKey: utcDayKey,
         communityOcrUtcMonthKey: utcMonthKey,
         pendingOcrRequestIds: cleanReqId
@@ -2330,22 +2521,20 @@ export function syncServerConsumedOcrUsage(params: {
     if (typeof window !== "undefined") {
       const communitySnapshot: CommunityOcrUsageSnapshot = {
         freeCommunityMode: true,
+        creditModel: "accumulating_daily_utc",
         dailyUsed: nextDailyUsed,
         dailyLimit: nextDailyLimit,
-        dailyRemaining:
-          typeof params.dailyRemaining === "number" && Number.isFinite(params.dailyRemaining)
-            ? Math.max(0, Math.floor(params.dailyRemaining))
-            : nextDailyLimit !== null
-            ? Math.max(0, nextDailyLimit - nextDailyUsed)
-            : null,
+        dailyRemaining: nextAvailableCredits,
         monthlyUsed: nextMonthlyUsed,
-        monthlyLimit: nextMonthlyLimit,
-        monthlyRemaining:
-          typeof params.monthlyRemaining === "number" && Number.isFinite(params.monthlyRemaining)
-            ? Math.max(0, Math.floor(params.monthlyRemaining))
-            : nextMonthlyLimit !== null
-            ? Math.max(0, nextMonthlyLimit - nextMonthlyUsed)
-            : null,
+        monthlyLimit: nextMonthlyMax,
+        monthlyRemaining: nextAvailableCredits,
+        earnedCredits: nextEarnedCredits,
+        usedCredits: nextMonthlyUsed,
+        availableCredits: nextAvailableCredits,
+        monthlyMaxCredits: nextMonthlyMax,
+        daysInMonth: nextMonthlyMax,
+        nextCreditAt,
+        monthlyResetAt,
         utcDayKey,
         utcMonthKey,
       };
@@ -2625,6 +2814,47 @@ export function refundFeatureUsageLocal(
   }
 
   processedLocalUsageRequestIds.delete(`${targetUid}:${cleanReqId}`);
+
+  const isCommunityOcr = Boolean(
+    kind === "ocr" &&
+      useSession &&
+      authenticatedEntitlementSession &&
+      authenticatedEntitlementSession.freeCommunityMode &&
+      !authenticatedEntitlementSession.simulatedPlan
+  );
+
+  if (isCommunityOcr && useSession && authenticatedEntitlementSession) {
+    authenticatedEntitlementSession = {
+      ...authenticatedEntitlementSession,
+      communityOcrDailyUsed: Math.max(
+        0,
+        authenticatedEntitlementSession.communityOcrDailyUsed - 1
+      ),
+      communityOcrMonthlyUsed: Math.max(
+        0,
+        authenticatedEntitlementSession.communityOcrMonthlyUsed - 1
+      ),
+      pendingOcrRequestIds: authenticatedEntitlementSession.pendingOcrRequestIds.filter(
+        (id) => id !== cleanReqId
+      ),
+    };
+
+    dispatchSubscriptionUpdated(targetUid, current);
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(FEATURE_USAGE_REFUND_EVENT, {
+          detail: {
+            feature_name: "OCR_SCAN",
+            request_id: cleanReqId,
+            reason: options?.reason || "execution_failed",
+          },
+        })
+      );
+    }
+
+    return { refunded: true, record: current };
+  }
 
   const nextRecord: SubscriptionRecord = {
     ...current,

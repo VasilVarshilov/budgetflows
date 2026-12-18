@@ -63,6 +63,9 @@ export interface AdminUserRecord {
   aiRequestsUsed: number;
   communityOcrDailyUsed?: number;
   communityOcrMonthlyUsed?: number;
+  communityOcrEarnedCredits?: number;
+  communityOcrAvailableCredits?: number;
+  communityOcrMonthlyMaxCredits?: number;
   usageResetDate: string | null;
   lastFeatureActivityAt: string | null;
   currentDeviceCount: number;
@@ -172,8 +175,13 @@ export interface AdminRuntimeModeMonitoring {
   telemetryUnavailable?: boolean;
   errorMessage?: string | null;
   freeCommunityMode: boolean;
+  creditModel?: string;
   communityOcrDailyLimit: number | null;
   communityOcrMonthlyLimit: number | null;
+  monthlyMaxCredits?: number | null;
+  utcMonthDays?: number | null;
+  nextCreditAt?: string | null;
+  monthlyResetAt?: string | null;
   communityOcrGlobalDailyLimit: number | null;
   communityOcrGlobalMonthlyLimit: number | null;
   ocrEmergencyStop: boolean;

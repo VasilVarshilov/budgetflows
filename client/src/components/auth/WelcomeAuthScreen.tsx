@@ -1,26 +1,16 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Check,
-  Cloud,
-  FileText,
   Info,
   Coffee,
   Loader2,
   LogIn,
-  RefreshCw,
-  ScanLine,
   Share2,
-  Shield,
-  Sparkles,
-  TrendingUp,
   User,
   UserPlus,
 } from "lucide-react";
 import type { LegalDocKind } from "@/components/legal/legalTypes";
 import { useI18n } from "@/i18n";
 import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
-import { getSupabaseClientAsync } from "@/utils/supabaseClient";
-import { loadAppRuntimeConfig } from "@/utils/supabaseProfileService";
 import {
   APP_NAME,
   BrandHeaderLockup,
@@ -72,28 +62,7 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [isFreeCommunityMode, setIsFreeCommunityMode] = useState<boolean>(true);
   const accountMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!isConfigured) return;
-    let active = true;
-    (async () => {
-      try {
-        const client = await getSupabaseClientAsync();
-        if (!client || !active) return;
-        const { config } = await loadAppRuntimeConfig(client);
-        if (active && config.runtimeConfigAvailable) {
-          setIsFreeCommunityMode(config.freeCommunityMode);
-        }
-      } catch {
-        // Keep safe default Community Edition badge until config explicitly indicates commercial mode
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [isConfigured]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -129,39 +98,11 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
     }
   };
 
-  const includedFeatures = [
-    {
-      icon: ScanLine,
-      label: t("auth.welcomeFeatureOcr"),
-      color: "text-sky-600 dark:text-sky-400",
-    },
-    {
-      icon: Sparkles,
-      label: t("auth.welcomeFeatureAiChat"),
-      color: "text-indigo-600 dark:text-indigo-400",
-    },
-    {
-      icon: TrendingUp,
-      label: t("auth.welcomeFeatureAiInsights"),
-      color: "text-amber-600 dark:text-amber-400",
-    },
-    {
-      icon: Cloud,
-      label: t("auth.welcomeFeatureCloudBackup"),
-      color: "text-emerald-600 dark:text-emerald-400",
-    },
-    {
-      icon: RefreshCw,
-      label: t("auth.welcomeFeatureDeviceSync"),
-      color: "text-purple-600 dark:text-purple-400",
-    },
-  ];
-
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200 relative overflow-x-clip">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(circle_at_50%_0%,rgba(79,70,229,0.12),transparent_68%)] dark:bg-[radial-gradient(circle_at_50%_0%,rgba(99,102,241,0.18),transparent_68%)]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[380px] bg-[radial-gradient(circle_at_50%_0%,rgba(2,132,199,0.08),transparent_68%)] dark:bg-[radial-gradient(circle_at_50%_0%,rgba(56,189,248,0.12),transparent_68%)]"
       />
 
       {/* Minimal Viewport-Safe Top Bar */}
@@ -182,13 +123,13 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                   aria-expanded={accountMenuOpen}
                   aria-label={t("auth.accountIconAria")}
                   title={t("auth.accountIconAria")}
-                  className={`h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 ${
+                  className={`h-8 w-8 sm:h-9 sm:w-9 inline-flex items-center justify-center rounded-full border transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-900 ${
                     accountMenuOpen
                       ? "bg-indigo-50 dark:bg-indigo-950/70 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-300"
                       : "bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200"
                   }`}
                 >
-                  <User className="w-4 h-4" />
+                  <User className="w-4 h-4" aria-hidden="true" />
                 </button>
 
                 {accountMenuOpen && (
@@ -202,7 +143,7 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                       role="menuitem"
                       disabled={!isConfigured || googleLoading}
                       onClick={handleGoogleContinue}
-                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer disabled:opacity-50"
+                      className="w-full min-h-[44px] flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:bg-slate-100 dark:focus-visible:bg-slate-800"
                     >
                       <GoogleLogoIcon className="w-4 h-4 shrink-0" />
                       <span>{t("auth.continueWithGoogle")}</span>
@@ -214,9 +155,9 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                         setAccountMenuOpen(false);
                         openAuthModal("login");
                       }}
-                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
+                      className="w-full min-h-[44px] flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer focus-visible:outline-none focus-visible:bg-slate-100 dark:focus-visible:bg-slate-800"
                     >
-                      <LogIn className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                      <LogIn className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
                       <span>{t("auth.loginBtn")}</span>
                     </button>
                     <button
@@ -226,9 +167,9 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                         setAccountMenuOpen(false);
                         openAuthModal("register");
                       }}
-                      className="w-full flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
+                      className="w-full min-h-[44px] flex items-center gap-2.5 px-4 py-2.5 text-left text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors cursor-pointer focus-visible:outline-none focus-visible:bg-slate-100 dark:focus-visible:bg-slate-800"
                     >
-                      <UserPlus className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <UserPlus className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" aria-hidden="true" />
                       <span>{t("auth.createAccountAction")}</span>
                     </button>
                   </div>
@@ -243,56 +184,39 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
       </header>
 
       {/* Main Welcome Card */}
-      <main className="relative z-10 flex-1 flex items-center justify-center px-3.5 sm:px-6 py-6 sm:py-12">
-        <div className="w-full max-w-md bg-white dark:bg-[#16181d] rounded-3xl border border-slate-200/90 dark:border-slate-800/90 shadow-lg p-5 sm:p-8 space-y-6 animate-in fade-in duration-200">
-          {/* Brand Header */}
+      <main className="relative z-10 flex-1 flex items-center justify-center px-3 sm:px-6 py-5 sm:py-10">
+        <section
+          aria-labelledby="welcome-headline"
+          className="w-full max-w-[440px] bg-white dark:bg-[#16181d] rounded-3xl border border-slate-200/90 dark:border-slate-800/90 shadow-lg px-5 py-6 sm:px-8 sm:py-8 space-y-6 animate-in fade-in duration-200"
+        >
+          {/* 1. BF Logo, 2. Budget Force 365, 3. Track. Save. Grow. */}
           <div className="flex flex-col items-center text-center space-y-3">
-            <BrandMark size={64} />
+            <BrandMark size={64} className="w-14 h-14 sm:w-16 sm:h-16" />
             <div className="space-y-1">
-              <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-slate-900 dark:text-white">
+              <h1 className="text-[22px] sm:text-[26px] font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight whitespace-nowrap">
                 Budget Force{" "}
                 <span className="text-sky-600 dark:text-sky-400">365</span>
               </h1>
-              <div className="text-xs sm:text-sm">
+              <p className="text-xs sm:text-sm">
                 <BrandTagline />
-              </div>
+              </p>
             </div>
-
-            {isFreeCommunityMode ? (
-              <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/80 text-emerald-800 dark:text-emerald-200 text-xs font-extrabold">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>{t("auth.welcomeCommunityBadge")}</span>
-              </div>
-            ) : (
-              <div className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/80 text-amber-800 dark:text-amber-200 text-xs font-extrabold">
-                <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                <span>{t("auth.welcomeTrialBadge")}</span>
-              </div>
-            )}
           </div>
 
-          {/* Included Features List */}
-          <div className="rounded-2xl bg-slate-50/90 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-4 space-y-2.5">
-            <p className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              {t("auth.welcomeIncludedHeading")}
+          {/* 4. Main Headline, 5. Description, 6. Supporting Message */}
+          <div className="border-t border-slate-200/75 dark:border-slate-800/80 pt-5 text-center space-y-3">
+            <h2
+              id="welcome-headline"
+              className="text-[20px] min-[375px]:text-[22px] sm:text-2xl font-bold tracking-tight leading-[1.28] text-slate-900 dark:text-slate-50 whitespace-pre-line text-balance"
+            >
+              {t("auth.welcomeHeroHeadline")}
+            </h2>
+            <p className="text-[13.5px] sm:text-[15px] leading-relaxed text-slate-600 dark:text-slate-400 max-w-[36ch] mx-auto">
+              {t("auth.welcomeHeroDescription")}
             </p>
-            <ul className="space-y-2">
-              {includedFeatures.map((feat) => {
-                const FeatIcon = feat.icon;
-                return (
-                  <li
-                    key={feat.label}
-                    className="flex items-center gap-2.5 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100"
-                  >
-                    <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
-                      <Check className="w-3.5 h-3.5" strokeWidth={2.5} />
-                    </span>
-                    <FeatIcon className={`w-4 h-4 shrink-0 ${feat.color}`} />
-                    <span>{feat.label}</span>
-                  </li>
-                );
-              })}
-            </ul>
+            <p className="text-[13px] sm:text-sm font-semibold tracking-wide text-sky-600 dark:text-sky-400">
+              {t("auth.welcomeHeroSupporting")}
+            </p>
           </div>
 
           {!isConfigured && (
@@ -313,16 +237,16 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
             </div>
           )}
 
-          {/* Primary Actions */}
+          {/* 7. Authentication Actions & 8. Legal Notice */}
           <div className="space-y-3">
             <button
               type="button"
               disabled={!isConfigured || googleLoading}
               onClick={handleGoogleContinue}
-              className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 font-bold text-sm shadow-xs transition-all flex items-center justify-center gap-3 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+              className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700/80 text-slate-900 dark:text-white border border-slate-300 dark:border-slate-700 font-bold text-sm shadow-xs transition-colors flex items-center justify-center gap-3 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#16181d]"
             >
               {googleLoading ? (
-                <Loader2 className="w-5 h-5 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" />
+                <Loader2 className="w-5 h-5 animate-spin text-indigo-600 dark:text-indigo-400 shrink-0" aria-hidden="true" />
               ) : (
                 <GoogleLogoIcon className="w-5 h-5 shrink-0" />
               )}
@@ -330,21 +254,21 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
             </button>
 
             <div className="relative flex items-center py-0.5">
-              <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
-              <span className="shrink-0 mx-3 text-xs font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              <div aria-hidden="true" className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+              <span className="shrink-0 mx-3 text-[11px] font-semibold uppercase tracking-widest text-slate-500 dark:text-slate-400">
                 {t("auth.orDivider")}
               </span>
-              <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+              <div aria-hidden="true" className="flex-grow border-t border-slate-200 dark:border-slate-800" />
             </div>
 
-            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-2.5">
               <button
                 type="button"
                 disabled={!isConfigured || googleLoading}
                 onClick={() => openAuthModal("register")}
-                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[13.5px] sm:text-sm shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#16181d]"
               >
-                <UserPlus className="w-4 h-4 shrink-0" />
+                <UserPlus className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{t("auth.createAccountAction")}</span>
               </button>
 
@@ -352,34 +276,34 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
                 type="button"
                 disabled={!isConfigured || googleLoading}
                 onClick={() => openAuthModal("login")}
-                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-bold text-sm transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                className="w-full min-h-[46px] px-3.5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 font-bold text-[13.5px] sm:text-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-[#16181d]"
               >
-                <LogIn className="w-4 h-4 shrink-0" />
+                <LogIn className="w-4 h-4 shrink-0" aria-hidden="true" />
                 <span>{t("auth.loginBtn")}</span>
               </button>
             </div>
 
-            <p className="text-[11px] leading-relaxed text-center text-slate-500 dark:text-slate-400 pt-1">
+            <p className="text-[11px] sm:text-xs leading-relaxed text-center text-slate-500 dark:text-slate-400 pt-1">
               {t("legal.welcomeNotice")}{" "}
               <button
                 type="button"
                 onClick={() => onOpenLegal("terms")}
-                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer"
               >
                 {t("legal.termsOfService")}
               </button>{" "}
-              &{" "}
+              &amp;{" "}
               <button
                 type="button"
                 onClick={() => onOpenLegal("privacy")}
-                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
+                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer"
               >
                 {t("legal.privacyPolicy")}
               </button>
               .
             </p>
           </div>
-        </div>
+        </section>
       </main>
 
       {/* Minimal Footer */}
@@ -396,42 +320,26 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
             <button
               type="button"
               onClick={onOpenAbout}
-              className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 py-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer whitespace-nowrap"
             >
-              <Info className="w-3.5 h-3.5 shrink-0" />
+              <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{t("header.aboutApp")}</span>
             </button>
             <button
               type="button"
               onClick={onOpenSupport}
-              className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 py-1 text-amber-600 dark:text-amber-300 hover:text-amber-700 dark:hover:text-amber-200 font-semibold transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer whitespace-nowrap"
             >
-              <Coffee className="w-3.5 h-3.5 shrink-0" />
+              <Coffee className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{t("brand.supportMenu")}</span>
             </button>
             <button
               type="button"
               onClick={onShare}
-              className="inline-flex items-center gap-1.5 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 py-1 text-sky-600 dark:text-sky-400 hover:text-sky-700 dark:hover:text-sky-300 font-semibold transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer whitespace-nowrap"
             >
-              <Share2 className="w-3.5 h-3.5 shrink-0" />
+              <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{shareCopied ? t("header.copiedShort") : t("brand.share")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenLegal("privacy")}
-              className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Shield className="w-3.5 h-3.5 shrink-0" />
-              <span>{t("legal.privacyPolicy")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenLegal("terms")}
-              className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white font-medium transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <FileText className="w-3.5 h-3.5 shrink-0" />
-              <span>{t("legal.termsOfService")}</span>
             </button>
           </div>
         </div>

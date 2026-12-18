@@ -73,6 +73,9 @@ import {
   normalizeSubscriptionLimitsRows,
 } from "../client/src/utils/supabaseProfileService";
 import {
+  computeAccumulatingOcrCredits,
+} from "../shared/ocrCredits";
+import {
   fetchAdminOverview,
   updateAdminRuntimeOcrConfig,
 } from "../client/src/utils/adminApi";
@@ -103,6 +106,7 @@ function hydrateCommunitySession(params: {
   ocrUsed?: number;
   aiUsed?: number;
   freeCommunityMode: boolean;
+  registeredAt?: string;
   communityOcrDailyLimit?: number | null;
   communityOcrLimit?: number | null;
   communityOcrDailyUsed?: number;
@@ -111,6 +115,7 @@ function hydrateCommunitySession(params: {
   runtimeConfigError?: string | null;
   simulatedPlan?: UserPlan | null;
 }) {
+  const createdAt = params.registeredAt ?? "2026-12-10T00:00:00.000Z";
   const profile: SupabaseProfileRow = {
     id: params.uid,
     email: params.role === "ADMIN" ? "vasil.varshilov13@gmail.com" : `${params.uid}@test.local`,
@@ -121,7 +126,7 @@ function hydrateCommunitySession(params: {
     trial_used: Boolean(params.trialUsed),
     trial_start: null,
     trial_end: null,
-    created_at: "2026-12-10T00:00:00.000Z",
+    created_at: createdAt,
   };
   const planState = computeEffectivePlanState(profile, checkNow, {
     role: params.role,
@@ -136,8 +141,13 @@ function hydrateCommunitySession(params: {
 
   const dailyLimit =
     params.communityOcrDailyLimit !== undefined ? params.communityOcrDailyLimit : 1;
+  const creditCalc = computeAccumulatingOcrCredits({
+    registeredAt: createdAt,
+    now: checkNow,
+    usedThisMonth: params.communityOcrMonthlyUsed ?? 0,
+  });
   const monthlyLimit =
-    params.communityOcrLimit !== undefined ? params.communityOcrLimit : 30;
+    params.communityOcrLimit !== undefined ? params.communityOcrLimit : creditCalc.daysInMonth;
   const dailyUsed = params.communityOcrDailyUsed ?? 0;
   const monthlyUsed = params.communityOcrMonthlyUsed ?? 0;
 
@@ -151,20 +161,28 @@ function hydrateCommunitySession(params: {
     error: null,
     simulatedPlan: params.simulatedPlan ?? null,
     freeCommunityMode: params.freeCommunityMode,
+    registeredAt: createdAt,
     communityOcrDailyLimit: dailyLimit,
     communityOcrLimit: monthlyLimit,
     communityOcrUsage: {
       freeCommunityMode: params.freeCommunityMode,
+      creditModel: "accumulating_daily_utc",
+      dailyCreditRate: 1,
       dailyUsed,
       dailyLimit,
-      dailyRemaining:
-        dailyLimit !== null && dailyLimit >= 1 ? Math.max(0, dailyLimit - dailyUsed) : null,
+      dailyRemaining: params.role === "ADMIN" ? null : creditCalc.availableCredits,
       monthlyUsed,
       monthlyLimit,
-      monthlyRemaining:
-        monthlyLimit !== null && monthlyLimit >= 1
-          ? Math.max(0, monthlyLimit - monthlyUsed)
-          : null,
+      monthlyRemaining: params.role === "ADMIN" ? null : creditCalc.availableCredits,
+      earnedCredits: params.role === "ADMIN" ? null : creditCalc.earnedCredits,
+      usedCredits: monthlyUsed,
+      availableCredits: params.role === "ADMIN" ? null : creditCalc.availableCredits,
+      monthlyMaxCredits: creditCalc.monthlyMaxCredits,
+      daysInMonth: creditCalc.daysInMonth,
+      eligibleDays: creditCalc.eligibleDays,
+      registrationUtcDate: creditCalc.registrationUtcDate,
+      nextCreditAt: creditCalc.nextCreditAt,
+      monthlyResetAt: creditCalc.monthlyResetAt,
       utcDayKey: checkUtcDayKey,
       utcMonthKey: checkUtcMonthKey,
     },
@@ -221,6 +239,12 @@ async function run() {
     assert.match(sql, /effective_plan = 'BASIC'/);
     assert.match(sql, /plan_restricted/);
     assert.match(sql, /Reversible commercial subscription enforcement/i);
+
+    const sql015 = readRepoFile("supabase/migrations/015_accumulating_daily_ocr_credits.sql");
+    assert.equal(/\b(DROP\s+TABLE|TRUNCATE)\b/i.test(sql015), false, "Migration 015 must not drop/truncate any table");
+    assert.match(sql015, /bf_compute_community_ocr_credit_state/);
+    assert.match(sql015, /no_credits_remaining/);
+    assert.match(sql015, /accumulating_daily_utc/);
   });
 
   // CHECK 2: New BASIC user gets full Community Mode feature unlock WITHOUT Trial consumption
@@ -234,14 +258,14 @@ async function run() {
       trialUsed: false,
       freeCommunityMode: true,
       communityOcrDailyLimit: 1,
-      communityOcrLimit: 30,
+      communityOcrLimit: 31,
     });
 
     const snap = getSubscriptionSnapshot("community-basic-1", checkNow);
     assert.equal(snap.freeCommunityMode, true);
     assert.equal(snap.isSimulated, false);
     assert.equal(snap.communityOcrDailyLimit, 1);
-    assert.equal(snap.communityOcrLimit, 30);
+    assert.equal(snap.communityOcrLimit, 31);
     assert.equal(snap.record.user_plan, "BASIC"); // Preserved DB plan
     assert.equal(snap.record.trial_used, false); // Trial never auto-started
     assert.equal(snap.canStartTrial, false);
@@ -269,15 +293,17 @@ async function run() {
     assert.equal(canUseGoogleDriveRestore("community-basic-1", checkNow), true);
   });
 
-  // CHECK 3: Technical OCR Daily (1/day) & Monthly (30/month) Quotas Without Mutating Commercial usage_stats
-  await runCheck(3, "Technical OCR Daily (1/day) & Monthly (30/month) Quotas Isolated From usage_stats", () => {
+  // CHECK 3: Accumulating Daily OCR Credits (multiple scans/UTC day allowed when availableCredits >= 1; isolated from usage_stats)
+  await runCheck(3, "Accumulating Daily OCR Credits Isolated From usage_stats", () => {
+    // Registered Dec 10, today is Dec 15 -> 6 credits earned (Dec 10..15), month max = 31
     hydrateCommunitySession({
       uid: "community-ocr-1",
       role: "USER",
       plan: "BASIC",
       freeCommunityMode: true,
+      registeredAt: "2026-12-10T00:00:00.000Z",
       communityOcrDailyLimit: 1,
-      communityOcrLimit: 30,
+      communityOcrLimit: 31,
       communityOcrDailyUsed: 0,
       communityOcrMonthlyUsed: 0,
       ocrUsed: 4,
@@ -285,68 +311,84 @@ async function run() {
 
     const pre = checkOcrAccess("community-ocr-1", checkNow);
     assert.equal(pre.allowed, true);
-    assert.equal(pre.dailyLimit, 1);
-    assert.equal(pre.dailyRemaining, 1);
-    assert.equal(pre.monthlyLimit, 30);
-    assert.equal(pre.monthlyRemaining, 30);
-    assert.equal(pre.remaining, 1);
+    assert.equal(pre.earnedCredits, 6);
+    assert.equal(pre.used, 0);
+    assert.equal(pre.availableCredits, 6);
+    assert.equal(pre.monthlyMaxCredits, 31);
+    assert.equal(pre.remaining, 6);
 
     const res1 = consumeOcrUsage("community-ocr-1", checkNow);
     assert.equal(res1.consumed, true);
     assert.equal(res1.dailyUsed, 1);
-    assert.equal(res1.dailyRemaining, 0);
     assert.equal(res1.monthlyUsed, 1);
-    assert.equal(res1.monthlyRemaining, 29);
+    assert.equal(res1.availableCredits, 5);
     assert.equal(getSubscriptionSnapshot("community-ocr-1", checkNow).record.ocr_used, 4);
 
-    // 2nd scan same UTC day blocked by daily limit (1/day)
-    const dailyBlocked = checkOcrAccess("community-ocr-1", checkNow);
-    assert.equal(dailyBlocked.allowed, false);
-    assert.equal(dailyBlocked.reason, "limit_reached");
-    assert.equal(dailyBlocked.denialCode, "daily_limit_reached");
-    assert.equal(dailyBlocked.limit, 1);
-    assert.equal(dailyBlocked.remaining, 0);
-    assert.equal(dailyBlocked.messageKey, "ocr.dailyLimitReachedErr");
-
-    const blockedConsume = consumeOcrUsage("community-ocr-1", checkNow);
-    assert.equal(blockedConsume.consumed, false);
-    assert.equal(blockedConsume.denialCode, "daily_limit_reached");
+    // 2nd & 3rd scans on the SAME UTC day succeed while availableCredits >= 1
+    const secondSameDay = checkOcrAccess("community-ocr-1", checkNow);
+    assert.equal(secondSameDay.allowed, true);
+    assert.equal(secondSameDay.availableCredits, 5);
+    const res2 = consumeOcrUsage("community-ocr-1", checkNow);
+    assert.equal(res2.consumed, true);
+    assert.equal(res2.dailyUsed, 2);
+    assert.equal(res2.monthlyUsed, 2);
+    assert.equal(res2.availableCredits, 4);
     assert.equal(getSubscriptionSnapshot("community-ocr-1", checkNow).record.ocr_used, 4);
 
     // Server sync in Community Mode updates community counters & keeps commercial ocr_used intact
     syncServerConsumedOcrUsage({
       specificUid: "community-ocr-1",
       freeCommunityMode: true,
-      dailyUsed: 0,
+      dailyUsed: 2,
       dailyLimit: 1,
-      monthlyUsed: 29,
-      monthlyLimit: 30,
+      monthlyUsed: 6,
+      monthlyLimit: 31,
+      earnedCredits: 6,
+      usedCredits: 6,
+      availableCredits: 0,
+      monthlyMaxCredits: 31,
+      daysInMonth: 31,
       now: checkNow,
     });
     const postSyncSnap = getSubscriptionSnapshot("community-ocr-1", checkNow);
-    assert.equal(postSyncSnap.communityOcrDailyUsed, 0);
-    assert.equal(postSyncSnap.communityOcrMonthlyUsed, 29);
+    assert.equal(postSyncSnap.communityOcrDailyUsed, 2);
+    assert.equal(postSyncSnap.communityOcrMonthlyUsed, 6);
+    assert.equal(postSyncSnap.communityOcrAvailableCredits, 0);
     assert.equal(postSyncSnap.record.ocr_used, 4);
 
-    // Fresh UTC day with monthly cap reached -> blocked by monthly_limit_reached
+    // Zero available credits blocks until tomorrow with no_credits_remaining
+    const exhaustedCheck = checkOcrAccess("community-ocr-1", checkNow);
+    assert.equal(exhaustedCheck.allowed, false);
+    assert.equal(exhaustedCheck.reason, "limit_reached");
+    assert.equal(exhaustedCheck.denialCode, "no_credits_remaining");
+    assert.equal(exhaustedCheck.limit, 6);
+    assert.equal(exhaustedCheck.remaining, 0);
+    assert.equal(exhaustedCheck.messageKey, "ocr.noCreditsRemainingErr");
+
+    const blockedConsume = consumeOcrUsage("community-ocr-1", checkNow);
+    assert.equal(blockedConsume.consumed, false);
+    assert.equal(blockedConsume.denialCode, "no_credits_remaining");
+    assert.equal(getSubscriptionSnapshot("community-ocr-1", checkNow).record.ocr_used, 4);
+
+    // User registered on Dec 1 -> Dec 15 earned = 15, used = 15 -> blocked with no_credits_remaining
     hydrateCommunitySession({
       uid: "community-ocr-monthly",
       role: "USER",
       plan: "BASIC",
       freeCommunityMode: true,
+      registeredAt: "2026-12-01T00:00:00.000Z",
       communityOcrDailyLimit: 1,
-      communityOcrLimit: 30,
+      communityOcrLimit: 31,
       communityOcrDailyUsed: 0,
-      communityOcrMonthlyUsed: 30,
+      communityOcrMonthlyUsed: 15,
       ocrUsed: 2,
     });
     const monthlyBlocked = checkOcrAccess("community-ocr-monthly", checkNow);
     assert.equal(monthlyBlocked.allowed, false);
     assert.equal(monthlyBlocked.reason, "limit_reached");
-    assert.equal(monthlyBlocked.denialCode, "monthly_limit_reached");
-    assert.equal(monthlyBlocked.limit, 30);
-    assert.equal(monthlyBlocked.remaining, 0);
-    assert.equal(monthlyBlocked.messageKey, "ocr.freeLimitReachedErr");
+    assert.equal(monthlyBlocked.denialCode, "no_credits_remaining");
+    assert.equal(monthlyBlocked.availableCredits, 0);
+    assert.equal(monthlyBlocked.messageKey, "ocr.noCreditsRemainingErr");
   });
 
   // CHECK 4: Fail-closed behavior on ocrEmergencyStop, missing/invalid runtimeConfig, no direct table fallback, and tampering
@@ -405,16 +447,17 @@ async function run() {
     assert.equal(badLimitCheck.reason, "service_unavailable");
     assert.equal(badLimitCheck.denialCode, "ocr_config_unavailable");
 
-    // localStorage tampering cannot override Community OCR daily/monthly limits
+    // localStorage tampering cannot override Community OCR accumulating credits
     hydrateCommunitySession({
       uid: "community-tamper",
       role: "USER",
       plan: "BASIC",
       freeCommunityMode: true,
+      registeredAt: "2026-12-10T00:00:00.000Z",
       communityOcrDailyLimit: 1,
-      communityOcrLimit: 30,
+      communityOcrLimit: 31,
       communityOcrDailyUsed: 1,
-      communityOcrMonthlyUsed: 5,
+      communityOcrMonthlyUsed: 6,
     });
     localStore.set(
       "budget_user_community-tamper_subscription",
@@ -422,9 +465,9 @@ async function run() {
     );
     const afterTamper = checkOcrAccess("community-tamper", checkNow);
     assert.equal(afterTamper.allowed, false);
-    assert.equal(afterTamper.denialCode, "daily_limit_reached");
-    assert.equal(afterTamper.dailyUsed, 1);
-    assert.equal(afterTamper.dailyLimit, 1);
+    assert.equal(afterTamper.denialCode, "no_credits_remaining");
+    assert.equal(afterTamper.availableCredits, 0);
+    assert.equal(afterTamper.earnedCredits, 6);
 
     // loadAppRuntimeConfig fails closed when RPC fails AND NEVER queries app_runtime_config directly
     let directTableReadAttempted = false;
@@ -623,8 +666,11 @@ async function run() {
             data: {
               runtime_config_available: true,
               free_community_mode: true,
+              credit_model: "accumulating_daily_utc",
               community_ocr_daily_limit: 1,
-              community_ocr_monthly_limit: 30,
+              community_ocr_monthly_limit: 31,
+              monthly_max_credits: 31,
+              utc_month_days: 31,
               community_ocr_global_daily_limit: 100,
               community_ocr_global_monthly_limit: 2000,
               ocr_emergency_stop: false,
@@ -634,9 +680,18 @@ async function run() {
               global_monthly_ocr_remaining: 1913,
               blocked_daily_count: 3,
               blocked_monthly_count: 11,
-              blocked_daily_by_reason: { daily_limit_reached: 2, global_daily_limit_reached: 1 },
-              blocked_monthly_by_reason: { daily_limit_reached: 9, monthly_limit_reached: 2 },
-              per_user_community_ocr: [{ user_id: "u1", daily_used: 1, monthly_used: 5 }],
+              blocked_daily_by_reason: { no_credits_remaining: 2, global_daily_limit_reached: 1 },
+              blocked_monthly_by_reason: { no_credits_remaining: 11 },
+              per_user_community_ocr: [
+                {
+                  user_id: "u1",
+                  daily_used: 1,
+                  monthly_used: 5,
+                  earned_credits: 6,
+                  available_credits: 1,
+                  monthly_max_credits: 31,
+                },
+              ],
               utc_day_key: checkUtcDayKey,
               utc_month_key: checkUtcMonthKey,
             },
@@ -652,7 +707,7 @@ async function run() {
     assert.equal(overview.runtimeMode?.telemetryUnavailable, false);
     assert.equal(overview.runtimeMode?.freeCommunityMode, true);
     assert.equal(overview.runtimeMode?.communityOcrDailyLimit, 1);
-    assert.equal(overview.runtimeMode?.communityOcrMonthlyLimit, 30);
+    assert.equal(overview.runtimeMode?.communityOcrMonthlyLimit, 31);
     assert.equal(overview.runtimeMode?.communityOcrGlobalDailyLimit, 100);
     assert.equal(overview.runtimeMode?.communityOcrGlobalMonthlyLimit, 2000);
     assert.equal(overview.runtimeMode?.globalDailyOcrUsed, 14);
@@ -661,10 +716,12 @@ async function run() {
     assert.equal(overview.runtimeMode?.globalMonthlyOcrRemaining, 1913);
     assert.equal(overview.runtimeMode?.blockedDailyCount, 3);
     assert.equal(overview.runtimeMode?.blockedMonthlyCount, 11);
-    assert.equal(overview.runtimeMode?.blockedDailyByReason?.daily_limit_reached, 2);
+    assert.equal(overview.runtimeMode?.blockedDailyByReason?.no_credits_remaining, 2);
     const u1Record = overview.users.find((u) => u.id === "u1");
     assert.equal(u1Record?.communityOcrDailyUsed, 1);
     assert.equal(u1Record?.communityOcrMonthlyUsed, 5);
+    assert.equal(u1Record?.communityOcrEarnedCredits, 6);
+    assert.equal(u1Record?.communityOcrAvailableCredits, 1);
     assert.equal(u1Record?.ocrUsed, 3);
 
     failMonitoringRpc = true;
@@ -711,62 +768,109 @@ async function run() {
     assert.equal(revSnap.canStartTrial, true);
   });
 
-  // CHECK 8: UI cleanup, Community messaging, Phase B telemetry UI & 7-language i18n parity
-  await runCheck(8, "UI Commercial Hiding, Phase B Quota & Telemetry UI, & 7-Language i18n Parity", () => {
+  // CHECK 8: UI cleanup, Settings/Usage labels, Accumulating Credit UI & 7-language i18n parity
+  await runCheck(8, "UI Commercial Hiding, Clean Usage Labels, Accumulating Credit UI & 7-Language i18n Parity", () => {
     const subUi = readRepoFile("client/src/components/subscription/SubscriptionUsageSection.tsx");
-    assert.match(subUi, /freeCommunityEdition/);
-    assert.match(subUi, /communityDailyOcrLabel/);
-    assert.match(subUi, /communityMonthlyOcrLabel/);
-    assert.match(subUi, /technicalOcrDailyMonthlyHint/);
+    assert.doesNotMatch(subUi, /freeCommunityEdition|freeCommunityAllUnlocked/);
+    assert.match(subUi, /Gauge/);
+    assert.match(subUi, /creditsAvailableShort/);
+    assert.match(subUi, /creditsEarnedThisMonth/);
+    assert.match(subUi, /creditsUsedThisMonth/);
+    assert.match(subUi, /creditsAvailableNow/);
+    assert.match(subUi, /accumulatingOcrCreditsHint/);
     assert.match(subUi, /aiUnlimitedIncluded/);
     assert.match(subUi, /\(\s*!freeCommunityMode\s*\|\|\s*isSimulationActive\s*\)/);
 
     const welcomeUi = readRepoFile("client/src/components/auth/WelcomeAuthScreen.tsx");
-    assert.match(welcomeUi, /loadAppRuntimeConfig/);
-    assert.match(welcomeUi, /welcomeCommunityBadge/);
-    assert.match(welcomeUi, /config\.runtimeConfigAvailable/);
-    assert.match(welcomeUi, /config\.freeCommunityMode/);
+    assert.doesNotMatch(welcomeUi, /welcomeCommunityBadge/);
+    assert.doesNotMatch(welcomeUi, /welcomeTrialBadge/);
+    assert.doesNotMatch(welcomeUi, /welcomeIncludedHeading/);
+    assert.match(welcomeUi, /welcomeHeroHeadline/);
+    assert.match(welcomeUi, /welcomeHeroDescription/);
+    assert.match(welcomeUi, /welcomeHeroSupporting/);
 
     const gateUi = readRepoFile("client/src/components/subscription/FeatureGateNotice.tsx");
     assert.match(gateUi, /service_unavailable/);
-    assert.match(gateUi, /daily_limit_reached/);
+    assert.match(gateUi, /no_credits_remaining/);
     assert.match(gateUi, /snapshot\.freeCommunityMode/);
-    assert.match(gateUi, /ocr\.dailyLimitReachedErr/);
-    assert.match(gateUi, /ocr\.freeLimitReachedErr/);
-    assert.match(gateUi, /subscription\.technicalOcrDailyQuotaHint/);
+    assert.doesNotMatch(gateUi, /freeCommunityEdition/);
+    assert.match(gateUi, /ocr\.noCreditsRemainingErr/);
+    assert.match(gateUi, /ocr\.globalLimitReachedErr/);
+    assert.match(gateUi, /subscription\.accumulatingOcrCreditsHint/);
+    assert.match(gateUi, /subscription\.globalOcrCapacityHint/);
 
     const scanUi = readRepoFile("client/src/components/monthly/ScanReceiptModal.tsx");
-    assert.match(scanUi, /DAILY_LIMIT_REACHED/);
+    assert.match(scanUi, /NO_CREDITS_REMAINING/);
     assert.match(scanUi, /GLOBAL_DAILY_LIMIT_REACHED/);
     assert.match(scanUi, /GLOBAL_MONTHLY_LIMIT_REACHED/);
     assert.match(scanUi, /OCR_SERVICE_DISABLED/);
     assert.match(scanUi, /OCR_CONFIG_UNAVAILABLE/);
 
     const profileUi = readRepoFile("client/src/components/auth/ProfileModal.tsx");
-    assert.match(profileUi, /freeCommunityEdition/);
+    assert.doesNotMatch(profileUi, /freeCommunityEdition/);
+    assert.match(profileUi, /t\("nav\.settings"\)/);
+
+    const appUi = readRepoFile("client/src/App.tsx");
+    assert.doesNotMatch(appUi, /freeCommunityEdition/);
+    assert.match(appUi, /t\("nav\.settings"\)/);
 
     const adminUi = readRepoFile("client/src/components/admin/AdminPortalTab.tsx");
     assert.match(adminUi, /COMMUNITY MODE ACTIVE/);
     assert.match(adminUi, /TELEMETRY UNAVAILABLE/);
     assert.match(adminUi, /updateAdminRuntimeOcrConfig/);
 
+    assert.equal(
+      en.ocr.noCreditsRemainingErr,
+      "You have used all your available receipt scans. Your next free scan will become available tomorrow."
+    );
+    assert.equal(
+      en.ocr.globalLimitReachedErr,
+      "Receipt scanning is temporarily unavailable due to high demand."
+    );
+
     const bundles = [bg, en, de, es, fr, it, pt] as Array<Record<string, any>>;
     for (const bundle of bundles) {
-      assert.ok(bundle.subscription?.freeCommunityEdition);
-      assert.ok(bundle.subscription?.technicalOcrQuotaHint);
-      assert.ok(bundle.subscription?.communityDailyOcrLabel);
-      assert.ok(bundle.subscription?.communityMonthlyOcrLabel);
-      assert.ok(bundle.subscription?.technicalOcrDailyQuotaHint);
-      assert.ok(bundle.subscription?.technicalOcrDailyMonthlyHint);
-      assert.ok(bundle.subscription?.resetsAtMidnightUtc);
+      assert.ok(bundle.subscription?.creditsAvailableShort);
+      assert.ok(bundle.subscription?.creditsEarnedThisMonth);
+      assert.ok(bundle.subscription?.creditsUsedThisMonth);
+      assert.ok(bundle.subscription?.creditsAvailableNow);
+      assert.ok(bundle.subscription?.creditScheduleTitle);
+      assert.ok(bundle.subscription?.nextCreditAvailability);
+      assert.ok(bundle.subscription?.monthlyResetDate);
+      assert.ok(bundle.subscription?.scansTodayUtcLabel);
+      assert.ok(bundle.subscription?.accumulatingOcrCreditsHint);
+      assert.ok(bundle.subscription?.globalOcrCapacityHint);
       assert.ok(bundle.subscription?.aiUnlimitedIncluded);
+      assert.ok(bundle.subscription?.managePlanBtn);
+      assert.ok(bundle.subscription?.screenTitle);
+      assert.ok(bundle.subscription?.settingsBreadcrumb);
+      assert.ok(bundle.subscription?.tabSubscription);
+      assert.ok(bundle.nav?.settings);
+      assert.ok(bundle.ocr?.noCreditsRemainingErr);
       assert.ok(bundle.ocr?.dailyLimitReachedErr);
       assert.ok(bundle.ocr?.freeLimitReachedErr);
       assert.ok(bundle.ocr?.serviceTemporarilyDisabledErr);
       assert.ok(bundle.ocr?.globalDailyLimitReachedErr);
       assert.ok(bundle.ocr?.globalMonthlyLimitReachedErr);
       assert.ok(bundle.ocr?.globalLimitReachedErr);
-      assert.ok(bundle.auth?.welcomeCommunityBadge);
+      const userFacingStrings = JSON.stringify({
+        nav: bundle.nav,
+        auth: bundle.auth,
+        legal: bundle.legal,
+        subscription: {
+          managePlanBtn: bundle.subscription?.managePlanBtn,
+          openSubscriptionUsageBtn: bundle.subscription?.openSubscriptionUsageBtn,
+          screenTitle: bundle.subscription?.screenTitle,
+          settingsBreadcrumb: bundle.subscription?.settingsBreadcrumb,
+          tabSubscription: bundle.subscription?.tabSubscription,
+          freeCommunityEdition: bundle.subscription?.freeCommunityEdition,
+          freeCommunitySubtitle: bundle.subscription?.freeCommunitySubtitle,
+        },
+      });
+      assert.doesNotMatch(
+        userFacingStrings,
+        /Free Community Edition|Community Edition|Безплатна версия|Free Plan|Community Mode Active|Subscription & Usage|Абонамент и потребление|Абонамент и ползване/i
+      );
     }
   });
 

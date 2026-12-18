@@ -2161,6 +2161,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
 
             if (
               response.status === 429 ||
+              serverErrorCode === "NO_CREDITS_REMAINING" ||
               serverErrorCode === "DAILY_LIMIT_REACHED" ||
               serverErrorCode === "MONTHLY_LIMIT_REACHED" ||
               serverErrorCode === "GLOBAL_DAILY_LIMIT_REACHED" ||
@@ -2180,6 +2181,14 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   monthlyUsed: json.usage.monthly_used,
                   monthlyLimit: json.usage.monthly_limit,
                   monthlyRemaining: json.usage.monthly_remaining,
+                  earnedCredits: json.usage.earned_credits,
+                  usedCredits: json.usage.used_credits,
+                  availableCredits: json.usage.available_credits,
+                  monthlyMaxCredits: json.usage.monthly_max_credits,
+                  daysInMonth: json.usage.days_in_month,
+                  registrationUtcDate: json.usage.registration_utc_date,
+                  nextCreditAt: json.usage.next_credit_at,
+                  monthlyResetAt: json.usage.monthly_reset_at,
                   usageStats: json.usage.usage_stats,
                   requestId: scanRequestId,
                   refunded: Boolean(json.usage.refunded),
@@ -2199,37 +2208,26 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                     ""
                 ).toUpperCase() === "TRIAL";
 
-              if (serverErrorCode === "GLOBAL_DAILY_LIMIT_REACHED") {
-                setErrorMessage(t("ocr.globalDailyLimitReachedErr"));
-              } else if (serverErrorCode === "GLOBAL_MONTHLY_LIMIT_REACHED") {
-                setErrorMessage(t("ocr.globalMonthlyLimitReachedErr"));
-              } else if (serverErrorCode === "GLOBAL_LIMIT_REACHED") {
+              if (
+                serverErrorCode === "GLOBAL_DAILY_LIMIT_REACHED" ||
+                serverErrorCode === "GLOBAL_MONTHLY_LIMIT_REACHED" ||
+                serverErrorCode === "GLOBAL_LIMIT_REACHED"
+              ) {
                 setErrorMessage(t("ocr.globalLimitReachedErr"));
-              } else if (serverErrorCode === "DAILY_LIMIT_REACHED") {
-                setErrorMessage(t("ocr.dailyLimitReachedErr"));
-              } else if (serverErrorCode === "MONTHLY_LIMIT_REACHED") {
-                setErrorMessage(
-                  isCommunityResponse
-                    ? t("ocr.freeLimitReachedErr")
-                    : isTrialPlan
-                    ? t("ocr.trialLimitReachedErr")
-                    : t("ocr.monthlyLimitReachedErr")
-                );
+              } else if (
+                serverErrorCode === "NO_CREDITS_REMAINING" ||
+                (isCommunityResponse &&
+                  (serverErrorCode === "DAILY_LIMIT_REACHED" ||
+                    serverErrorCode === "MONTHLY_LIMIT_REACHED" ||
+                    serverErrorCode === "LIMIT_REACHED"))
+              ) {
+                setErrorMessage(t("ocr.noCreditsRemainingErr"));
               } else if (serverErrorCode === "RATE_LIMIT_EXCEEDED") {
                 setErrorMessage(t("ocr.workerUnavailableErr"));
               } else {
-                const dailyExhaustedFallback =
-                  isCommunityResponse &&
-                  (json.usage?.daily_remaining === 0 ||
-                    (typeof json.usage?.daily_limit === "number" &&
-                      json.usage.daily_limit > 0 &&
-                      typeof json.usage?.daily_used === "number" &&
-                      json.usage.daily_used >= json.usage.daily_limit));
                 setErrorMessage(
-                  dailyExhaustedFallback
-                    ? t("ocr.dailyLimitReachedErr")
-                    : isCommunityResponse
-                    ? t("ocr.freeLimitReachedErr")
+                  isCommunityResponse
+                    ? t("ocr.noCreditsRemainingErr")
                     : isTrialPlan
                     ? t("ocr.trialLimitReachedErr")
                     : t("ocr.monthlyLimitReachedErr")
@@ -2251,6 +2249,14 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
               monthlyUsed: json.usage.monthly_used,
               monthlyLimit: json.usage.monthly_limit,
               monthlyRemaining: json.usage.monthly_remaining,
+              earnedCredits: json.usage.earned_credits,
+              usedCredits: json.usage.used_credits,
+              availableCredits: json.usage.available_credits,
+              monthlyMaxCredits: json.usage.monthly_max_credits,
+              daysInMonth: json.usage.days_in_month,
+              registrationUtcDate: json.usage.registration_utc_date,
+              nextCreditAt: json.usage.next_credit_at,
+              monthlyResetAt: json.usage.monthly_reset_at,
               usageStats: json.usage.usage_stats,
               requestId: scanRequestId,
               refunded: false,
@@ -2816,6 +2822,14 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   monthlyUsed: json.usage.monthly_used,
                   monthlyLimit: json.usage.monthly_limit,
                   monthlyRemaining: json.usage.monthly_remaining,
+                  earnedCredits: json.usage.earned_credits,
+                  usedCredits: json.usage.used_credits,
+                  availableCredits: json.usage.available_credits,
+                  monthlyMaxCredits: json.usage.monthly_max_credits,
+                  daysInMonth: json.usage.days_in_month,
+                  registrationUtcDate: json.usage.registration_utc_date,
+                  nextCreditAt: json.usage.next_credit_at,
+                  monthlyResetAt: json.usage.monthly_reset_at,
                   usageStats: json.usage.usage_stats,
                   requestId: scanRequestId,
                   refunded: Boolean(json.usage.refunded),

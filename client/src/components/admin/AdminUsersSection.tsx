@@ -406,7 +406,17 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                       </td>
                       {freeCommunityMode && (
                         <td className="py-3 px-3 whitespace-nowrap tabular-nums text-slate-700 dark:text-slate-200 font-medium">
-                          {u.communityOcrDailyUsed ?? 0}d · {u.communityOcrMonthlyUsed ?? 0}m
+                          {u.role === "ADMIN" ? (
+                            <span className="text-violet-700 dark:text-violet-300">
+                              Exempt · {u.communityOcrMonthlyUsed ?? 0} used
+                            </span>
+                          ) : (
+                            <span>
+                              {u.communityOcrEarnedCredits ?? "—"} earned ·{" "}
+                              {u.communityOcrMonthlyUsed ?? 0} used ·{" "}
+                              <strong>{u.communityOcrAvailableCredits ?? "—"}</strong> avail
+                            </span>
+                          )}
                         </td>
                       )}
                       <td className="py-3 px-3 whitespace-nowrap">
@@ -493,10 +503,12 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                   {freeCommunityMode && (
                     <div className="col-span-2">
                       <span className="text-slate-500 dark:text-slate-400 block">
-                        Community OCR (Today / Month UTC)
+                        OCR Credits (This UTC Month)
                       </span>
                       <span className="tabular-nums font-semibold text-slate-800 dark:text-slate-200">
-                        {u.communityOcrDailyUsed ?? 0} today · {u.communityOcrMonthlyUsed ?? 0} month
+                        {u.role === "ADMIN"
+                          ? `Exempt (${u.communityOcrDailyUsed ?? 0} today · ${u.communityOcrMonthlyUsed ?? 0} month)`
+                          : `${u.communityOcrEarnedCredits ?? "—"} earned · ${u.communityOcrMonthlyUsed ?? 0} used · ${u.communityOcrAvailableCredits ?? "—"} avail (${u.communityOcrDailyUsed ?? 0} today)`}
                       </span>
                     </div>
                   )}

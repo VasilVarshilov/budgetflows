@@ -1007,7 +1007,9 @@ export async function loadAppRuntimeConfig(client: SupabaseClient): Promise<{
 
     const freeCommunityMode = Boolean(raw.free_community_mode);
     const parsedDailyLimit = parsePositiveIntLimit(raw.community_ocr_daily_limit);
-    const parsedMonthlyLimit = parsePositiveIntLimit(raw.community_ocr_monthly_limit);
+    const parsedMonthlyLimit = parsePositiveIntLimit(
+      raw.community_ocr_monthly_limit ?? raw.monthly_max_credits
+    );
 
     if (freeCommunityMode && (parsedDailyLimit === null || parsedMonthlyLimit === null)) {
       return failClosed("Community OCR limits are missing or invalid.");
@@ -1018,6 +1020,15 @@ export async function loadAppRuntimeConfig(client: SupabaseClient): Promise<{
         freeCommunityMode,
         communityOcrDailyLimit: parsedDailyLimit,
         communityOcrMonthlyLimit: parsedMonthlyLimit,
+        creditModel:
+          typeof raw.credit_model === "string" ? raw.credit_model : "accumulating_daily_utc",
+        monthlyMaxCredits:
+          parsePositiveIntLimit(raw.monthly_max_credits) ?? parsedMonthlyLimit,
+        utcMonthDays:
+          parsePositiveIntLimit(raw.utc_month_days) ?? parsedMonthlyLimit,
+        nextCreditAt: typeof raw.next_credit_at === "string" ? raw.next_credit_at : null,
+        monthlyResetAt:
+          typeof raw.monthly_reset_at === "string" ? raw.monthly_reset_at : null,
         ocrEmergencyStop: Boolean(raw.ocr_emergency_stop),
         runtimeConfigAvailable: true,
         updatedAt:
@@ -1064,28 +1075,45 @@ export async function loadCommunityOcrUsageSnapshot(
       const n = Number(val);
       return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null;
     };
+    const parseOptStr = (val: unknown): string | null =>
+      typeof val === "string" && val.trim() ? val.trim() : null;
 
     const now = new Date();
     const fallbackDay = now.toISOString().slice(0, 10);
     const fallbackMonth = now.toISOString().slice(0, 7);
 
+    const monthlyUsed = parseNonNeg(raw.used_credits ?? raw.community_ocr_monthly_used);
+    const monthlyMaxCredits = parseNullableInt(
+      raw.monthly_max_credits ?? raw.days_in_month ?? raw.community_ocr_monthly_limit
+    );
+    const earnedCredits = parseNullableInt(raw.earned_credits);
+    const availableCredits =
+      parseNullableInt(raw.available_credits) ??
+      (earnedCredits !== null ? Math.max(0, earnedCredits - monthlyUsed) : null);
+
     return {
       snapshot: {
         freeCommunityMode: Boolean(raw.free_community_mode),
+        creditModel:
+          parseOptStr(raw.credit_model) || "accumulating_daily_utc",
         dailyUsed: parseNonNeg(raw.community_ocr_daily_used),
         dailyLimit: parseNullableInt(raw.community_ocr_daily_limit),
-        dailyRemaining: parseNullableInt(raw.community_ocr_daily_remaining),
-        monthlyUsed: parseNonNeg(raw.community_ocr_monthly_used),
-        monthlyLimit: parseNullableInt(raw.community_ocr_monthly_limit),
-        monthlyRemaining: parseNullableInt(raw.community_ocr_monthly_remaining),
-        utcDayKey:
-          typeof raw.utc_day_key === "string" && raw.utc_day_key.trim()
-            ? raw.utc_day_key.trim()
-            : fallbackDay,
-        utcMonthKey:
-          typeof raw.utc_month_key === "string" && raw.utc_month_key.trim()
-            ? raw.utc_month_key.trim()
-            : fallbackMonth,
+        dailyRemaining: availableCredits ?? parseNullableInt(raw.community_ocr_daily_remaining),
+        monthlyUsed,
+        monthlyLimit: monthlyMaxCredits,
+        monthlyRemaining:
+          availableCredits ?? parseNullableInt(raw.community_ocr_monthly_remaining),
+        earnedCredits,
+        usedCredits: monthlyUsed,
+        availableCredits,
+        monthlyMaxCredits,
+        daysInMonth: parseNullableInt(raw.days_in_month) ?? monthlyMaxCredits,
+        registrationUtcDate: parseOptStr(raw.registration_utc_date),
+        registeredAt: parseOptStr(raw.registered_at),
+        nextCreditAt: parseOptStr(raw.next_credit_at),
+        monthlyResetAt: parseOptStr(raw.monthly_reset_at),
+        utcDayKey: parseOptStr(raw.utc_day_key) || fallbackDay,
+        utcMonthKey: parseOptStr(raw.utc_month_key) || fallbackMonth,
       },
       error: null,
     };
@@ -1174,6 +1202,14 @@ type UsageMutationOutcome = {
   monthlyUsed?: number;
   monthlyLimit?: number | null;
   monthlyRemaining?: number | null;
+  earnedCredits?: number | null;
+  usedCredits?: number;
+  availableCredits?: number | null;
+  monthlyMaxCredits?: number | null;
+  daysInMonth?: number | null;
+  registrationUtcDate?: string | null;
+  nextCreditAt?: string | null;
+  monthlyResetAt?: string | null;
   requestId?: string;
   error?: string;
 };
@@ -1280,6 +1316,14 @@ export async function consumeFeatureUsageViaRpc(
       monthly_used?: number | null;
       monthly_limit?: number | null;
       monthly_remaining?: number | null;
+      earned_credits?: number | null;
+      used_credits?: number | null;
+      available_credits?: number | null;
+      monthly_max_credits?: number | null;
+      days_in_month?: number | null;
+      registration_utc_date?: string | null;
+      next_credit_at?: string | null;
+      monthly_reset_at?: string | null;
       usage_stats?: SupabaseUsageStatsRow | null;
     };
 
@@ -1294,6 +1338,11 @@ export async function consumeFeatureUsageViaRpc(
       const n = Number(v);
       return Number.isFinite(n) ? Math.floor(n) : null;
     };
+    const parseOptStr = (v: unknown): string | null | undefined => {
+      if (v === undefined) return undefined;
+      if (v === null) return null;
+      return typeof v === "string" && v.trim() ? v.trim() : undefined;
+    };
 
     const communityFields = {
       freeCommunityMode:
@@ -1306,6 +1355,14 @@ export async function consumeFeatureUsageViaRpc(
       monthlyUsed: parseOptNum(payload.monthly_used),
       monthlyLimit: parseNullableNum(payload.monthly_limit),
       monthlyRemaining: parseNullableNum(payload.monthly_remaining),
+      earnedCredits: parseNullableNum(payload.earned_credits),
+      usedCredits: parseOptNum(payload.used_credits),
+      availableCredits: parseNullableNum(payload.available_credits),
+      monthlyMaxCredits: parseNullableNum(payload.monthly_max_credits),
+      daysInMonth: parseNullableNum(payload.days_in_month),
+      registrationUtcDate: parseOptStr(payload.registration_utc_date),
+      nextCreditAt: parseOptStr(payload.next_credit_at),
+      monthlyResetAt: parseOptStr(payload.monthly_reset_at),
     };
 
     const isUnbypassableBlock =
@@ -1320,7 +1377,8 @@ export async function consumeFeatureUsageViaRpc(
         payload.reason === "ocr_emergency_stop" ||
         payload.reason === "ocr_config_unavailable"
           ? "service_unavailable"
-          : payload.reason === "daily_limit_reached" ||
+          : payload.reason === "no_credits_remaining" ||
+            payload.reason === "daily_limit_reached" ||
             payload.reason === "monthly_limit_reached" ||
             payload.reason === "global_daily_limit_reached" ||
             payload.reason === "global_monthly_limit_reached" ||
@@ -1329,6 +1387,7 @@ export async function consumeFeatureUsageViaRpc(
           ? "limit_reached"
           : "plan_restricted";
       const denialCode: FeatureDenialCode =
+        payload.reason === "no_credits_remaining" ||
         payload.reason === "ocr_emergency_stop" ||
         payload.reason === "ocr_config_unavailable" ||
         payload.reason === "daily_limit_reached" ||
@@ -1612,6 +1671,16 @@ export async function refundFeatureUsageToSupabase(
   reason: string = "execution_failed"
 ): Promise<{
   refunded: boolean;
+  freeCommunityMode?: boolean;
+  dailyUsed?: number;
+  monthlyUsed?: number;
+  earnedCredits?: number | null;
+  usedCredits?: number;
+  availableCredits?: number | null;
+  monthlyMaxCredits?: number | null;
+  daysInMonth?: number | null;
+  nextCreditAt?: string | null;
+  monthlyResetAt?: string | null;
   updatedStats?: SupabaseUsageStatsRow;
   error?: string;
 }> {
@@ -1626,15 +1695,54 @@ export async function refundFeatureUsageToSupabase(
         const { data, error } = await client.rpc("refund_feature_usage", {
           p_request_id: cleanReqId,
           p_reason: reason,
+          p_feature_name: featureName,
         });
         if (!error && data && typeof data === "object") {
           const payload = data as {
             refunded?: boolean;
+            free_community_mode?: boolean;
+            daily_used?: unknown;
+            monthly_used?: unknown;
+            earned_credits?: unknown;
+            used_credits?: unknown;
+            available_credits?: unknown;
+            monthly_max_credits?: unknown;
+            days_in_month?: unknown;
+            next_credit_at?: unknown;
+            monthly_reset_at?: unknown;
             usage_stats?: SupabaseUsageStatsRow | null;
+          };
+          const toOptNum = (v: unknown): number | undefined => {
+            if (v === null || v === undefined) return undefined;
+            const n = Number(v);
+            return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : undefined;
+          };
+          const toNullableNum = (v: unknown): number | null | undefined => {
+            if (v === undefined) return undefined;
+            if (v === null) return null;
+            const n = Number(v);
+            return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : null;
           };
           completedUsageRequestsCache.delete(`${userId}:${cleanReqId}`);
           return {
             refunded: Boolean(payload.refunded),
+            freeCommunityMode:
+              typeof payload.free_community_mode === "boolean"
+                ? payload.free_community_mode
+                : undefined,
+            dailyUsed: toOptNum(payload.daily_used),
+            monthlyUsed: toOptNum(payload.monthly_used),
+            earnedCredits: toNullableNum(payload.earned_credits),
+            usedCredits: toOptNum(payload.used_credits),
+            availableCredits: toNullableNum(payload.available_credits),
+            monthlyMaxCredits: toNullableNum(payload.monthly_max_credits),
+            daysInMonth: toNullableNum(payload.days_in_month),
+            nextCreditAt:
+              typeof payload.next_credit_at === "string" ? payload.next_credit_at : undefined,
+            monthlyResetAt:
+              typeof payload.monthly_reset_at === "string"
+                ? payload.monthly_reset_at
+                : undefined,
             updatedStats: payload.usage_stats || undefined,
           };
         }
