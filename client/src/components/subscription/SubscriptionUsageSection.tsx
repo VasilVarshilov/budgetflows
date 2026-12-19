@@ -140,6 +140,7 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
     "PLUS" | "PREMIUM" | null
   >(null);
   const [startingTrial, setStartingTrial] = useState(false);
+  const [isRetryingEntitlement, setIsRetryingEntitlement] = useState(false);
   const [upgradeBanner, setUpgradeBanner] = useState<{
     type: "success" | "error";
     message: string;
@@ -449,16 +450,28 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
                   {t("subscription.errorEntitlementTitle")}
                 </p>
                 <p className="text-xs text-rose-700 dark:text-rose-300 mt-0.5 break-words">
-                  {entitlementError}
+                  {t("subscription.errorEntitlementDesc")}
                 </p>
               </div>
             </div>
             <button
               type="button"
-              onClick={() => void refreshAccountState()}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+              disabled={isRetryingEntitlement}
+              onClick={async () => {
+                if (isRetryingEntitlement) return;
+                setIsRetryingEntitlement(true);
+                try {
+                  await refreshAccountState();
+                } finally {
+                  setIsRetryingEntitlement(false);
+                }
+              }}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
             >
-              {t("subscription.retryBtn")}
+              {isRetryingEntitlement && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              )}
+              <span>{t("subscription.retryBtn")}</span>
             </button>
           </div>
         )}

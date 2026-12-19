@@ -16,6 +16,7 @@ interface FeatureGateNoticeProps {
   onDismiss?: () => void;
   onTrialStarted?: () => void;
   onScanWithoutAi?: () => void;
+  onRetry?: () => void | Promise<void>;
   compact?: boolean;
   className?: string;
 }
@@ -26,6 +27,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
   onDismiss,
   onTrialStarted,
   onScanWithoutAi,
+  onRetry,
   compact = false,
   className = "",
 }) => {
@@ -41,6 +43,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
 
   const [activatingTrial, setActivatingTrial] = useState(false);
   const [trialError, setTrialError] = useState<string | null>(null);
+  const [isRetrying, setIsRetrying] = useState(false);
 
   if (check.reason === "entitlement_loading") {
     return (
@@ -55,6 +58,22 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
   }
 
   if (check.reason === "entitlement_error") {
+    const localizedDesc = check.messageKey
+      ? t(check.messageKey)
+      : t("subscription.errorEntitlementDesc");
+    const handleRetry = async () => {
+      if (isRetrying) return;
+      setIsRetrying(true);
+      try {
+        if (onRetry) {
+          await onRetry();
+        } else {
+          await refreshAccountState();
+        }
+      } finally {
+        setIsRetrying(false);
+      }
+    };
     return (
       <div
         role="alert"
@@ -67,17 +86,30 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
               {t("subscription.errorEntitlementTitle")}
             </p>
             <p className="text-[11px] opacity-85 mt-0.5 break-words">
-              {check.error || t("subscription.errorEntitlementDesc")}
+              {localizedDesc}
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => void refreshAccountState()}
-          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
-        >
-          <span>{t("subscription.retryBtn")}</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+          <button
+            type="button"
+            disabled={isRetrying}
+            onClick={() => void handleRetry()}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+          >
+            {isRetrying && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+            <span>{t("subscription.retryBtn")}</span>
+          </button>
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              {t("common.close")}
+            </button>
+          )}
+        </div>
       </div>
     );
   }

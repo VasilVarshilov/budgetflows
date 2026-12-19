@@ -1082,9 +1082,17 @@ export async function loadCommunityOcrUsageSnapshot(
       if (isRpcMissingError(error)) {
         return { snapshot: null, error: null };
       }
+      const rawMsg = String(error.message || "Unable to load community OCR usage.");
+      const safeMsg = rawMsg
+        .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+        .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "[redacted-token]");
+      console.warn("[SupabaseCredits] get_current_user_entitlements error:", {
+        code: (error as { code?: string }).code || null,
+        message: safeMsg,
+      });
       return {
         snapshot: null,
-        error: error.message || "Unable to load community OCR usage.",
+        error: safeMsg,
       };
     }
     if (!data || typeof data !== "object") {

@@ -241,7 +241,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
       return {
         allowed: false,
         reason: "entitlement_error",
-        messageKey: "subscription.errorEntitlementDesc",
+        messageKey: "subscription.errorOcrCreditsDesc",
         error: outcome.error,
         plan: current.record.user_plan,
         effectiveEntitlement: current.effectiveEntitlement,

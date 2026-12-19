@@ -518,6 +518,21 @@ const AppContent: React.FC = () => {
     void sendDeviceHeartbeat(supabaseUser.id, deviceId);
   }, [supabaseSession?.access_token, supabaseUser?.id]);
 
+  const desktopNavRef = useRef<HTMLElement | null>(null);
+  const desktopTabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    const activeButton = desktopTabRefs.current[activeTab];
+    const navEl = desktopNavRef.current;
+    if (!activeButton || !navEl) return;
+    if (navEl.scrollWidth <= navEl.clientWidth) return;
+    activeButton.scrollIntoView({
+      behavior: "smooth",
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [activeTab, visibleDesktopTabs.length]);
+
   useEffect(() => {
     if (activeTab === "admin" && !isAdminUser) {
       setActiveTab("dashboard");
@@ -1900,8 +1915,8 @@ const AppContent: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
-      <header className="bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-50 shadow-xs backdrop-blur-md transition-colors">
-        <div className="max-w-6xl mx-auto header-safe-x">
+      <header className="bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-50 shadow-xs backdrop-blur-md transition-colors overflow-x-clip">
+        <div className="max-w-7xl mx-auto header-safe-x">
           {/* Row 1: Brand Logo, Active Month & Controls */}
           <div className="flex justify-between items-center h-14 sm:h-15 gap-1.5 sm:gap-2 border-b border-slate-100 dark:border-slate-800/80">
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
@@ -2138,10 +2153,11 @@ const AppContent: React.FC = () => {
           </div>
 
           {/* Row 2: Desktop Navigation (Hidden on mobile < md, visible on desktop >= md) */}
-          <div className="py-2 hidden md:block">
+          <div className="py-2 hidden md:block max-w-full">
             <nav
+              ref={desktopNavRef}
               aria-label={t("nav.desktopNavAria")}
-              className="flex items-center justify-between gap-0.5 lg:gap-1 p-1 bg-slate-100/90 dark:bg-slate-800/80 rounded-xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xs overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="flex items-center justify-start gap-0.5 lg:gap-1 p-1 max-w-full bg-slate-100/90 dark:bg-slate-800/80 rounded-xl border border-slate-200/80 dark:border-slate-700/80 shadow-2xs overflow-x-auto overscroll-x-contain scroll-px-2 [scrollbar-width:thin] [scrollbar-color:#cbd5e1_transparent] dark:[scrollbar-color:#475569_transparent]"
             >
               {visibleDesktopTabs.map((tab) => {
                 const Icon = tab.icon;
@@ -2150,9 +2166,19 @@ const AppContent: React.FC = () => {
                 return (
                   <button
                     key={tab.id}
+                    ref={(el) => {
+                      desktopTabRefs.current[tab.id] = el;
+                    }}
                     type="button"
                     onClick={() => handleSelectTab(tab.id)}
-                    className={`flex-1 min-w-max flex items-center justify-center gap-1 lg:gap-1.5 py-2 px-1.5 lg:px-2 rounded-lg text-[11px] xl:text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
+                    onFocus={(e) => {
+                      e.currentTarget.scrollIntoView({
+                        behavior: "smooth",
+                        block: "nearest",
+                        inline: "nearest",
+                      });
+                    }}
+                    className={`flex-1 min-w-fit shrink-0 flex items-center justify-center gap-1 lg:gap-1.5 py-2 px-2 lg:px-2.5 rounded-lg text-[11px] xl:text-xs font-medium transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/70 ${
                       isActive
                         ? "bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-semibold shadow-xs border border-slate-200/80 dark:border-slate-700/80"
                         : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-white/50 dark:hover:bg-slate-700/50"

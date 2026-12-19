@@ -4342,6 +4342,10 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
                     }
                   : undefined
               }
+              onRetry={() => {
+                setOcrGateNotice(null);
+                void handleRequestOpenScanModal();
+              }}
               onDismiss={() => setOcrGateNotice(null)}
             />
           </div>

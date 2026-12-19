@@ -283,25 +283,34 @@ export const WelcomeAuthScreen: React.FC<WelcomeAuthScreenProps> = ({
               </button>
             </div>
 
-            <p className="text-[11px] sm:text-xs leading-relaxed text-center text-slate-500 dark:text-slate-400 pt-1">
-              {t("legal.welcomeNotice")}{" "}
-              <button
-                type="button"
-                onClick={() => onOpenLegal("terms")}
-                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer"
+            <div className="pt-1 text-center space-y-1.5 text-[11px] sm:text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              <p>{t("legal.welcomeNotice")}</p>
+              <nav
+                aria-label={`${t("legal.termsOfService")} | ${t("legal.privacyPolicy")}`}
+                className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 max-w-full"
               >
-                {t("legal.termsOfService")}
-              </button>{" "}
-              &amp;{" "}
-              <button
-                type="button"
-                onClick={() => onOpenLegal("privacy")}
-                className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer"
-              >
-                {t("legal.privacyPolicy")}
-              </button>
-              .
-            </p>
+                <button
+                  type="button"
+                  onClick={() => onOpenLegal("terms")}
+                  className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer whitespace-nowrap"
+                >
+                  {t("legal.termsOfService")}
+                </button>
+                <span
+                  aria-hidden="true"
+                  className="text-slate-300 dark:text-slate-600 select-none"
+                >
+                  |
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onOpenLegal("privacy")}
+                  className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 cursor-pointer whitespace-nowrap"
+                >
+                  {t("legal.privacyPolicy")}
+                </button>
+              </nav>
+            </div>
           </div>
         </section>
       </main>
