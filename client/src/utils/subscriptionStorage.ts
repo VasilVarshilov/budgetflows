@@ -215,6 +215,8 @@ interface AuthenticatedEntitlementSession {
   registeredAt: string | null;
   communityOcrUtcDayKey: string;
   communityOcrUtcMonthKey: string;
+  communityOcrUsageLoaded?: boolean;
+  communityOcrUsageError?: string | null;
   ocrEmergencyStop: boolean;
   runtimeConfigError: string | null;
   communityAiDailyLimit: number | null;
@@ -458,6 +460,8 @@ export function syncSupabaseSubscriptionSnapshot(params: {
   simulatedPlan?: UserPlan | null;
   runtimeConfig?: AppRuntimeConfig | null;
   communityOcrUsage?: CommunityOcrUsageSnapshot | null;
+  communityOcrUsageLoaded?: boolean;
+  communityOcrUsageError?: string | null;
   freeCommunityMode?: boolean;
   communityOcrDailyLimit?: number | null;
   communityOcrLimit?: number | null;
@@ -856,6 +860,17 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     params.runtimeConfig?.monthlyResetAt ||
     (prevAiMonthMatches ? prevAuthSession?.communityAiMonthlyResetAt ?? null : null);
 
+  const resolvedCommunityOcrUsageLoaded =
+    params.communityOcrUsage !== undefined && params.communityOcrUsage !== null
+      ? true
+      : params.communityOcrUsageLoaded !== undefined
+      ? Boolean(params.communityOcrUsageLoaded)
+      : true;
+  const resolvedCommunityOcrUsageError =
+    params.communityOcrUsageError !== undefined
+      ? params.communityOcrUsageError
+      : null;
+
   const sessionChanged =
     !authenticatedEntitlementSession ||
     authenticatedEntitlementSession.supabaseUid !== targetUid ||
@@ -873,6 +888,8 @@ export function syncSupabaseSubscriptionSnapshot(params: {
       nextCommunityMonthlyMaxCredits ||
     authenticatedEntitlementSession.communityOcrUtcDayKey !== currentUtcDayKey ||
     authenticatedEntitlementSession.communityOcrUtcMonthKey !== currentUtcMonthKey ||
+    authenticatedEntitlementSession.communityOcrUsageLoaded !== resolvedCommunityOcrUsageLoaded ||
+    authenticatedEntitlementSession.communityOcrUsageError !== resolvedCommunityOcrUsageError ||
     authenticatedEntitlementSession.ocrEmergencyStop !== resolvedOcrEmergencyStop ||
     authenticatedEntitlementSession.runtimeConfigError !== resolvedRuntimeConfigError ||
     authenticatedEntitlementSession.communityAiDailyLimit !== resolvedCommunityAiDailyLimit ||
@@ -919,6 +936,8 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     registeredAt: resolvedRegisteredAt,
     communityOcrUtcDayKey: currentUtcDayKey,
     communityOcrUtcMonthKey: currentUtcMonthKey,
+    communityOcrUsageLoaded: resolvedCommunityOcrUsageLoaded,
+    communityOcrUsageError: resolvedCommunityOcrUsageError,
     ocrEmergencyStop: resolvedOcrEmergencyStop,
     runtimeConfigError: resolvedRuntimeConfigError,
     communityAiDailyLimit: resolvedCommunityAiDailyLimit,
@@ -940,7 +959,10 @@ export function syncSupabaseSubscriptionSnapshot(params: {
 
   // Skip persisting temporary synthetic BASIC during loading or error states
   let wroteStorage = false;
-  if (!params.isLoading && !params.error) {
+  const skipPersistForPendingCommunityUsage =
+    resolvedFreeCommunityMode &&
+    (!resolvedCommunityOcrUsageLoaded || Boolean(resolvedCommunityOcrUsageError));
+  if (!params.isLoading && !params.error && !skipPersistForPendingCommunityUsage) {
     candidateMirrors.forEach((uidToSync) => {
       const prev = userStorage.getJSON<Partial<SubscriptionRecord> | null>(
         STORAGE_BASE_SUBSCRIPTION,
@@ -1441,8 +1463,21 @@ export function getSubscriptionSnapshot(
 
     const communityOcrLimit = freeCommunityMode ? communityOcrDaysInMonth : null;
 
+    const communityOcrUsageLoaded = authSess.communityOcrUsageLoaded !== false;
+    const communityOcrUsageError = authSess.communityOcrUsageError ?? null;
+    const isCommunityUsageUnresolved =
+      freeCommunityMode &&
+      !resolved.isSimulated &&
+      !resolved.isAdminUnrestricted &&
+      !communityOcrUsageLoaded;
+    const isCommunityUsagePending =
+      isCommunityUsageUnresolved && !communityOcrUsageError;
+
     const resolvedEarnedCredits =
-      ocrEmergencyStop || hasRuntimeFailure || !hasValidCommunityLimits
+      ocrEmergencyStop ||
+      hasRuntimeFailure ||
+      !hasValidCommunityLimits ||
+      isCommunityUsageUnresolved
         ? 0
         : computedEarnedCredits;
 
@@ -1590,6 +1625,8 @@ export function getSubscriptionSnapshot(
     const availableAccumulatingCredits = freeCommunityMode
       ? resolved.isAdminUnrestricted
         ? null
+        : isCommunityUsageUnresolved
+        ? null
         : ocrEmergencyStop || hasRuntimeFailure || !hasValidCommunityLimits
         ? 0
         : Math.max(0, resolvedEarnedCredits - communityOcrMonthlyUsed)
@@ -1649,6 +1686,8 @@ export function getSubscriptionSnapshot(
       communityOcrEarnedCredits: freeCommunityMode
         ? resolved.isAdminUnrestricted
           ? null
+          : isCommunityUsageUnresolved
+          ? null
           : resolvedEarnedCredits
         : null,
       communityOcrUsedCredits: communityOcrMonthlyUsed,
@@ -1694,8 +1733,13 @@ export function getSubscriptionSnapshot(
       aiRuntimeConfigError,
       isSimulated: resolved.isSimulated,
       simulatedPlan: resolved.simulatedPlan,
-      isEntitlementLoading: resolved.isAdminUnrestricted ? false : authSess.isLoading,
-      entitlementError: resolved.isAdminUnrestricted ? null : authSess.error,
+      isEntitlementLoading: resolved.isAdminUnrestricted
+        ? false
+        : authSess.isLoading || isCommunityUsagePending,
+      entitlementError: resolved.isAdminUnrestricted
+        ? null
+        : authSess.error ||
+          (isCommunityUsageUnresolved ? communityOcrUsageError : null),
       trialDaysRemaining,
       trialUsed,
       canStartTrial,

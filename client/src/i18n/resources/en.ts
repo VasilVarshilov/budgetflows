@@ -3139,7 +3139,7 @@ export const en: TranslationShape<TranslationSchema> = {
     daysRemainingSingular: "{count} day remaining",
     daysRemainingPlural: "{count} days remaining",
     trialEndedNotice: "Your 7-day Trial ended and your account switched to the Basic plan. Core finance and tracking features remain free.",
-    ocrUsedLabel: "OCR Used",
+    ocrUsedLabel: "OCR scans",
     aiRequestsLabel: "AI Requests",
     usageResetLabel: "Usage Reset",
     lifetimeOcrLabel: "Total OCR scans",

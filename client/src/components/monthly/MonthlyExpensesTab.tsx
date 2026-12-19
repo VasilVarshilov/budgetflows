@@ -51,6 +51,7 @@ import {
   ShoppingCart,
   Package,
   Lock,
+  Loader2,
 } from "lucide-react";
 import {
   ExpenseCategory,
@@ -512,7 +513,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   onOpenSubscriptionUsage,
 }) => {
   const { t, language } = useI18n();
-  const { checkOcr, canUse, isEntitlementLoading, entitlementError } = useSubscription();
+  const { checkOcrAuthoritative, canUse, isEntitlementLoading, entitlementError } = useSubscription();
   // Helper to create fixed item (always recurring Monthly by default)
   function createFixedItem(
     name: string,
@@ -880,22 +881,29 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
   const [ocrGateNotice, setOcrGateNotice] = useState<FeatureAccessCheckResult | null>(null);
   const [isOcrTrialDialogOpen, setIsOcrTrialDialogOpen] = useState(false);
   const [isChecklistModalOpen, setIsChecklistModalOpen] = useState(false);
+  const [isCheckingOcrAccess, setIsCheckingOcrAccess] = useState(false);
 
-  const handleRequestOpenScanModal = () => {
-    const access = checkOcr();
-    if (!access.allowed) {
-      if (access.reason === "plan_restricted") {
-        setOcrGateNotice(null);
-        setIsOcrTrialDialogOpen(true);
+  const handleRequestOpenScanModal = async () => {
+    if (isCheckingOcrAccess) return;
+    setIsCheckingOcrAccess(true);
+    try {
+      const access = await checkOcrAuthoritative();
+      if (!access.allowed) {
+        if (access.reason === "plan_restricted") {
+          setOcrGateNotice(null);
+          setIsOcrTrialDialogOpen(true);
+          return;
+        }
+        setOcrGateNotice(access);
         return;
       }
-      setOcrGateNotice(access);
-      return;
+      setOcrGateNotice(null);
+      setIsOcrTrialDialogOpen(false);
+      setScanModalInitialEngine("default");
+      setIsScanModalOpen(true);
+    } finally {
+      setIsCheckingOcrAccess(false);
     }
-    setOcrGateNotice(null);
-    setIsOcrTrialDialogOpen(false);
-    setScanModalInitialEngine("default");
-    setIsScanModalOpen(true);
   };
   const [importNotification, setImportNotification] = useState<{
     message: string;
@@ -2396,11 +2404,16 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
           {/* Scan Receipt Button - Single entry point */}
           <button
-            onClick={handleRequestOpenScanModal}
-            className="flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-sm active:scale-95 cursor-pointer"
+            onClick={() => void handleRequestOpenScanModal()}
+            disabled={isCheckingOcrAccess}
+            className="flex items-center gap-1.5 px-3.5 sm:px-4 py-2 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all shadow-sm active:scale-95 cursor-pointer disabled:opacity-70 disabled:cursor-wait"
             title={t("expenses.scanReceiptTooltip")}
           >
-            <Camera className="w-4 h-4" />
+            {isCheckingOcrAccess ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Camera className="w-4 h-4" />
+            )}
             <span className="hidden sm:inline">{t("expenses.scanReceiptLongBtn")}</span>
             <span className="sm:hidden">{t("expenses.scanReceiptBtn")}</span>
           </button>
@@ -2485,14 +2498,19 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
             <button
               type="button"
+              disabled={isCheckingOcrAccess}
               onClick={() => {
                 setIsAddingExpense(false);
-                handleRequestOpenScanModal();
+                void handleRequestOpenScanModal();
               }}
-              className="mr-7 flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-violet-50 to-indigo-50 dark:from-violet-950/40 dark:to-indigo-950/40 hover:from-violet-100 hover:to-indigo-100 dark:hover:from-violet-900/60 dark:hover:to-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-semibold transition-all active:scale-95 shadow-2xs"
+              className="mr-7 flex items-center gap-1.5 px-3 py-1.5 bg-gradient-to-r from-violet-50 to-indigo-50 dark:from-violet-950/40 dark:to-indigo-950/40 hover:from-violet-100 hover:to-indigo-100 dark:hover:from-violet-900/60 dark:hover:to-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded-xl text-xs font-semibold transition-all active:scale-95 shadow-2xs disabled:opacity-70 disabled:cursor-wait"
               title={t("expenses.scanWithCameraBtn")}
             >
-              <Camera className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              {isCheckingOcrAccess ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-indigo-600 dark:text-indigo-400" />
+              ) : (
+                <Camera className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+              )}
               <span>{t("expenses.scanWithCameraBtn")}</span>
             </button>
           </div>

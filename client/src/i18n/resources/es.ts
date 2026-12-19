@@ -3211,7 +3211,7 @@ export const es: TranslationShape<TranslationSchema> = {
     daysRemainingSingular: "Queda {count} día",
     daysRemainingPlural: "Quedan {count} días",
     trialEndedNotice: "Tu prueba de 7 días ha finalizado y tu cuenta pasó al plan Basic. Las funciones básicas siguen siendo gratuitas.",
-    ocrUsedLabel: "OCR usados",
+    ocrUsedLabel: "Escaneos OCR",
     aiRequestsLabel: "Solicitudes IA",
     usageResetLabel: "Reinicio de uso",
     lifetimeOcrLabel: "Total escaneos OCR",

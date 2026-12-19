@@ -3279,7 +3279,7 @@ export const fr: TranslationShape<TranslationSchema> = {
     daysRemainingSingular: "{count} jour restant",
     daysRemainingPlural: "{count} jours restants",
     trialEndedNotice: "Votre essai de 7 jours est terminé et votre compte est passé au forfait Basic. Les outils financiers de base restent gratuits.",
-    ocrUsedLabel: "OCR utilisés",
+    ocrUsedLabel: "Scans OCR",
     aiRequestsLabel: "Requêtes IA",
     usageResetLabel: "Réinitialisation",
     lifetimeOcrLabel: "Total des scans OCR",

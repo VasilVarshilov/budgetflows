@@ -90,6 +90,7 @@ interface SubscriptionContextValue {
   canUseGoogleDriveBackup: () => boolean;
   canUseGoogleDriveRestore: () => boolean;
   checkOcr: () => FeatureAccessCheckResult;
+  checkOcrAuthoritative: () => Promise<FeatureAccessCheckResult>;
   consumeOcr: () => ReturnType<typeof consumeOcrUsage>;
   checkAi: (feature?: AiFeatureCategory) => FeatureAccessCheckResult;
   consumeAi: (feature?: AiFeatureCategory) => ReturnType<typeof consumeAiUsage>;
@@ -132,6 +133,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     exitPlanSimulation,
     consumeFeatureUsageAuthoritative,
     refundFeatureUsageAuthoritative,
+    refreshCommunityOcrUsage,
   } = useSupabaseAuth();
 
   const [snapshot, setSnapshot] = useState<SubscriptionSnapshot>(() =>
@@ -222,6 +224,39 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const checkOcr = useCallback(() => checkOcrAccess(), []);
+
+  const checkOcrAuthoritative = useCallback(async (): Promise<FeatureAccessCheckResult> => {
+    if (!user?.id || isAdminUnrestricted || isSimulationActive) {
+      return checkOcrAccess();
+    }
+
+    const outcome = await refreshCommunityOcrUsage();
+    refreshSubscription();
+
+    if (outcome.error) {
+      const current = getSubscriptionSnapshot(userStorage.getActiveUid());
+      if (current.isAdminUnrestricted) {
+        return checkOcrAccess();
+      }
+      return {
+        allowed: false,
+        reason: "entitlement_error",
+        messageKey: "subscription.errorEntitlementDesc",
+        error: outcome.error,
+        plan: current.record.user_plan,
+        effectiveEntitlement: current.effectiveEntitlement,
+        isAdminUnrestricted: false,
+        freeCommunityMode: current.freeCommunityMode,
+        used: current.freeCommunityMode
+          ? current.communityOcrMonthlyUsed
+          : current.record.ocr_used,
+        limit: current.entitlements.ocrLimit,
+        remaining: 0,
+      };
+    }
+
+    return checkOcrAccess();
+  }, [isAdminUnrestricted, isSimulationActive, refreshCommunityOcrUsage, refreshSubscription, user?.id]);
 
   const consumeOcr = useCallback(() => {
     const res = consumeOcrUsage();
@@ -429,6 +464,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
         canUseGoogleDriveBackup: () => canUseGoogleDriveBackup(),
         canUseGoogleDriveRestore: () => canUseGoogleDriveRestore(),
         checkOcr,
+        checkOcrAuthoritative,
         consumeOcr,
         checkAi,
         consumeAi,
@@ -503,6 +539,7 @@ export function useSubscription(): SubscriptionContextValue {
     canUseGoogleDriveBackup: () => canUseGoogleDriveBackup(),
     canUseGoogleDriveRestore: () => canUseGoogleDriveRestore(),
     checkOcr: () => checkOcrAccess(),
+    checkOcrAuthoritative: async () => checkOcrAccess(),
     consumeOcr: () => consumeOcrUsage(),
     checkAi: (feature = "ai_chat") => checkAiAccess(feature),
     consumeAi: (feature = "ai_chat") => consumeAiUsage(feature),

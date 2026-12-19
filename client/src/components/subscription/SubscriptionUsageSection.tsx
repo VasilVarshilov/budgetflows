@@ -208,6 +208,15 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
         communityOcrAvailableCredits ?? Math.max(0, ocrEarnedCredits - ocrUsed)
       )
     : Math.max(0, ocrLimit - ocrUsed);
+  const isOcrBalanceLoading =
+    isCommunityEdition &&
+    !isAdminUnrestricted &&
+    (isEntitlementLoading || (!entitlementError && communityOcrEarnedCredits === null));
+  const showOcrBalanceUnavailable =
+    isCommunityEdition &&
+    !isAdminUnrestricted &&
+    Boolean(entitlementError) &&
+    communityOcrEarnedCredits === null;
   const aiUsed = isCommunityEdition
     ? Math.max(communityAiUsedCredits, communityAiMonthlyUsed)
     : isAuthenticated
@@ -818,6 +827,15 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
               <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
                 {ocrUsed} / {ocrLimit}
               </span>
+            ) : isOcrBalanceLoading ? (
+              <Loader2
+                className="w-4 h-4 animate-spin text-blue-600 dark:text-blue-400 shrink-0"
+                aria-label={t("subscription.loadingEntitlementDesc")}
+              />
+            ) : showOcrBalanceUnavailable ? (
+              <span className="text-sm sm:text-base font-black text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
+                —
+              </span>
             ) : (
               <span className="text-sm sm:text-base font-black text-blue-700 dark:text-blue-300 tabular-nums shrink-0">
                 {ocrAvailableCredits} {t("subscription.creditsAvailableShort")}
@@ -834,32 +852,46 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
                     ocrEarnedCredits,
                     "bg-blue-600 dark:bg-blue-500"
                   )}`}
-                  style={{ width: `${ocrEarnedCredits > 0 ? ocrPercent : 0}%` }}
+                  style={{
+                    width: `${
+                      !isOcrBalanceLoading &&
+                      !showOcrBalanceUnavailable &&
+                      ocrEarnedCredits > 0
+                        ? ocrPercent
+                        : 0
+                    }%`,
+                  }}
                 />
               </div>
               <div className="space-y-1.5 text-[11px] pt-0.5">
                 <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
                   <span>{t("subscription.creditsEarnedThisMonth")}</span>
                   <span className="tabular-nums font-extrabold text-slate-900 dark:text-white">
-                    {ocrEarnedCredits} / {ocrMonthlyMaxCredits}
+                    {isOcrBalanceLoading || showOcrBalanceUnavailable
+                      ? "—"
+                      : `${ocrEarnedCredits} / ${ocrMonthlyMaxCredits}`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
                   <span>{t("subscription.creditsUsedThisMonth")}</span>
                   <span className="tabular-nums font-extrabold text-slate-900 dark:text-white">
-                    {ocrUsed}
+                    {isOcrBalanceLoading || showOcrBalanceUnavailable ? "—" : ocrUsed}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
                   <span>{t("subscription.creditsAvailableNow")}</span>
                   <span
                     className={`tabular-nums font-extrabold ${
-                      ocrAvailableCredits > 0
+                      isOcrBalanceLoading || showOcrBalanceUnavailable
+                        ? "text-slate-400 dark:text-slate-500"
+                        : ocrAvailableCredits > 0
                         ? "text-emerald-600 dark:text-emerald-400"
                         : "text-amber-600 dark:text-amber-400"
                     }`}
                   >
-                    {ocrAvailableCredits}
+                    {isOcrBalanceLoading || showOcrBalanceUnavailable
+                      ? "—"
+                      : ocrAvailableCredits}
                   </span>
                 </div>
               </div>

@@ -153,6 +153,8 @@ interface SupabaseAuthContextValue {
   exitPlanSimulation: () => void;
   usageStats: SupabaseUsageStatsRow | null;
   communityOcrUsage: CommunityOcrUsageSnapshot | null;
+  communityOcrUsageError: string | null;
+  isCommunityOcrUsageLoading: boolean;
   limitsMap: Record<UserPlan, SupabaseSubscriptionLimitRow>;
   runtimeConfig: AppRuntimeConfig;
   runtimeConfigError: string | null;
@@ -221,6 +223,10 @@ interface SupabaseAuthContextValue {
     requestId: string,
     reason?: string
   ) => Promise<boolean>;
+  refreshCommunityOcrUsage: () => Promise<{
+    snapshot: CommunityOcrUsageSnapshot | null;
+    error: string | null;
+  }>;
   refreshAccountState: () => Promise<void>;
 }
 
@@ -244,6 +250,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [usageStats, setUsageStats] = useState<SupabaseUsageStatsRow | null>(null);
   const [communityOcrUsage, setCommunityOcrUsage] =
     useState<CommunityOcrUsageSnapshot | null>(null);
+  const [communityOcrUsageError, setCommunityOcrUsageError] = useState<string | null>(null);
+  const [isCommunityOcrUsageLoading, setIsCommunityOcrUsageLoading] = useState<boolean>(false);
   const [limitsMap, setLimitsMap] = useState<
     Record<UserPlan, SupabaseSubscriptionLimitRow>
   >(() => normalizeSubscriptionLimitsRows(null));
@@ -272,6 +280,24 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const sessionRef = useRef<Session | null>(null);
   const userRef = useRef<User | null>(null);
   const usageStatsRef = useRef<SupabaseUsageStatsRow | null>(null);
+  const communityOcrUsageRef = useRef<{
+    uid: string;
+    snapshot: CommunityOcrUsageSnapshot;
+  } | null>(null);
+  const lastActiveUidRef = useRef<string | null>(null);
+  const latestSyncContextRef = useRef<{
+    userRole: UserRole;
+    effectivePlanState: EffectivePlanState;
+    limitsMap: Record<UserPlan, SupabaseSubscriptionLimitRow>;
+    activeSimulatedPlan: UserPlan | null;
+    runtimeConfig: AppRuntimeConfig;
+    runtimeConfigError: string | null;
+    resolvedRegisteredAt: string | null;
+    profile: SupabaseProfileRow | null;
+    profileError: string | null;
+    isLoading: boolean;
+    isProfileLoading: boolean;
+  } | null>(null);
   const hydrationInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
   const usageMutationQueueRef = useRef<Map<string, Promise<void>>>(new Map());
   const pendingSyncSourceRef = useRef<
@@ -286,6 +312,22 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     usageStatsRef.current = usageStats;
   }, [usageStats]);
 
+  const resetUserScopedState = useCallback((nextUid: string | null) => {
+    lastActiveUidRef.current = nextUid;
+    usageStatsRef.current = null;
+    communityOcrUsageRef.current = null;
+    setProfile(null);
+    setProfileError(null);
+    setDeletionStatus("ACTIVE");
+    setSimulatedPlan(null);
+    setUsageStats(null);
+    setCommunityOcrUsage(null);
+    setCommunityOcrUsageError(null);
+    setIsCommunityOcrUsageLoading(Boolean(nextUid));
+    setUpgradeRequests([]);
+    clearAuthenticatedEntitlementSession();
+  }, []);
+
   const hydrateUserAccount = useCallback(
     async (
       activeClient: SupabaseClient,
@@ -294,14 +336,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       accessToken?: string | null
     ) => {
       if (!activeUser) {
-        setProfile(null);
-        setProfileError(null);
-        setDeletionStatus("ACTIVE");
-        setSimulatedPlan(null);
-        setUsageStats(null);
-        setCommunityOcrUsage(null);
-        setUpgradeRequests([]);
-        clearAuthenticatedEntitlementSession();
+        resetUserScopedState(null);
+        setIsCommunityOcrUsageLoading(false);
         try {
           const [loadedLimits, loadedRuntime] = await Promise.all([
             loadSubscriptionLimits(activeClient),
@@ -329,6 +365,10 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
 
+      if (lastActiveUidRef.current !== activeUser.id) {
+        resetUserScopedState(activeUser.id);
+      }
+
       const existingFlight = hydrationInFlightRef.current.get(activeUser.id);
       if (existingFlight) {
         return existingFlight;
@@ -336,7 +376,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
       const task = (async () => {
         setIsProfileLoading(true);
+        setIsCommunityOcrUsageLoading(true);
         setProfileError(null);
+        setCommunityOcrUsageError(null);
         try {
           let pendingName = preferredDisplayName;
           if (typeof window !== "undefined") {
@@ -368,8 +410,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
             setDeletionStatus(profileOutcome.deletionStatus || "DELETION_PENDING");
             setProfile(null);
             setProfileError(profileOutcome.error);
+            usageStatsRef.current = null;
+            communityOcrUsageRef.current = null;
             setUsageStats(null);
             setCommunityOcrUsage(null);
+            setCommunityOcrUsageError(null);
             setLimitsMap(loadedLimits);
             setRuntimeConfig(loadedRuntime.config);
             setRuntimeConfigError(loadedRuntime.error);
@@ -402,9 +447,37 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
           const hasPriorStatsForSameUser =
             usageStatsRef.current?.user_id === activeUser.id;
+          const hasPriorCommunityForSameUser =
+            communityOcrUsageRef.current?.uid === activeUser.id;
           const effectiveError =
             profileOutcome.error ||
             (!statsOutcome.stats && !hasPriorStatsForSameUser ? statsOutcome.error : null);
+
+          let nextCommunityUsageError: string | null = null;
+          if (communityOcrOutcome.snapshot) {
+            communityOcrUsageRef.current = {
+              uid: activeUser.id,
+              snapshot: communityOcrOutcome.snapshot,
+            };
+            setCommunityOcrUsage(communityOcrOutcome.snapshot);
+            setCommunityOcrUsageError(null);
+          } else if (communityOcrOutcome.error) {
+            nextCommunityUsageError = communityOcrOutcome.error;
+            setCommunityOcrUsageError(communityOcrOutcome.error);
+            if (!hasPriorCommunityForSameUser) {
+              setCommunityOcrUsage(null);
+            }
+          } else if (
+            loadedRuntime.config.freeCommunityMode &&
+            typeof (activeClient as { rpc?: unknown }).rpc === "function" &&
+            !hasPriorCommunityForSameUser
+          ) {
+            nextCommunityUsageError = "Unable to load OCR credit balance.";
+            setCommunityOcrUsage(null);
+            setCommunityOcrUsageError(nextCommunityUsageError);
+          } else {
+            setCommunityOcrUsageError(null);
+          }
 
           pendingSyncSourceRef.current = "hydration";
           setDeletionStatus("ACTIVE");
@@ -415,23 +488,26 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           } else if (!hasPriorStatsForSameUser) {
             setUsageStats(null);
           }
-          if (communityOcrOutcome.snapshot) {
-            setCommunityOcrUsage(communityOcrOutcome.snapshot);
-          }
           setLimitsMap(loadedLimits);
           setRuntimeConfig(loadedRuntime.config);
           setRuntimeConfigError(loadedRuntime.error);
           setUpgradeRequests(loadedRequests);
+
+          // Suppress unused var lint if needed while preserving explicit error handling
+          void nextCommunityUsageError;
         } finally {
           hydrationInFlightRef.current.delete(activeUser.id);
-          setIsProfileLoading(false);
+          if (userRef.current?.id === activeUser.id) {
+            setIsProfileLoading(false);
+            setIsCommunityOcrUsageLoading(false);
+          }
         }
       })();
 
       hydrationInFlightRef.current.set(activeUser.id, task);
       return task;
     },
-    []
+    [resetUserScopedState]
   );
 
   // Initialize Supabase client, handle OAuth popup callbacks, restore persisted session, and subscribe to auth changes
@@ -489,6 +565,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         }
 
         const nextUser = nextSession?.user ?? null;
+        const prevUid = userRef.current?.id ?? null;
+        const nextUid = nextUser?.id ?? null;
+        if (nextUid !== prevUid) {
+          resetUserScopedState(nextUid);
+        }
         userRef.current = nextUser;
         setSession(nextSession);
         setUser(nextUser);
@@ -501,9 +582,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         if (nextUser && event === "SIGNED_IN") {
           setIsAuthModalOpen(false);
         } else if (!nextUser && event === "SIGNED_OUT" && typeof window !== "undefined") {
-          setSimulatedPlan(null);
-          setProfileError(null);
-          clearAuthenticatedEntitlementSession();
+          resetUserScopedState(null);
+          setIsCommunityOcrUsageLoading(false);
           try {
             window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
           } catch {
@@ -557,7 +637,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       isDisposed = true;
       unsubscribeAuth?.();
     };
-  }, [hydrateUserAccount]);
+  }, [hydrateUserAccount, resetUserScopedState]);
 
   // Listen for OAuth completion from popup or sibling browser tab
   useEffect(() => {
@@ -575,6 +655,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         (freshUser!.id !== userRef.current?.id ||
           freshSession?.access_token !== sessionRef.current?.access_token);
       if (freshUser && shouldHydrate) {
+        if (freshUser.id !== userRef.current?.id) {
+          resetUserScopedState(freshUser.id);
+        }
         sessionRef.current = freshSession;
         userRef.current = freshUser;
         setSession(freshSession);
@@ -948,7 +1031,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       const syncedCommunity = detail?.communityOcrUsage;
       if (syncedCommunity) {
         pendingSyncSourceRef.current = "usage_mutation";
+        communityOcrUsageRef.current = {
+          uid: userRef.current.id,
+          snapshot: syncedCommunity,
+        };
         setCommunityOcrUsage(syncedCommunity);
+        setCommunityOcrUsageError(null);
         window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
         return;
       }
@@ -986,6 +1074,94 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, []);
 
+  const refreshCommunityOcrUsage = useCallback(async (): Promise<{
+    snapshot: CommunityOcrUsageSnapshot | null;
+    error: string | null;
+  }> => {
+    const activeClient = clientRef.current;
+    const activeUser = userRef.current;
+    if (!activeClient || !activeUser) {
+      return { snapshot: null, error: null };
+    }
+    const targetUid = activeUser.id;
+    setIsCommunityOcrUsageLoading(true);
+    try {
+      const outcome = await loadCommunityOcrUsageSnapshot(activeClient);
+      if (userRef.current?.id !== targetUid) {
+        return { snapshot: null, error: "Account changed during validation." };
+      }
+
+      const syncCtx = latestSyncContextRef.current;
+      if (outcome.snapshot) {
+        pendingSyncSourceRef.current = "hydration";
+        communityOcrUsageRef.current = {
+          uid: targetUid,
+          snapshot: outcome.snapshot,
+        };
+        setCommunityOcrUsage(outcome.snapshot);
+        setCommunityOcrUsageError(null);
+        if (syncCtx) {
+          syncSupabaseSubscriptionSnapshot({
+            uid: targetUid,
+            role: syncCtx.userRole,
+            effectivePlanState: syncCtx.effectivePlanState,
+            usageStats: usageStatsRef.current,
+            limitsMap: syncCtx.limitsMap,
+            isLoading: false,
+            error: !syncCtx.profile ? syncCtx.profileError : null,
+            simulatedPlan: syncCtx.activeSimulatedPlan,
+            runtimeConfig: syncCtx.runtimeConfig,
+            communityOcrUsage: outcome.snapshot,
+            communityOcrUsageLoaded: true,
+            communityOcrUsageError: null,
+            registeredAt: syncCtx.resolvedRegisteredAt,
+            runtimeConfigError: syncCtx.runtimeConfigError,
+            syncSource: "hydration",
+          });
+        }
+        return { snapshot: outcome.snapshot, error: null };
+      }
+
+      const err =
+        outcome.error ||
+        (syncCtx?.runtimeConfig.freeCommunityMode &&
+        typeof (activeClient as { rpc?: unknown }).rpc === "function"
+          ? "Unable to load OCR credit balance."
+          : null);
+      if (err) {
+        setCommunityOcrUsageError(err);
+        if (syncCtx) {
+          const hasPriorForUser =
+            communityOcrUsageRef.current?.uid === targetUid;
+          syncSupabaseSubscriptionSnapshot({
+            uid: targetUid,
+            role: syncCtx.userRole,
+            effectivePlanState: syncCtx.effectivePlanState,
+            usageStats: usageStatsRef.current,
+            limitsMap: syncCtx.limitsMap,
+            isLoading: false,
+            error: !syncCtx.profile ? syncCtx.profileError : null,
+            simulatedPlan: syncCtx.activeSimulatedPlan,
+            runtimeConfig: syncCtx.runtimeConfig,
+            communityOcrUsage: hasPriorForUser
+              ? communityOcrUsageRef.current!.snapshot
+              : null,
+            communityOcrUsageLoaded: hasPriorForUser,
+            communityOcrUsageError: err,
+            registeredAt: syncCtx.resolvedRegisteredAt,
+            runtimeConfigError: syncCtx.runtimeConfigError,
+            syncSource: "hydration",
+          });
+        }
+      }
+      return { snapshot: null, error: err };
+    } finally {
+      if (userRef.current?.id === targetUid) {
+        setIsCommunityOcrUsageLoading(false);
+      }
+    }
+  }, []);
+
   const refreshAccountState = useCallback(async () => {
     const activeClient = clientRef.current;
     if (!activeClient) return;
@@ -993,6 +1169,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       data: { session: freshSession },
     } = await activeClient.auth.getSession();
     const freshUser = freshSession?.user ?? null;
+    if ((freshUser?.id ?? null) !== (userRef.current?.id ?? null)) {
+      resetUserScopedState(freshUser?.id ?? null);
+    }
     userRef.current = freshUser;
     setSession(freshSession);
     setUser(freshUser);
@@ -1007,7 +1186,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       undefined,
       freshSession?.access_token
     );
-  }, [hydrateUserAccount]);
+  }, [hydrateUserAccount, resetUserScopedState]);
 
   const registerWithEmail = useCallback(
     async ({
@@ -1067,6 +1246,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (data.user && data.session) {
+        if (data.user.id !== userRef.current?.id) {
+          resetUserScopedState(data.user.id);
+        }
         sessionRef.current = data.session;
         userRef.current = data.user;
         setSession(data.session);
@@ -1094,7 +1276,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         needsEmailConfirmation: true,
       };
     },
-    [hydrateUserAccount]
+    [hydrateUserAccount, resetUserScopedState]
   );
 
   const loginWithEmail = useCallback(
@@ -1120,6 +1302,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (data.user && data.session) {
+        if (data.user.id !== userRef.current?.id) {
+          resetUserScopedState(data.user.id);
+        }
         sessionRef.current = data.session;
         userRef.current = data.user;
         setSession(data.session);
@@ -1135,7 +1320,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
 
       return { success: true };
     },
-    [hydrateUserAccount]
+    [hydrateUserAccount, resetUserScopedState]
   );
 
   const loginWithGoogle = useCallback(
@@ -1243,17 +1428,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     setSession(null);
     setUser(null);
     setProviderToken(null);
-    setProfile(null);
-    setProfileError(null);
-    setDeletionStatus("ACTIVE");
-    setSimulatedPlan(null);
-    setUsageStats(null);
-    setCommunityOcrUsage(null);
-    setUpgradeRequests([]);
+    resetUserScopedState(null);
     setIsProfileLoading(false);
+    setIsCommunityOcrUsageLoading(false);
     setIsAuthModalOpen(false);
     setIsPasswordRecoveryOpen(false);
-    clearAuthenticatedEntitlementSession();
     if (typeof window !== "undefined") {
       try {
         window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
@@ -1262,7 +1441,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       }
       window.dispatchEvent(new CustomEvent("budgetflows:supabase-logged-out"));
     }
-  }, [client]);
+  }, [client, resetUserScopedState]);
 
   const deleteUserAccount = useCallback(
     async (params: {
@@ -1350,14 +1529,9 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       setSession(null);
       setUser(null);
       setProviderToken(null);
-      setProfile(null);
-      setProfileError(null);
-      setDeletionStatus("ACTIVE");
-      setSimulatedPlan(null);
-      setUsageStats(null);
-      setCommunityOcrUsage(null);
-      setUpgradeRequests([]);
+      resetUserScopedState(null);
       setIsProfileLoading(false);
+      setIsCommunityOcrUsageLoading(false);
       setIsAuthModalOpen(false);
       setIsPasswordRecoveryOpen(false);
       if (typeof window !== "undefined") {
@@ -1480,6 +1654,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         simulatedPlan: nextRole === "ADMIN" ? simulatedPlan : null,
         runtimeConfig,
         communityOcrUsage,
+        communityOcrUsageLoaded: Boolean(communityOcrUsage),
+        communityOcrUsageError,
         registeredAt: trialRegCandidates[0] ?? null,
         runtimeConfigError,
         syncSource: "trial_start",
@@ -1487,7 +1663,15 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     }
 
     return { success: true };
-  }, [communityOcrUsage, limitsMap, runtimeConfig, runtimeConfigError, simulatedPlan, usageStats]);
+  }, [
+    communityOcrUsage,
+    communityOcrUsageError,
+    limitsMap,
+    runtimeConfig,
+    runtimeConfigError,
+    simulatedPlan,
+    usageStats,
+  ]);
 
   const trackFeatureUsage = useCallback(
     async (
@@ -1823,6 +2007,20 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     return candidates[0];
   }, [user?.created_at, profile?.created_at]);
 
+  latestSyncContextRef.current = {
+    userRole,
+    effectivePlanState,
+    limitsMap: mergedLimitsMap,
+    activeSimulatedPlan,
+    runtimeConfig,
+    runtimeConfigError,
+    resolvedRegisteredAt,
+    profile,
+    profileError,
+    isLoading,
+    isProfileLoading,
+  };
+
   // Keep subscriptionStorage + SubscriptionProvider synchronized with authoritative Supabase role, plan, limits, and usage
   useEffect(() => {
     if (!user?.id) {
@@ -1830,6 +2028,10 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       return;
     }
     const stillFetchingInitialProfile = Boolean(user && !profile && !profileError);
+    const hasCommunityUsageForUser = Boolean(
+      communityOcrUsage &&
+        communityOcrUsageRef.current?.uid === user.id
+    );
     const syncSource = pendingSyncSourceRef.current;
     pendingSyncSourceRef.current = "hydration";
     syncSupabaseSubscriptionSnapshot({
@@ -1838,11 +2040,19 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       effectivePlanState,
       usageStats,
       limitsMap: mergedLimitsMap,
-      isLoading: isLoading || isProfileLoading || stillFetchingInitialProfile,
+      isLoading:
+        isLoading ||
+        isProfileLoading ||
+        stillFetchingInitialProfile ||
+        (runtimeConfig.freeCommunityMode &&
+          isCommunityOcrUsageLoading &&
+          !hasCommunityUsageForUser),
       error: !profile ? profileError : null,
       simulatedPlan: activeSimulatedPlan,
       runtimeConfig,
-      communityOcrUsage,
+      communityOcrUsage: hasCommunityUsageForUser ? communityOcrUsage : null,
+      communityOcrUsageLoaded: hasCommunityUsageForUser,
+      communityOcrUsageError,
       registeredAt: resolvedRegisteredAt,
       runtimeConfigError,
       syncSource,
@@ -1854,9 +2064,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     profileError,
     isLoading,
     isProfileLoading,
+    isCommunityOcrUsageLoading,
     effectivePlanState,
     usageStats,
     communityOcrUsage,
+    communityOcrUsageError,
     resolvedRegisteredAt,
     mergedLimitsMap,
     activeSimulatedPlan,
@@ -1913,6 +2125,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         exitPlanSimulation,
         usageStats,
         communityOcrUsage,
+        communityOcrUsageError,
+        isCommunityOcrUsageLoading,
         limitsMap: mergedLimitsMap,
         runtimeConfig,
         runtimeConfigError,
@@ -1933,6 +2147,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         trackFeatureUsage,
         consumeFeatureUsageAuthoritative,
         refundFeatureUsageAuthoritative,
+        refreshCommunityOcrUsage,
         refreshAccountState,
       }}
     >
@@ -1976,6 +2191,8 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     exitPlanSimulation: () => {},
     usageStats: null,
     communityOcrUsage: null,
+    communityOcrUsageError: null,
+    isCommunityOcrUsageLoading: false,
     limitsMap: {
       TRIAL: { plan: "TRIAL", ...DEFAULT_SUPABASE_LIMITS.TRIAL },
       BASIC: { plan: "BASIC", ...DEFAULT_SUPABASE_LIMITS.BASIC },
@@ -2016,6 +2233,7 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
       consumed: false,
     }),
     refundFeatureUsageAuthoritative: async () => false,
+    refreshCommunityOcrUsage: async () => ({ snapshot: null, error: null }),
     refreshAccountState: async () => {},
   };
 }

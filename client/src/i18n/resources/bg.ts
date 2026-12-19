@@ -3140,7 +3140,7 @@ export const bg = {
     daysRemainingSingular: "Остава {count} ден",
     daysRemainingPlural: "Остават {count} дни",
     trialEndedNotice: "Вашият 7-дневен пробен период изтече и акаунтът премина към план Basic. Основните финанси и бюджетът остават безплатни.",
-    ocrUsedLabel: "Използвани OCR",
+    ocrUsedLabel: "OCR сканирания",
     aiRequestsLabel: "AI заявки",
     usageResetLabel: "Нулиране на лимитите",
     lifetimeOcrLabel: "Общо OCR сканирания",

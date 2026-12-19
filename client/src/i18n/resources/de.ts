@@ -3278,7 +3278,7 @@ export const de: TranslationShape<TranslationSchema> = {
     daysRemainingSingular: "Noch {count} Tag",
     daysRemainingPlural: "Noch {count} Tage",
     trialEndedNotice: "Ihre 7-tägige Testphase ist abgelaufen und Ihr Konto wurde auf Basic umgestellt. Grundfunktionen bleiben kostenlos.",
-    ocrUsedLabel: "OCR genutzt",
+    ocrUsedLabel: "OCR-Scans",
     aiRequestsLabel: "KI-Anfragen",
     usageResetLabel: "Zurücksetzung",
     lifetimeOcrLabel: "OCR-Scans gesamt",

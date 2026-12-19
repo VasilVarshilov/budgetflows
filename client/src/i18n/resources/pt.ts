@@ -3276,7 +3276,7 @@ export const pt: TranslationShape<TranslationSchema> = {
     daysRemainingSingular: "{count} dia restante",
     daysRemainingPlural: "{count} dias restantes",
     trialEndedNotice: "O seu período experimental de 7 dias terminou e a conta passou para o plano Basic. As funcionalidades essenciais continuam gratuitas.",
-    ocrUsedLabel: "OCR utilizados",
+    ocrUsedLabel: "Digitalizações OCR",
     aiRequestsLabel: "Pedidos IA",
     usageResetLabel: "Reinício de utilização",
     lifetimeOcrLabel: "Total de leituras OCR",
