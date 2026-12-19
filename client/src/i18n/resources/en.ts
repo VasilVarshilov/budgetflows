@@ -2718,7 +2718,29 @@ export const en: TranslationShape<TranslationSchema> = {
     selectedTotalLabel: "Selected total",
     itemsTotalLabel: "Items sum",
     discountsPrefix: "Discounts:",
-    mismatchTitle: "Possible missing items on receipt.",
+    mismatchTitle: "There is a difference in totals",
+    mismatchDescription:
+      "The sum of items does not match the total on the receipt.",
+    mismatchItemsSumLabel: "Items sum",
+    mismatchReceiptTotalLabel: "Receipt total",
+    mismatchDiffLabel: "Absolute difference",
+    mismatchConfirmBtn: "Confirm difference",
+    mismatchConfirmedBtn: "Difference confirmed",
+    quotaDialogTitle: "No AI scans available",
+    quotaDialogDesc:
+      "You have used all available AI receipt scans. The next credit will be available on the indicated date. You can continue with standard OCR recognition without AI.",
+    quotaDialogDescWithDate:
+      "You have used all available AI receipt scans. The next credit will be available on {date}. You can continue with standard OCR recognition without AI.",
+    scanWithoutAiBtn: "Scan without AI",
+    localNoAiBadge: "OCR without AI",
+    localNoAiPreviewHint:
+      "Standard local OCR recognition without AI will be used. No AI or OCR credits will be consumed.",
+    localNoAiWarning:
+      "Recognition without AI may be less accurate. Please review items, quantities and totals before saving.",
+    localNoAiFailedErr:
+      "Local OCR recognition without AI could not read text from the receipt. Your image is preserved and no credits were used.",
+    localNoAiManualHint:
+      "You can enter or adjust the details manually below.",
     severeMismatchAiUnavailableTitle:
       "AI analysis unavailable. Receipt extraction is unreliable. Please verify items manually.",
     severeMismatchAiUnavailableLine1: "AI analysis unavailable.",

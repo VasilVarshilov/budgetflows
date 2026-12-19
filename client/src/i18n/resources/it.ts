@@ -2804,7 +2804,29 @@ export const it: TranslationShape<TranslationSchema> = {
     selectedTotalLabel: "Totale selezionato",
     itemsTotalLabel: "Somma articoli",
     discountsPrefix: "Sconti:",
-    mismatchTitle: "Possibili articoli mancanti sullo scontrino.",
+    mismatchTitle: "C'è una differenza negli importi",
+    mismatchDescription:
+      "La somma degli articoli non corrisponde al totale dello scontrino.",
+    mismatchItemsSumLabel: "Somma articoli",
+    mismatchReceiptTotalLabel: "Totale scontrino",
+    mismatchDiffLabel: "Differenza assoluta",
+    mismatchConfirmBtn: "Conferma differenza",
+    mismatchConfirmedBtn: "Differenza confermata",
+    quotaDialogTitle: "Nessuna scansione IA disponibile",
+    quotaDialogDesc:
+      "Hai utilizzato tutte le scansioni scontrini IA disponibili. Il prossimo credito sarà disponibile nella data indicata. Puoi continuare con il riconoscimento OCR standard senza IA.",
+    quotaDialogDescWithDate:
+      "Hai utilizzato tutte le scansioni scontrini IA disponibili. Il prossimo credito sarà disponibile il {date}. Puoi continuare con il riconoscimento OCR standard senza IA.",
+    scanWithoutAiBtn: "Scansiona senza IA",
+    localNoAiBadge: "OCR senza IA",
+    localNoAiPreviewHint:
+      "Verrà utilizzato il riconoscimento OCR locale standard senza IA. Non verranno consumati crediti IA o OCR.",
+    localNoAiWarning:
+      "Il riconoscimento senza IA potrebbe essere meno preciso. Controlla articoli, quantità e totali prima di salvare.",
+    localNoAiFailedErr:
+      "Il riconoscimento OCR locale senza IA non è riuscito a leggere il testo dello scontrino. L'immagine è conservata e non sono stati usati crediti.",
+    localNoAiManualHint:
+      "Puoi inserire o correggere i dati manualmente qui sotto.",
     severeMismatchAiUnavailableTitle:
       "Analisi IA non disponibile. Estrazione scontrino poco affidabile. Verifica manualmente gli articoli.",
     severeMismatchAiUnavailableLine1: "Analisi IA non disponibile.",

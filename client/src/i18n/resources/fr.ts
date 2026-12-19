@@ -2815,7 +2815,29 @@ export const fr: TranslationShape<TranslationSchema> = {
     selectedTotalLabel: "Total sélectionné",
     itemsTotalLabel: "Somme des articles",
     discountsPrefix: "Remises :",
-    mismatchTitle: "Articles manquants possibles sur le reçu.",
+    mismatchTitle: "Il y a un écart dans les montants",
+    mismatchDescription:
+      "La somme des articles ne correspond pas au total du reçu.",
+    mismatchItemsSumLabel: "Somme des articles",
+    mismatchReceiptTotalLabel: "Total du reçu",
+    mismatchDiffLabel: "Écart absolu",
+    mismatchConfirmBtn: "Confirmer l'écart",
+    mismatchConfirmedBtn: "Écart confirmé",
+    quotaDialogTitle: "Aucun scan IA disponible",
+    quotaDialogDesc:
+      "Vous avez utilisé tous les scans de reçus IA disponibles. Le prochain crédit sera disponible à la date indiquée. Vous pouvez continuer avec la reconnaissance OCR standard sans IA.",
+    quotaDialogDescWithDate:
+      "Vous avez utilisé tous les scans de reçus IA disponibles. Le prochain crédit sera disponible le {date}. Vous pouvez continuer avec la reconnaissance OCR standard sans IA.",
+    scanWithoutAiBtn: "Scanner sans IA",
+    localNoAiBadge: "OCR sans IA",
+    localNoAiPreviewHint:
+      "La reconnaissance OCR locale standard sans IA sera utilisée. Aucun crédit IA ni OCR ne sera consommé.",
+    localNoAiWarning:
+      "La reconnaissance sans IA peut être moins précise. Veuillez vérifier les articles, quantités et montants avant d'enregistrer.",
+    localNoAiFailedErr:
+      "La reconnaissance OCR locale sans IA n'a pas pu lire le texte du reçu. Votre image est conservée et aucun crédit n'a été utilisé.",
+    localNoAiManualHint:
+      "Vous pouvez saisir ou corriger les informations manuellement ci-dessous.",
     severeMismatchAiUnavailableTitle:
       "Analyse IA indisponible. L'extraction du reçu est peu fiable. Veuillez vérifier les articles manuellement.",
     severeMismatchAiUnavailableLine1: "Analyse IA indisponible.",

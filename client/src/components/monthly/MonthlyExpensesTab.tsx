@@ -876,6 +876,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
 
   // Receipt Scan & Shopping Checklist & Notification State & Delete Confirmation State
   const [isScanModalOpen, setIsScanModalOpen] = useState(false);
+  const [scanModalInitialEngine, setScanModalInitialEngine] = useState<"default" | "local">("default");
   const [ocrGateNotice, setOcrGateNotice] = useState<FeatureAccessCheckResult | null>(null);
   const [isOcrTrialDialogOpen, setIsOcrTrialDialogOpen] = useState(false);
   const [isChecklistModalOpen, setIsChecklistModalOpen] = useState(false);
@@ -893,6 +894,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
     }
     setOcrGateNotice(null);
     setIsOcrTrialDialogOpen(false);
+    setScanModalInitialEngine("default");
     setIsScanModalOpen(true);
   };
   const [importNotification, setImportNotification] = useState<{
@@ -4264,12 +4266,17 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
       {/* Scan Receipt Modal */}
       <ScanReceiptModal
         isOpen={isScanModalOpen}
-        onClose={() => setIsScanModalOpen(false)}
+        onClose={() => {
+          setIsScanModalOpen(false);
+          setScanModalInitialEngine("default");
+        }}
         categories={categories}
         currentMonth={currentMonth}
+        initialScanEngine={scanModalInitialEngine}
         onExpenseCreated={handleExpenseFromReceipt}
         onOpenSubscriptionUsage={() => {
           setIsScanModalOpen(false);
+          setScanModalInitialEngine("default");
           onOpenSubscriptionUsage?.();
         }}
       />
@@ -4279,6 +4286,7 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
         onClose={() => setIsOcrTrialDialogOpen(false)}
         onTrialStarted={() => {
           setIsOcrTrialDialogOpen(false);
+          setScanModalInitialEngine("default");
           setIsScanModalOpen(true);
         }}
         onOpenSubscriptionUsage={onOpenSubscriptionUsage}
@@ -4297,6 +4305,17 @@ export const MonthlyExpensesTab: React.FC<MonthlyExpensesTabProps> = ({
           >
             <FeatureGateNotice
               check={ocrGateNotice}
+              onScanWithoutAi={
+                ocrGateNotice.reason === "limit_reached" &&
+                ocrGateNotice.denialCode !== "global_daily_limit_reached" &&
+                ocrGateNotice.denialCode !== "global_monthly_limit_reached"
+                  ? () => {
+                      setOcrGateNotice(null);
+                      setScanModalInitialEngine("local");
+                      setIsScanModalOpen(true);
+                    }
+                  : undefined
+              }
               onOpenSubscriptionUsage={
                 onOpenSubscriptionUsage
                   ? () => {

@@ -69,7 +69,11 @@ import {
 } from "@/utils/expenseFormatter";
 import { loadBudgets, findMatchingBudgetCategoryId } from "@/utils/budgetStorage";
 import { useI18n, getIntlLocale } from "@/i18n";
-import { resolveOcrNextAvailabilityMessage } from "@/utils/ocrAvailabilityMessage";
+import {
+  resolveOcrNextAvailabilityMessage,
+  resolveAuthoritativeOcrAvailabilityDate,
+} from "@/utils/ocrAvailabilityMessage";
+import { FeatureAccessCheckResult } from "@/types/subscription";
 import { translateBudgetName, translateCategoryName } from "@/i18n/helpers";
 import {
   GEMINI_RECEIPT_MODELS,
@@ -126,6 +130,7 @@ interface ScanReceiptModalProps {
   currentMonth: string;
   onExpenseCreated: (expense: ExpenseItem) => void;
   initialMode?: "camera" | "upload";
+  initialScanEngine?: "default" | "local";
   onOpenSubscriptionUsage?: () => void;
 }
 
@@ -796,6 +801,7 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
   onClose,
   categories,
   onExpenseCreated,
+  initialScanEngine = "default",
 }) => {
   const { language, t } = useI18n();
   const {
@@ -856,6 +862,11 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
   const [detectedDiscount, setDetectedDiscount] = useState<number>(0);
   const [expectedItemsCount, setExpectedItemsCount] = useState<number | null>(null);
   const [confirmMismatchOverride, setConfirmMismatchOverride] = useState<boolean>(false);
+  const [scanEngineMode, setScanEngineMode] = useState<"default" | "local">(initialScanEngine);
+  const [localOnlyMode, setLocalOnlyMode] = useState<boolean>(false);
+  const [localNoAiError, setLocalNoAiError] = useState<string | null>(null);
+  const [quotaExhaustedDialog, setQuotaExhaustedDialog] =
+    useState<FeatureAccessCheckResult | null>(null);
   const [aiSourceBadge, setAiSourceBadge] = useState<string>(() => t("ocr.ocrAnalysisBadge"));
   const [aiUnavailable, setAiUnavailable] = useState<boolean>(false);
   const [aiFallbackMode, setAiFallbackMode] = useState<"quota_limit" | "temporary" | "general">("general");
@@ -982,6 +993,10 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
     setDetectedDiscount(0);
     setExpectedItemsCount(null);
     setConfirmMismatchOverride(false);
+    setScanEngineMode("default");
+    setLocalOnlyMode(false);
+    setLocalNoAiError(null);
+    setQuotaExhaustedDialog(null);
     setAiSourceBadge(t("ocr.ocrAnalysisBadge"));
     setAiUnavailable(false);
     setAiFallbackMode("general");
@@ -1010,6 +1025,16 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
     setScanStatusMessage(t("ocr.initScannerStatus"));
     setStep("upload");
   }, [abortActiveAiRequest, t]);
+
+  // Sync initial scan engine whenever modal opens
+  useEffect(() => {
+    if (isOpen) {
+      setScanEngineMode(initialScanEngine);
+      setLocalOnlyMode(initialScanEngine === "local");
+      setLocalNoAiError(null);
+      setQuotaExhaustedDialog(null);
+    }
+  }, [isOpen, initialScanEngine]);
 
   // Elapsed timer while scanning
   useEffect(() => {
@@ -1162,9 +1187,215 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
     }
   };
 
+  // Local-only OCR workflow (Tesseract bul+eng -> Deterministic BG Parser; ZERO Gemini/AI calls, ZERO credits consumed)
+  const runLocalOnlyScanWorkflow = async (prepared: PreparedReceiptImage) => {
+    const hasSupabase = supabaseAuthConfigured || isSupabaseConfigured();
+    if (hasSupabase && !supabaseSession?.access_token) {
+      try {
+        const client = await getSupabaseClientAsync();
+        const sessionRes = client ? await client.auth.getSession() : null;
+        if (!sessionRes?.data?.session?.access_token) {
+          setErrorMessage(t("ocr.authRequiredErr"));
+          setStep("preview");
+          return;
+        }
+      } catch {
+        setErrorMessage(t("ocr.authRequiredErr"));
+        setStep("preview");
+        return;
+      }
+    }
+
+    scanRunIdRef.current += 1;
+    const runId = scanRunIdRef.current;
+    abortActiveAiRequest();
+    clearAiStageTimers();
+
+    setScanEngineMode("local");
+    setLocalOnlyMode(true);
+    setLocalNoAiError(null);
+    setQuotaExhaustedDialog(null);
+    setErrorMessage(null);
+    setStep("scanning");
+    setAiUnavailable(false);
+    setAiFallbackMode("general");
+    setAiFallbackReason(null);
+    setAiFallbackDetail(null);
+    setAiSucceeded(false);
+    setAiProgress(null);
+    setProcessingWarning(null);
+    setDateEditedByUser(false);
+    setShowTipModal(false);
+    setTipInputAmount("");
+    setTipError(null);
+    setShowDiscountModal(false);
+    setDiscountInputAmount("");
+    setDiscountError(null);
+    setSplitBillEnabled(false);
+    locationEditedByUserRef.current = false;
+    setLocation(undefined);
+    setLocationCandidates([]);
+    preSplitSnapshotRef.current = null;
+    modifiedAfterSplitRef.current = false;
+    setAiSourceBadge(t("ocr.localNoAiBadge"));
+    setScanStatusMessage(t("ocr.preparingImageStatus"));
+
+    let ocrRawText = "";
+    let ocrFailed = false;
+    try {
+      const ocrResult = await runClientOcr(
+        prepared.ocrSource,
+        (percent, status) => {
+          if (scanRunIdRef.current === runId) {
+            setScanStatusMessage(t("ocr.ocrProgressStatus", { percent, status }));
+          }
+        },
+        45000
+      );
+      if (scanRunIdRef.current !== runId) return;
+      ocrRawText = ocrResult.text || "";
+      setOcrLanguageInfo({
+        requested: ocrResult.requestedLanguages,
+        used: ocrResult.languagesUsed,
+        fallbackOccurred: ocrResult.fallbackOccurred,
+        psmMode: ocrResult.psmMode,
+      });
+      if (
+        ocrResult.languagesUsed === "timeout" ||
+        ocrResult.languagesUsed === "error" ||
+        ocrRawText.trim().length === 0
+      ) {
+        ocrFailed = true;
+      }
+    } catch {
+      if (scanRunIdRef.current !== runId) return;
+      ocrFailed = true;
+    }
+    if (scanRunIdRef.current !== runId) return;
+
+    if (ocrFailed) {
+      setLocalNoAiError(t("ocr.localNoAiFailedErr"));
+      setRawText(ocrRawText);
+      setWarnings([]);
+      setReceiptItems([]);
+      setSelectedItemIndices(new Set());
+      setDetectedItemsCount(0);
+      setDetectedDiscount(0);
+      setExpectedItemsCount(null);
+      setConfirmMismatchOverride(false);
+      setAiSourceBadge(t("ocr.localNoAiBadge"));
+      setMerchantName((prev) => prev || t("ocr.receiptDefaultName"));
+      setDate((prev) => prev || new Date().toISOString().split("T")[0]);
+      setStep("review");
+      return;
+    }
+
+    const localParsed: ParsedReceiptData = parseReceiptTextLocally(ocrRawText);
+    const localCurrency =
+      localParsed.currency === "лв." || localParsed.currency === "BGN"
+        ? "€"
+        : localParsed.currency || "€";
+    setReceiptCurrency(localCurrency);
+
+    const ocrDateValue = localParsed.dateDetected ? localParsed.date : null;
+    setOcrDetectedDate(ocrDateValue);
+    setDateFallbackReason(
+      localParsed.dateDetected
+        ? null
+        : localParsed.dateFallbackReason || "Не е открита валидна дата в OCR текста."
+    );
+    setExpectedItemsCount(localParsed.expectedItemsCount ?? null);
+    setConfirmMismatchOverride(false);
+
+    const initialItems: ReceiptItemDetail[] = (localParsed.items || []).map((it) => ({
+      name: it.name,
+      price: it.finalPrice ?? it.price,
+      quantity: it.quantity && it.quantity >= 1 ? it.quantity : 1,
+      ...(it.discount && it.discount > 0 && it.originalPrice !== undefined
+        ? {
+            originalPrice: it.originalPrice,
+            discount: it.discount,
+            finalPrice: it.finalPrice ?? it.price,
+            ...(it.discountLabel ? { discountLabel: it.discountLabel } : {}),
+          }
+        : {}),
+    }));
+    const resolvedOcrMerchant =
+      localParsed.merchantName === "Касова бележка"
+        ? t("ocr.receiptDefaultName")
+        : localParsed.merchantName;
+    setMerchantName(resolvedOcrMerchant);
+
+    const ocrRawCandidates =
+      localParsed.locationCandidates && localParsed.locationCandidates.length > 0
+        ? localParsed.locationCandidates.map((c) => ({
+            ...(c.placeName ? { placeName: c.placeName } : {}),
+            address: c.address,
+            isCompanyHq: c.isCompanyHq,
+          }))
+        : localParsed.detectedAddress
+        ? [
+            {
+              ...(localParsed.detectedPlaceName
+                ? { placeName: localParsed.detectedPlaceName }
+                : {}),
+              address: localParsed.detectedAddress,
+              isCompanyHq: localParsed.addressTier === 0,
+            },
+          ]
+        : [];
+
+    const ocrSelection = buildReceiptLocationSelection({
+      candidates: ocrRawCandidates,
+      merchantName: resolveMerchantForLocationName(localParsed.merchantName),
+      isHqAddress: (addr) => isReceiptHqAddressCandidate(addr, ocrRawText),
+    });
+
+    setLocationCandidates(ocrSelection.orderedCandidates);
+    setLocation(ocrSelection.selectedLocation);
+    setAmount(localParsed.totalAmount > 0 ? localParsed.totalAmount.toFixed(2) : "");
+    setDate(localParsed.date);
+    setNotes(localParsed.notesFormatted);
+    setReceiptItems(initialItems);
+    setSelectedItemIndices(new Set(initialItems.map((_, idx) => idx)));
+    setRawText(ocrRawText);
+    setConfidence(localParsed.confidence);
+    setWarnings(localParsed.warnings);
+
+    setDetectedMerchant(localParsed.merchantName);
+    setDetectedDate(localParsed.date);
+    setDetectedTotal(localParsed.totalAmount);
+    setDetectedDiscount(localParsed.discountTotal || 0);
+    setDetectedItemsCount(initialItems.length);
+    setAiSourceBadge(t("ocr.localNoAiBadge"));
+
+    const baseCat = matchCategory(
+      {
+        merchantName: localParsed.merchantName,
+        rawText: ocrRawText,
+      },
+      categories
+    );
+    setSelectedCategory(baseCat);
+    const matchingBudgetId = findMatchingBudgetCategoryId(
+      baseCat.id,
+      baseCat.name,
+      budgetCategories
+    );
+    if (matchingBudgetId) {
+      setSelectedBudgetCategoryId(matchingBudgetId);
+    }
+
+    setStep("review");
+  };
+
   const handleProceedFromPreview = () => {
     if (!imageMeta?.prepared) {
       setStep("review");
+      return;
+    }
+    if (scanEngineMode === "local") {
+      runLocalOnlyScanWorkflow(imageMeta.prepared);
       return;
     }
     runScanWorkflow(imageMeta.prepared);
@@ -1220,6 +1451,16 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
 
     const ocrAccess = checkOcrAccess();
     if (!ocrAccess.allowed) {
+      const isUserQuotaExhausted =
+        ocrAccess.reason === "limit_reached" &&
+        ocrAccess.denialCode !== "global_daily_limit_reached" &&
+        ocrAccess.denialCode !== "global_monthly_limit_reached";
+      if (isUserQuotaExhausted) {
+        setErrorMessage(null);
+        setQuotaExhaustedDialog(ocrAccess);
+        setStep("preview");
+        return;
+      }
       let friendlyDeniedMsg = ocrAccess.messageKey
         ? t(ocrAccess.messageKey)
         : t("ocr.monthlyLimitReachedErr");
@@ -3625,8 +3866,12 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   {t("ocr.modalTitle")}
                 </h3>
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold tracking-wide uppercase px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
-                  <Sparkles className="w-2.5 h-2.5" />
-                  {t("ocr.engineBadge")}
+                  {scanEngineMode === "local" ? (
+                    <FileText className="w-2.5 h-2.5" />
+                  ) : (
+                    <Sparkles className="w-2.5 h-2.5" />
+                  )}
+                  {scanEngineMode === "local" ? t("ocr.localNoAiBadge") : t("ocr.engineBadge")}
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -3682,6 +3927,13 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
             <div className="p-3.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 rounded-xl flex items-center gap-2.5 text-red-700 dark:text-red-300 text-xs sm:text-sm">
               <AlertTriangle className="w-4 h-4 shrink-0 text-red-500" />
               <span>{errorMessage}</span>
+            </div>
+          )}
+
+          {scanEngineMode === "local" && (step === "upload" || step === "preview") && (
+            <div className="p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 rounded-xl flex items-start gap-2.5 text-amber-900 dark:text-amber-200 text-xs sm:text-sm">
+              <Info className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+              <span>{t("ocr.localNoAiPreviewHint")}</span>
             </div>
           )}
 
@@ -3883,6 +4135,36 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
           {/* STEP 3: REVIEW & EDIT */}
           {step === "review" && (
             <div className="space-y-4">
+              {localOnlyMode && (
+                <div
+                  role="note"
+                  className="p-3.5 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700/80 rounded-2xl flex items-start gap-2.5 text-amber-900 dark:text-amber-200 text-xs sm:text-sm"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-bold">{t("ocr.localNoAiBadge")}</span>
+                    </div>
+                    <p className="text-xs leading-relaxed">
+                      {t("ocr.localNoAiWarning")}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {localNoAiError && (
+                <div
+                  role="alert"
+                  className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 rounded-2xl flex items-start gap-2.5 text-rose-900 dark:text-rose-200 text-xs sm:text-sm"
+                >
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="font-bold">{localNoAiError}</p>
+                    <p className="text-xs opacity-90">{t("ocr.localNoAiManualHint")}</p>
+                  </div>
+                </div>
+              )}
+
               {/* Status / Warnings Banner */}
               {hasAllKeyFields && dataWarnings.length === 0 ? (
                 <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/80 rounded-2xl flex items-center justify-between flex-wrap gap-2 text-emerald-800 dark:text-emerald-200 text-xs sm:text-sm">
@@ -4191,7 +4473,10 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                         step="0.01"
                         placeholder="0.00"
                         value={amount}
-                        onChange={(e) => setAmount(e.target.value)}
+                        onChange={(e) => {
+                          setAmount(e.target.value);
+                          setConfirmMismatchOverride(false);
+                        }}
                         className="w-full pr-4 pl-9 py-2 text-2xl sm:text-3xl font-black text-slate-900 dark:text-white bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:bg-white dark:focus:bg-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none transition-all placeholder:text-slate-400 dark:placeholder:text-slate-400"
                         required
                         autoFocus
@@ -4661,6 +4946,74 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                   {t("common.add")}
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* OCR Quota Exhausted Dialog */}
+      {quotaExhaustedDialog && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-900/65 dark:bg-black/80 backdrop-blur-xs modal-backdrop-safe animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ocr-quota-exhausted-title"
+          onClick={() => setQuotaExhaustedDialog(null)}
+        >
+          <div
+            className="bg-white dark:bg-[#16181d] w-full max-w-md rounded-3xl shadow-2xl border border-slate-200/90 dark:border-slate-800/90 modal-panel-safe p-6 sm:p-8 text-center space-y-5 animate-in zoom-in-95 duration-150"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center border bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70 text-amber-600 dark:text-amber-400">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+            <div className="space-y-2 max-w-sm mx-auto">
+              <h3
+                id="ocr-quota-exhausted-title"
+                className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight"
+              >
+                {t("ocr.quotaDialogTitle")}
+              </h3>
+              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                {(() => {
+                  const authoritativeDate = resolveAuthoritativeOcrAvailabilityDate({
+                    nextCreditAt: quotaExhaustedDialog.nextCreditAt,
+                    monthlyResetAt: quotaExhaustedDialog.monthlyResetAt,
+                    usedCredits:
+                      quotaExhaustedDialog.usedCredits ?? quotaExhaustedDialog.used,
+                    monthlyMaxCredits: quotaExhaustedDialog.monthlyMaxCredits,
+                    locale: getIntlLocale(language),
+                  });
+                  return authoritativeDate
+                    ? t("ocr.quotaDialogDescWithDate", { date: authoritativeDate })
+                    : t("ocr.quotaDialogDesc");
+                })()}
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const prepared = imageMeta?.prepared;
+                  setQuotaExhaustedDialog(null);
+                  setScanEngineMode("local");
+                  if (prepared) {
+                    void runLocalOnlyScanWorkflow(prepared);
+                  } else {
+                    setStep("review");
+                  }
+                }}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
+              >
+                <span>{t("ocr.scanWithoutAiBtn")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuotaExhaustedDialog(null)}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
+              >
+                {t("common.close")}
+              </button>
             </div>
           </div>
         </div>

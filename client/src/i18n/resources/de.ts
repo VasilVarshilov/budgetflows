@@ -2810,7 +2810,29 @@ export const de: TranslationShape<TranslationSchema> = {
     selectedTotalLabel: "Ausgewählte Summe",
     itemsTotalLabel: "Artikelsumme",
     discountsPrefix: "Rabatte:",
-    mismatchTitle: "Möglicherweise fehlende Artikel auf dem Beleg.",
+    mismatchTitle: "Es gibt eine Differenz bei den Summen",
+    mismatchDescription:
+      "Die Summe der Artikel stimmt nicht mit dem Gesamtbetrag des Belegs überein.",
+    mismatchItemsSumLabel: "Artikelsumme",
+    mismatchReceiptTotalLabel: "Belegbetrag",
+    mismatchDiffLabel: "Absolute Differenz",
+    mismatchConfirmBtn: "Differenz bestätigen",
+    mismatchConfirmedBtn: "Differenz bestätigt",
+    quotaDialogTitle: "Keine KI-Scans verfügbar",
+    quotaDialogDesc:
+      "Sie haben alle verfügbaren KI-Belegscans verbraucht. Das nächste Guthaben ist am angegebenen Datum verfügbar. Sie können mit der Standard-OCR-Erkennung ohne KI fortfahren.",
+    quotaDialogDescWithDate:
+      "Sie haben alle verfügbaren KI-Belegscans verbraucht. Das nächste Guthaben ist am {date} verfügbar. Sie können mit der Standard-OCR-Erkennung ohne KI fortfahren.",
+    scanWithoutAiBtn: "Ohne KI scannen",
+    localNoAiBadge: "OCR ohne KI",
+    localNoAiPreviewHint:
+      "Es wird die lokale Standard-OCR-Erkennung ohne KI verwendet. Es werden keine KI- oder OCR-Credits verbraucht.",
+    localNoAiWarning:
+      "Die Erkennung ohne KI kann ungenauer sein. Bitte prüfen Sie Artikel, Mengen und Summen vor dem Speichern.",
+    localNoAiFailedErr:
+      "Die lokale OCR-Erkennung ohne KI konnte keinen Text vom Beleg lesen. Ihr Bild bleibt erhalten und es wurden keine Credits verbraucht.",
+    localNoAiManualHint:
+      "Sie können die Daten unten manuell eingeben oder anpassen.",
     severeMismatchAiUnavailableTitle:
       "KI-Analyse nicht verfügbar. Die Beleganalyse ist unsicher. Bitte Positionen manuell prüfen.",
     severeMismatchAiUnavailableLine1: "KI-Analyse nicht verfügbar.",

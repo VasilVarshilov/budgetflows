@@ -2779,7 +2779,29 @@ export const es: TranslationShape<TranslationSchema> = {
     selectedTotalLabel: "Total seleccionado",
     itemsTotalLabel: "Suma de artículos",
     discountsPrefix: "Descuentos:",
-    mismatchTitle: "Posibles artículos faltantes en el recibo.",
+    mismatchTitle: "Hay una diferencia en los importes",
+    mismatchDescription:
+      "La suma de los artículos no coincide con el total del recibo.",
+    mismatchItemsSumLabel: "Suma de artículos",
+    mismatchReceiptTotalLabel: "Total del recibo",
+    mismatchDiffLabel: "Diferencia absoluta",
+    mismatchConfirmBtn: "Confirmar diferencia",
+    mismatchConfirmedBtn: "Diferencia confirmada",
+    quotaDialogTitle: "No hay escaneos con IA disponibles",
+    quotaDialogDesc:
+      "Has usado todos los escaneos de recibos con IA disponibles. El próximo crédito estará disponible en la fecha indicada. Puedes continuar con reconocimiento OCR estándar sin IA.",
+    quotaDialogDescWithDate:
+      "Has usado todos los escaneos de recibos con IA disponibles. El próximo crédito estará disponible el {date}. Puedes continuar con reconocimiento OCR estándar sin IA.",
+    scanWithoutAiBtn: "Escanear sin IA",
+    localNoAiBadge: "OCR sin IA",
+    localNoAiPreviewHint:
+      "Se usará reconocimiento OCR local estándar sin IA. No se consumen créditos de IA ni OCR.",
+    localNoAiWarning:
+      "El reconocimiento sin IA puede ser menos preciso. Revisa los artículos, cantidades e importes antes de guardar.",
+    localNoAiFailedErr:
+      "El reconocimiento OCR local sin IA no pudo leer texto del recibo. Tu imagen se conserva y no se usaron créditos.",
+    localNoAiManualHint:
+      "Puedes introducir o ajustar los datos manualmente abajo.",
     severeMismatchAiUnavailableTitle:
       "Análisis IA no disponible. La extracción del recibo no es fiable. Verifica los artículos manualmente.",
     severeMismatchAiUnavailableLine1: "Análisis IA no disponible.",

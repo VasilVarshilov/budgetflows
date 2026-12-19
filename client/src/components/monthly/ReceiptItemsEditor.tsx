@@ -1088,51 +1088,123 @@ export const ReceiptItemsEditor: React.FC<ReceiptItemsEditorProps> = ({
       )}
 
       {isScanReview && hasFullReceiptMismatch && (
-        <div className="p-3.5 bg-rose-50 dark:bg-rose-950/50 border-2 border-rose-300 dark:border-rose-700 rounded-xl text-xs text-rose-900 dark:text-rose-200 space-y-2">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
-            <div className="space-y-1">
+        <div
+          role="alert"
+          className={`p-3.5 sm:p-4 border-2 rounded-2xl text-xs space-y-3 transition-colors ${
+            confirmMismatchOverride
+              ? "bg-emerald-50/70 dark:bg-emerald-950/35 border-emerald-400 dark:border-emerald-700 text-emerald-950 dark:text-emerald-100"
+              : "bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-900 dark:text-rose-200"
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {confirmMismatchOverride ? (
+              <Check className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400 mt-0.5" strokeWidth={2.5} />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+            )}
+            <div className="space-y-1 min-w-0 flex-1">
               {hasSevereMismatch ? (
-                <div className="font-bold space-y-0.5">
+                <div className="font-bold text-xs sm:text-sm space-y-0.5">
+                  <span className="block">{t("ocr.mismatchTitle")}</span>
                   {aiUnavailable && !aiSucceeded && (
-                    <span className="block">
+                    <span className="block text-xs font-semibold opacity-90">
                       {t("ocr.severeMismatchAiUnavailableLine1")}
                     </span>
                   )}
-                  <span className="block">{t("ocr.severeMismatchLine2")}</span>
-                  <span className="block">{t("ocr.severeMismatchLine3")}</span>
+                  <span className="block text-xs font-semibold opacity-90">
+                    {t("ocr.severeMismatchLine2")}
+                  </span>
+                  <span className="block text-xs font-semibold opacity-90">
+                    {t("ocr.severeMismatchLine3")}
+                  </span>
                 </div>
               ) : (
-                <span className="font-bold block">{t("ocr.mismatchTitle")}</span>
+                <span className="font-bold text-xs sm:text-sm block">
+                  {t("ocr.mismatchTitle")}
+                </span>
               )}
-              <p className="text-[11px] leading-relaxed">
-                {t("ocr.mismatchDetails", {
-                  receiptTotal: fmtPrice(receiptTotalDisplay),
-                  itemsTotal: fmtPrice(itemsFullSum),
-                  diff: fmtPrice(mismatchDifference),
-                  pct: mismatchPercent.toFixed(1),
-                })}
-                {expectedItemsCount
-                  ? t("ocr.mismatchItemsCount", {
-                      detected: items.length,
-                      expected: expectedItemsCount,
-                    })
-                  : ""}
+              <p className="text-xs leading-relaxed opacity-95">
+                {t("ocr.mismatchDescription")}
               </p>
             </div>
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div
+              className={`rounded-xl px-3 py-2 border ${
+                confirmMismatchOverride
+                  ? "bg-white/80 dark:bg-slate-900/50 border-emerald-200 dark:border-emerald-800/70"
+                  : "bg-white/80 dark:bg-slate-900/50 border-rose-200 dark:border-rose-800/70"
+              }`}
+            >
+              <span className="block text-[10px] font-semibold uppercase tracking-wide opacity-75">
+                {t("ocr.mismatchItemsSumLabel")}
+              </span>
+              <span className="block text-xs sm:text-sm font-extrabold tabular-nums mt-0.5">
+                {fmtPrice(itemsFullSum)}
+              </span>
+            </div>
+            <div
+              className={`rounded-xl px-3 py-2 border ${
+                confirmMismatchOverride
+                  ? "bg-white/80 dark:bg-slate-900/50 border-emerald-200 dark:border-emerald-800/70"
+                  : "bg-white/80 dark:bg-slate-900/50 border-rose-200 dark:border-rose-800/70"
+              }`}
+            >
+              <span className="block text-[10px] font-semibold uppercase tracking-wide opacity-75">
+                {t("ocr.mismatchReceiptTotalLabel")}
+              </span>
+              <span className="block text-xs sm:text-sm font-extrabold tabular-nums mt-0.5">
+                {fmtPrice(receiptTotalDisplay)}
+              </span>
+            </div>
+            <div
+              className={`rounded-xl px-3 py-2 border ${
+                confirmMismatchOverride
+                  ? "bg-white/80 dark:bg-slate-900/50 border-emerald-200 dark:border-emerald-800/70"
+                  : "bg-white/80 dark:bg-slate-900/50 border-rose-200 dark:border-rose-800/70"
+              }`}
+            >
+              <span className="block text-[10px] font-semibold uppercase tracking-wide opacity-75">
+                {t("ocr.mismatchDiffLabel")}
+              </span>
+              <span className="block text-xs sm:text-sm font-extrabold tabular-nums mt-0.5">
+                {fmtPrice(mismatchDifference)} ({mismatchPercent.toFixed(1)}%)
+              </span>
+            </div>
+          </div>
+
+          {expectedItemsCount ? (
+            <p className="text-[11px] font-semibold opacity-90 tabular-nums">
+              {t("ocr.mismatchItemsCount", {
+                detected: items.length,
+                expected: expectedItemsCount,
+              }).replace(/^\s*\|\s*/, "")}
+            </p>
+          ) : null}
+
           {onConfirmMismatchOverrideChange && (
-            <label className="flex items-center gap-2 pt-1.5 border-t border-rose-200 dark:border-rose-800/60 cursor-pointer select-none font-semibold text-[11px]">
-              <input
-                type="checkbox"
-                checked={confirmMismatchOverride}
-                onChange={(e) =>
-                  onConfirmMismatchOverrideChange(e.target.checked)
-                }
-                className="w-4 h-4 rounded border-rose-400 text-rose-600 focus:ring-rose-500 cursor-pointer"
-              />
-              <span>{t("ocr.mismatchConfirmLabel")}</span>
-            </label>
+            <button
+              type="button"
+              aria-pressed={confirmMismatchOverride}
+              onClick={() =>
+                onConfirmMismatchOverrideChange(!confirmMismatchOverride)
+              }
+              className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-[0.99] shadow-xs ${
+                confirmMismatchOverride
+                  ? "bg-emerald-600 hover:bg-emerald-700 text-white"
+                  : "bg-rose-600 hover:bg-rose-700 text-white"
+              }`}
+            >
+              {confirmMismatchOverride && (
+                <Check className="w-4 h-4 shrink-0" strokeWidth={2.5} />
+              )}
+              <span>
+                {confirmMismatchOverride
+                  ? t("ocr.mismatchConfirmedBtn")
+                  : t("ocr.mismatchConfirmBtn")}
+              </span>
+            </button>
           )}
         </div>
       )}

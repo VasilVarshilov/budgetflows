@@ -2719,7 +2719,29 @@ export const bg = {
     selectedTotalLabel: "Избрана сума",
     itemsTotalLabel: "Сума артикули",
     discountsPrefix: "Отстъпки:",
-    mismatchTitle: "Възможни липсващи артикули в бележката.",
+    mismatchTitle: "Има разлика в сумите",
+    mismatchDescription:
+      "Сумата на артикулите не съвпада с общата сума на касовата бележка.",
+    mismatchItemsSumLabel: "Сума на артикулите",
+    mismatchReceiptTotalLabel: "Обща сума на бележката",
+    mismatchDiffLabel: "Абсолютна разлика",
+    mismatchConfirmBtn: "Потвърждавам разликата",
+    mismatchConfirmedBtn: "Разликата е потвърдена",
+    quotaDialogTitle: "Нямате налични AI сканирания",
+    quotaDialogDesc:
+      "Използвахте всички налични AI сканирания на касови бележки. Следващият кредит ще бъде наличен на посочената дата. Можете да продължите със стандартно OCR разпознаване без AI.",
+    quotaDialogDescWithDate:
+      "Използвахте всички налични AI сканирания на касови бележки. Следващият кредит ще бъде наличен на {date}. Можете да продължите със стандартно OCR разпознаване без AI.",
+    scanWithoutAiBtn: "Сканирай без AI",
+    localNoAiBadge: "OCR без AI",
+    localNoAiPreviewHint:
+      "Ще се използва стандартно локално OCR разпознаване без AI. Не се изразходват AI или OCR кредити.",
+    localNoAiWarning:
+      "Разпознаването без AI може да е по-неточно. Проверете артикулите, количествата и сумите преди запис.",
+    localNoAiFailedErr:
+      "Локалното OCR разпознаване без AI не успя да прочете текста от бележката. Снимката е запазена и не са изразходвани кредити.",
+    localNoAiManualHint:
+      "Можете да въведете или коригирате данните ръчно по-долу.",
     severeMismatchAiUnavailableTitle:
       "AI анализът е недостъпен. Извличането на бележката е ненадеждно. Моля, проверете артикулите ръчно.",
     severeMismatchAiUnavailableLine1: "AI анализът е недостъпен.",

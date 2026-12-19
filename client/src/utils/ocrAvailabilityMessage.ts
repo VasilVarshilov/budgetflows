@@ -20,20 +20,15 @@ function toUtcDayStartMs(d: Date): number {
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
 }
 
-/**
- * Resolves the exhausted-credits message strictly from authoritative server timestamps:
- * - If the next credit becomes available tomorrow (UTC), displays the localized "tomorrow" copy.
- * - If the monthly period ended or the server reports a different availability date, formats and displays that exact date.
- */
-export function resolveOcrNextAvailabilityMessage({
+function resolveAuthoritativeTimestamp({
   nextCreditAt,
   monthlyResetAt,
   usedCredits,
   monthlyMaxCredits,
-  locale,
-  t,
-  now = new Date(),
-}: OcrNextAvailabilityInput): string {
+}: Pick<
+  OcrNextAvailabilityInput,
+  "nextCreditAt" | "monthlyResetAt" | "usedCredits" | "monthlyMaxCredits"
+>): Date | null {
   const nextDate = parseIsoDate(nextCreditAt);
   const resetDate = parseIsoDate(monthlyResetAt);
 
@@ -53,6 +48,57 @@ export function resolveOcrNextAvailabilityMessage({
   } else if (!authoritativeDate && resetDate) {
     authoritativeDate = resetDate;
   }
+
+  return authoritativeDate;
+}
+
+/**
+ * Formats the authoritative next-credit availability date from Supabase/server timestamps
+ * in UTC using the active locale. Never guesses or hardcodes tomorrow when missing.
+ */
+export function resolveAuthoritativeOcrAvailabilityDate({
+  nextCreditAt,
+  monthlyResetAt,
+  usedCredits,
+  monthlyMaxCredits,
+  locale,
+}: Omit<OcrNextAvailabilityInput, "t" | "now">): string | null {
+  const authoritativeDate = resolveAuthoritativeTimestamp({
+    nextCreditAt,
+    monthlyResetAt,
+    usedCredits,
+    monthlyMaxCredits,
+  });
+  if (!authoritativeDate) return null;
+
+  return new Intl.DateTimeFormat(locale, {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(authoritativeDate);
+}
+
+/**
+ * Resolves the exhausted-credits message strictly from authoritative server timestamps:
+ * - If the next credit becomes available tomorrow (UTC), displays the localized "tomorrow" copy.
+ * - If the monthly period ended or the server reports a different availability date, formats and displays that exact date.
+ */
+export function resolveOcrNextAvailabilityMessage({
+  nextCreditAt,
+  monthlyResetAt,
+  usedCredits,
+  monthlyMaxCredits,
+  locale,
+  t,
+  now = new Date(),
+}: OcrNextAvailabilityInput): string {
+  const authoritativeDate = resolveAuthoritativeTimestamp({
+    nextCreditAt,
+    monthlyResetAt,
+    usedCredits,
+    monthlyMaxCredits,
+  });
 
   if (!authoritativeDate) {
     return t("ocr.noCreditsRemainingErr");

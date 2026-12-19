@@ -7,6 +7,7 @@ import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
 import {
   resolveOcrNextAvailabilityMessage,
   resolveAiNextAvailabilityMessage,
+  resolveAuthoritativeOcrAvailabilityDate,
 } from "@/utils/ocrAvailabilityMessage";
 
 interface FeatureGateNoticeProps {
@@ -14,6 +15,7 @@ interface FeatureGateNoticeProps {
   onOpenSubscriptionUsage?: () => void;
   onDismiss?: () => void;
   onTrialStarted?: () => void;
+  onScanWithoutAi?: () => void;
   compact?: boolean;
   className?: string;
 }
@@ -23,6 +25,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
   onOpenSubscriptionUsage,
   onDismiss,
   onTrialStarted,
+  onScanWithoutAi,
   compact = false,
   className = "",
 }) => {
@@ -333,6 +336,77 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
               type="button"
               onClick={onDismiss}
               className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/80 dark:bg-slate-800 hover:bg-white dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              {t("common.close")}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const showLocalOcrFallback = Boolean(onScanWithoutAi && !isAiContext && isNoCreditsDenied);
+  const authoritativeOcrDate = showLocalOcrFallback
+    ? resolveAuthoritativeOcrAvailabilityDate({
+        nextCreditAt: check.nextCreditAt,
+        monthlyResetAt: check.monthlyResetAt,
+        usedCredits: check.usedCredits ?? check.used,
+        monthlyMaxCredits: check.monthlyMaxCredits,
+        locale,
+      })
+    : null;
+
+  if (showLocalOcrFallback && !compact) {
+    return (
+      <div
+        role="region"
+        aria-label={t("ocr.quotaDialogTitle")}
+        className={`rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-6 sm:p-8 text-center shadow-xs space-y-5 ${className}`}
+      >
+        <div className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center border bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70 text-amber-600 dark:text-amber-400">
+          <AlertCircle className="w-6 h-6" />
+        </div>
+
+        <div className="space-y-2 max-w-md mx-auto">
+          {Number.isFinite(check.limit) && check.limit > 0 && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+              <span>
+                {availableLabel}: {check.availableCredits ?? 0}
+              </span>
+            </span>
+          )}
+          <h3 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+            {t("ocr.quotaDialogTitle")}
+          </h3>
+          {typeof check.earnedCredits === "number" && check.earnedCredits > 0 && (
+            <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+              {t("subscription.scansUsedThisMonthSummary", {
+                used: check.usedCredits ?? check.used,
+                earned: check.earnedCredits,
+                max: check.monthlyMaxCredits ?? check.daysInMonth ?? check.earnedCredits,
+              })}
+            </p>
+          )}
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            {authoritativeOcrDate
+              ? t("ocr.quotaDialogDescWithDate", { date: authoritativeOcrDate })
+              : t("ocr.quotaDialogDesc")}
+          </p>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={onScanWithoutAi}
+            className="min-h-[44px] px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
+          >
+            <span>{t("ocr.scanWithoutAiBtn")}</span>
+          </button>
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold inline-flex items-center justify-center transition-colors cursor-pointer"
             >
               {t("common.close")}
             </button>
