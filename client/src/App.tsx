@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   Zap,
   Calendar,
@@ -554,26 +555,84 @@ const AppContent: React.FC = () => {
   }, [supabaseUser]);
 
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [userMenuCoords, setUserMenuCoords] = useState<{
+    top: number;
+    left?: number;
+    right?: number;
+    width?: number;
+  } | null>(null);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isLoggingOutMenu, setIsLoggingOutMenu] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const userMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const userMenuPanelRef = useRef<HTMLDivElement>(null);
+
+  const updateUserMenuPosition = useCallback(() => {
+    if (typeof window === "undefined" || !userMenuButtonRef.current) return;
+    const rect = userMenuButtonRef.current.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+    const viewportMargin = 12;
+    const top = Math.max(8, Math.round(rect.bottom + 8));
+
+    if (viewportWidth < 640) {
+      setUserMenuCoords({
+        top,
+        left: viewportMargin,
+        right: viewportMargin,
+      });
+      return;
+    }
+
+    const preferredWidth = Math.min(256, Math.max(200, viewportWidth - viewportMargin * 2));
+    const desiredRight = Math.round(viewportWidth - rect.right);
+    const maxRight = Math.max(viewportMargin, viewportWidth - preferredWidth - viewportMargin);
+    const right = Math.min(Math.max(viewportMargin, desiredRight), maxRight);
+
+    setUserMenuCoords({
+      top,
+      right,
+      width: preferredWidth,
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!userMenuOpen) return;
+    updateUserMenuPosition();
+    window.addEventListener("resize", updateUserMenuPosition);
+    window.addEventListener("scroll", updateUserMenuPosition, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener("resize", updateUserMenuPosition);
+      window.removeEventListener("scroll", updateUserMenuPosition, { capture: true });
+    };
+  }, [userMenuOpen, updateUserMenuPosition]);
 
   useEffect(() => {
     if (!userMenuOpen) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+    const handleOutside = (e: PointerEvent) => {
+      const target = e.target;
+      const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+      const insideTrigger =
+        userMenuRef.current !== null &&
+        (path.includes(userMenuRef.current) ||
+          (target instanceof Node && userMenuRef.current.contains(target)));
+      const insidePanel =
+        userMenuPanelRef.current !== null &&
+        (path.includes(userMenuPanelRef.current) ||
+          (target instanceof Node && userMenuPanelRef.current.contains(target)));
+      if (!insideTrigger && !insidePanel) {
         setUserMenuOpen(false);
       }
     };
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setUserMenuOpen(false);
+        userMenuButtonRef.current?.focus();
       }
     };
-    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("pointerdown", handleOutside);
     document.addEventListener("keydown", handleEscape);
     return () => {
-      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("pointerdown", handleOutside);
       document.removeEventListener("keydown", handleEscape);
     };
   }, [userMenuOpen]);
@@ -1915,7 +1974,7 @@ const AppContent: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
-      <header className="bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-50 shadow-xs backdrop-blur-md transition-colors overflow-x-clip">
+      <header className="bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-50 shadow-xs backdrop-blur-md transition-colors">
         <div className="max-w-7xl mx-auto header-safe-x">
           {/* Row 1: Brand Logo, Active Month & Controls */}
           <div className="flex justify-between items-center h-14 sm:h-15 gap-1.5 sm:gap-2 border-b border-slate-100 dark:border-slate-800/80">
@@ -1938,8 +1997,14 @@ const AppContent: React.FC = () => {
               {/* Compact Account Icon Entry Point (Avatar or Initial) */}
               <div ref={userMenuRef} className="relative shrink-0">
                 <button
+                  ref={userMenuButtonRef}
                   type="button"
-                  onClick={() => setUserMenuOpen((prev) => !prev)}
+                  onClick={() => {
+                    if (!userMenuOpen) {
+                      updateUserMenuPosition();
+                    }
+                    setUserMenuOpen((prev) => !prev);
+                  }}
                   aria-haspopup="menu"
                   aria-expanded={userMenuOpen}
                   aria-label={t("auth.accountIconAria")}
@@ -1968,12 +2033,35 @@ const AppContent: React.FC = () => {
                   )}
                 </button>
 
-                {userMenuOpen && (
-                  <div
-                    role="menu"
-                    aria-label={t("auth.accountIconAria")}
-                    className="fixed left-3 right-3 top-[58px] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-64 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl py-2 z-[70] animate-in fade-in zoom-in-95 duration-150"
-                  >
+                {userMenuOpen &&
+                  typeof document !== "undefined" &&
+                  createPortal(
+                    <div
+                      ref={userMenuPanelRef}
+                      role="menu"
+                      aria-label={t("auth.accountIconAria")}
+                      style={
+                        userMenuCoords
+                          ? {
+                              top: `${userMenuCoords.top}px`,
+                              left:
+                                userMenuCoords.left !== undefined
+                                  ? `${userMenuCoords.left}px`
+                                  : undefined,
+                              right:
+                                userMenuCoords.right !== undefined
+                                  ? `${userMenuCoords.right}px`
+                                  : undefined,
+                              width:
+                                userMenuCoords.width !== undefined
+                                  ? `${userMenuCoords.width}px`
+                                  : undefined,
+                              maxHeight: `calc(100dvh - ${userMenuCoords.top + 12}px)`,
+                            }
+                          : { visibility: "hidden" }
+                      }
+                      className="fixed rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-xl py-2 z-[70] overflow-y-auto overscroll-contain max-w-[calc(100vw-24px)]"
+                    >
                     {/* Account Identity Summary */}
                     <div className="px-4 py-2.5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3">
                       {displayUser?.photoURL ? (
@@ -2076,8 +2164,9 @@ const AppContent: React.FC = () => {
                         <span>{t("auth.logoutBtn")}</span>
                       </button>
                     </div>
-                  </div>
-                )}
+                    </div>,
+                    document.body
+                  )}
               </div>
 
               {/* Compact Supabase Cloud Storage & Multi-Device Sync Indicator */}
@@ -2153,7 +2242,7 @@ const AppContent: React.FC = () => {
           </div>
 
           {/* Row 2: Desktop Navigation (Hidden on mobile < md, visible on desktop >= md) */}
-          <div className="py-2 hidden md:block max-w-full">
+          <div className="py-2 hidden md:block max-w-full overflow-x-clip">
             <nav
               ref={desktopNavRef}
               aria-label={t("nav.desktopNavAria")}
