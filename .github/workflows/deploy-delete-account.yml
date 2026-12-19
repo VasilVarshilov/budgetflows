@@ -247,7 +247,8 @@ jobs:
           # Do NOT pass --no-verify-jwt: gateway JWT verification MUST remain enabled.
           supabase functions deploy "${FUNCTION_NAME}" \
             --project-ref "${SUPABASE_PROJECT_REF}" \
-            --use-api
+            --use-api \
+            --yes
 
           echo "Deployed Edge Function '${FUNCTION_NAME}' to project '${SUPABASE_PROJECT_REF}' with JWT verification enabled."
 
