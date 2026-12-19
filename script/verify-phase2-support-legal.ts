@@ -165,7 +165,7 @@ check(8, "Privacy Policy & Terms accessible via AboutModal, LegalDocumentModal, 
   assert.match(appTsx, /<LegalDocumentModal/);
   assert.match(appTsx, /new URLSearchParams\(window\.location\.search\)\.get\("legal"\)/);
   assert.match(modal, /\?legal=\$\{doc\}/);
-  assert.equal(LEGAL_LAST_UPDATED_DATE, "2026-12-16");
+  assert.equal(LEGAL_LAST_UPDATED_DATE, "2026-12-18");
 
   // Legal links moved into AboutModal
   assert.match(aboutModal, /onOpenLegal\("privacy"\)/);

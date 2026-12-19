@@ -19,6 +19,7 @@ import {
   getNextUtcMonthResetIso,
   getUtcDaysInMonth,
 } from "@shared/ocrCredits";
+import { computeAccumulatingAiCredits } from "@shared/aiCredits";
 import { getSupabaseClientAsync } from "./supabaseClient";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -81,6 +82,16 @@ function mapRuntimeOcrMonitoringRpcRow(
       monthlyMaxCredits?: number;
     }
   >;
+  perUserCommunityAiMap: Map<
+    string,
+    {
+      dailyUsed: number;
+      monthlyUsed: number;
+      earnedCredits?: number;
+      availableCredits?: number;
+      monthlyMaxCredits?: number;
+    }
+  >;
 } {
   const now = new Date();
   const runtimeConfigAvailable = Boolean(row.runtime_config_available);
@@ -109,18 +120,40 @@ function mapRuntimeOcrMonitoringRpcRow(
     parseOptionalPositiveInt(row.global_monthly_ocr_remaining) ??
     (globalMonthlyLimit !== null ? Math.max(0, globalMonthlyLimit - globalMonthlyUsed) : null);
 
-  const perUserCommunityMap = new Map<
-    string,
-    {
-      dailyUsed: number;
-      monthlyUsed: number;
-      earnedCredits?: number;
-      availableCredits?: number;
-      monthlyMaxCredits?: number;
-    }
-  >();
-  if (Array.isArray(row.per_user_community_ocr)) {
-    for (const item of row.per_user_community_ocr) {
+  // AI runtime monitoring fields
+  const aiDailyLimit = parseOptionalPositiveInt(row.community_ai_daily_limit);
+  const aiDailyRate =
+    parseOptionalPositiveInt(row.ai_daily_credit_rate) ?? aiDailyLimit ?? 2;
+  const aiMonthlyMaxCredits =
+    parseOptionalPositiveInt(row.ai_monthly_max_credits) ??
+    parseOptionalPositiveInt(row.community_ai_monthly_limit) ??
+    utcMonthDays * aiDailyRate;
+  const aiGlobalDailyLimit = parseOptionalPositiveInt(row.community_ai_global_daily_limit);
+  const aiGlobalMonthlyLimit = parseOptionalPositiveInt(row.community_ai_global_monthly_limit);
+  const aiGlobalDailyUsed = Math.max(0, Number(row.global_daily_ai_used ?? 0) || 0);
+  const aiGlobalMonthlyUsed = Math.max(0, Number(row.global_monthly_ai_used ?? 0) || 0);
+  const aiGlobalDailyRemaining =
+    parseOptionalPositiveInt(row.global_daily_ai_remaining) ??
+    (aiGlobalDailyLimit !== null ? Math.max(0, aiGlobalDailyLimit - aiGlobalDailyUsed) : null);
+  const aiGlobalMonthlyRemaining =
+    parseOptionalPositiveInt(row.global_monthly_ai_remaining) ??
+    (aiGlobalMonthlyLimit !== null
+      ? Math.max(0, aiGlobalMonthlyLimit - aiGlobalMonthlyUsed)
+      : null);
+
+  const parsePerUserList = (list: unknown) => {
+    const map = new Map<
+      string,
+      {
+        dailyUsed: number;
+        monthlyUsed: number;
+        earnedCredits?: number;
+        availableCredits?: number;
+        monthlyMaxCredits?: number;
+      }
+    >();
+    if (!Array.isArray(list)) return map;
+    for (const item of list) {
       if (!item || typeof item !== "object") continue;
       const rec = item as Record<string, unknown>;
       const uid = String(rec.user_id || "").trim().toLowerCase();
@@ -134,7 +167,7 @@ function mapRuntimeOcrMonitoringRpcRow(
           ? Math.max(0, Math.trunc(Number(rec.available_credits)))
           : undefined;
       const maxParsed = parseOptionalPositiveInt(rec.monthly_max_credits);
-      perUserCommunityMap.set(uid, {
+      map.set(uid, {
         dailyUsed: Math.max(0, Number(rec.daily_used ?? 0) || 0),
         monthlyUsed: Math.max(
           0,
@@ -145,7 +178,11 @@ function mapRuntimeOcrMonitoringRpcRow(
         ...(maxParsed !== null ? { monthlyMaxCredits: maxParsed } : {}),
       });
     }
-  }
+    return map;
+  };
+
+  const perUserCommunityMap = parsePerUserList(row.per_user_community_ocr);
+  const perUserCommunityAiMap = parsePerUserList(row.per_user_community_ai);
 
   return {
     monitoring: {
@@ -177,6 +214,33 @@ function mapRuntimeOcrMonitoringRpcRow(
       blockedMonthlyCount: Math.max(0, Number(row.blocked_monthly_count ?? 0) || 0),
       blockedDailyByReason: normalizeReasonCounts(row.blocked_daily_by_reason),
       blockedMonthlyByReason: normalizeReasonCounts(row.blocked_monthly_by_reason),
+      aiCreditModel: row.ai_credit_model
+        ? String(row.ai_credit_model)
+        : "accumulating_daily_utc",
+      aiDailyCreditRate: aiDailyRate,
+      communityAiDailyLimit: aiDailyLimit,
+      communityAiMonthlyLimit: aiMonthlyMaxCredits,
+      aiMonthlyMaxCredits,
+      aiNextCreditAt: row.ai_next_credit_at
+        ? String(row.ai_next_credit_at)
+        : getNextUtcMidnightIso(now),
+      aiMonthlyResetAt: row.ai_monthly_reset_at
+        ? String(row.ai_monthly_reset_at)
+        : getNextUtcMonthResetIso(now),
+      communityAiGlobalDailyLimit: aiGlobalDailyLimit,
+      communityAiGlobalMonthlyLimit: aiGlobalMonthlyLimit,
+      aiEmergencyStop:
+        typeof row.ai_emergency_stop === "boolean"
+          ? row.ai_emergency_stop
+          : !runtimeConfigAvailable,
+      globalDailyAiUsed: aiGlobalDailyUsed,
+      globalMonthlyAiUsed: aiGlobalMonthlyUsed,
+      globalDailyAiRemaining: aiGlobalDailyRemaining,
+      globalMonthlyAiRemaining: aiGlobalMonthlyRemaining,
+      aiBlockedDailyCount: Math.max(0, Number(row.ai_blocked_daily_count ?? 0) || 0),
+      aiBlockedMonthlyCount: Math.max(0, Number(row.ai_blocked_monthly_count ?? 0) || 0),
+      aiBlockedDailyByReason: normalizeReasonCounts(row.ai_blocked_daily_by_reason),
+      aiBlockedMonthlyByReason: normalizeReasonCounts(row.ai_blocked_monthly_by_reason),
       utcDayKey: String(
         row.utc_day_key ?? row.daily_bucket_key ?? now.toISOString().slice(0, 10)
       ),
@@ -186,6 +250,7 @@ function mapRuntimeOcrMonitoringRpcRow(
       updatedAt: row.updated_at ? String(row.updated_at) : null,
     },
     perUserCommunityMap,
+    perUserCommunityAiMap,
   };
 }
 
@@ -697,75 +762,77 @@ export async function fetchAdminOverview(
           monthlyMaxCredits?: number;
         }
       >;
+      perUserCommunityAiMap: Map<
+        string,
+        {
+          dailyUsed: number;
+          monthlyUsed: number;
+          earnedCredits?: number;
+          availableCredits?: number;
+          monthlyMaxCredits?: number;
+        }
+      >;
     }> => {
+      const makeUnavailableFallback = (errMessage: string) => ({
+        monitoring: {
+          runtimeConfigAvailable: false,
+          telemetryUnavailable: true,
+          errorMessage: errMessage,
+          freeCommunityMode: false,
+          communityOcrDailyLimit: null,
+          communityOcrMonthlyLimit: null,
+          communityOcrGlobalDailyLimit: null,
+          communityOcrGlobalMonthlyLimit: null,
+          ocrEmergencyStop: true,
+          globalDailyOcrUsed: 0,
+          globalMonthlyOcrUsed: 0,
+          globalDailyOcrRemaining: null,
+          globalMonthlyOcrRemaining: null,
+          blockedDailyCount: 0,
+          blockedMonthlyCount: 0,
+          blockedDailyByReason: {},
+          blockedMonthlyByReason: {},
+          communityAiDailyLimit: null,
+          communityAiMonthlyLimit: null,
+          communityAiGlobalDailyLimit: null,
+          communityAiGlobalMonthlyLimit: null,
+          aiEmergencyStop: true,
+          globalDailyAiUsed: 0,
+          globalMonthlyAiUsed: 0,
+          globalDailyAiRemaining: null,
+          globalMonthlyAiRemaining: null,
+          aiBlockedDailyCount: 0,
+          aiBlockedMonthlyCount: 0,
+          aiBlockedDailyByReason: {},
+          aiBlockedMonthlyByReason: {},
+          utcDayKey: new Date().toISOString().slice(0, 10),
+          utcMonthKey: new Date().toISOString().slice(0, 7),
+          updatedAt: null,
+        },
+        perUserCommunityMap: new Map(),
+        perUserCommunityAiMap: new Map(),
+      });
       try {
         const { data, error } = await supabase.rpc("admin_get_runtime_ocr_monitoring");
         if (!error && data && typeof data === "object") {
           return mapRuntimeOcrMonitoringRpcRow(data as Record<string, unknown>);
         }
         const errMessage =
-          error?.message || "Runtime OCR monitoring telemetry RPC is unavailable.";
+          error?.message || "Runtime OCR/AI monitoring telemetry RPC is unavailable.";
         warnings.push(`runtime_ocr_monitoring: ${errMessage}`);
-        return {
-          monitoring: {
-            runtimeConfigAvailable: false,
-            telemetryUnavailable: true,
-            errorMessage: errMessage,
-            freeCommunityMode: false,
-            communityOcrDailyLimit: null,
-            communityOcrMonthlyLimit: null,
-            communityOcrGlobalDailyLimit: null,
-            communityOcrGlobalMonthlyLimit: null,
-            ocrEmergencyStop: true,
-            globalDailyOcrUsed: 0,
-            globalMonthlyOcrUsed: 0,
-            globalDailyOcrRemaining: null,
-            globalMonthlyOcrRemaining: null,
-            blockedDailyCount: 0,
-            blockedMonthlyCount: 0,
-            blockedDailyByReason: {},
-            blockedMonthlyByReason: {},
-            utcDayKey: new Date().toISOString().slice(0, 10),
-            utcMonthKey: new Date().toISOString().slice(0, 7),
-            updatedAt: null,
-          },
-          perUserCommunityMap: new Map(),
-        };
+        return makeUnavailableFallback(errMessage);
       } catch (err: any) {
         const errMessage =
-          err?.message || "Runtime OCR monitoring telemetry RPC failed.";
+          err?.message || "Runtime OCR/AI monitoring telemetry RPC failed.";
         warnings.push(`runtime_ocr_monitoring: ${errMessage}`);
-        return {
-          monitoring: {
-            runtimeConfigAvailable: false,
-            telemetryUnavailable: true,
-            errorMessage: errMessage,
-            freeCommunityMode: false,
-            communityOcrDailyLimit: null,
-            communityOcrMonthlyLimit: null,
-            communityOcrGlobalDailyLimit: null,
-            communityOcrGlobalMonthlyLimit: null,
-            ocrEmergencyStop: true,
-            globalDailyOcrUsed: 0,
-            globalMonthlyOcrUsed: 0,
-            globalDailyOcrRemaining: null,
-            globalMonthlyOcrRemaining: null,
-            blockedDailyCount: 0,
-            blockedMonthlyCount: 0,
-            blockedDailyByReason: {},
-            blockedMonthlyByReason: {},
-            utcDayKey: new Date().toISOString().slice(0, 10),
-            utcMonthKey: new Date().toISOString().slice(0, 7),
-            updatedAt: null,
-          },
-          perUserCommunityMap: new Map(),
-        };
+        return makeUnavailableFallback(errMessage);
       }
     })(),
   ]);
 
   const runtimeModeMonitoring = runtimeMonitoringResult.monitoring;
   const perUserCommunityMap = runtimeMonitoringResult.perUserCommunityMap;
+  const perUserCommunityAiMap = runtimeMonitoringResult.perUserCommunityAiMap;
 
   const profilesLoaded = profilesResult.loaded;
   const profilesRows = profilesResult.rows;
@@ -1104,6 +1171,26 @@ export async function fetchAdminOverview(
     const monthlyMaxCreditsResolved =
       communityEntry?.monthlyMaxCredits ?? fallbackCredits.monthlyMaxCredits;
 
+    const communityAiEntry = perUserCommunityAiMap.get(uidKey);
+    const communityAiDailyUsed = communityAiEntry?.dailyUsed ?? 0;
+    const communityAiMonthlyUsed = communityAiEntry?.monthlyUsed ?? 0;
+    const fallbackAiCredits = computeAccumulatingAiCredits({
+      registeredAt: regCandidates[0] ?? now,
+      now,
+      usedThisMonth: communityAiMonthlyUsed,
+      dailyRate: runtimeModeMonitoring.aiDailyCreditRate ?? 2,
+    });
+    const aiEarnedCreditsResolved =
+      role === "ADMIN"
+        ? undefined
+        : communityAiEntry?.earnedCredits ?? fallbackAiCredits.earnedCredits;
+    const aiAvailableCreditsResolved =
+      role === "ADMIN"
+        ? undefined
+        : communityAiEntry?.availableCredits ?? fallbackAiCredits.availableCredits;
+    const aiMonthlyMaxCreditsResolved =
+      communityAiEntry?.monthlyMaxCredits ?? fallbackAiCredits.monthlyMaxCredits;
+
     return {
       id: canonicalUid,
       email,
@@ -1129,6 +1216,15 @@ export async function fetchAdminOverview(
         ? { communityOcrAvailableCredits: availableCreditsResolved }
         : {}),
       communityOcrMonthlyMaxCredits: monthlyMaxCreditsResolved,
+      communityAiDailyUsed,
+      communityAiMonthlyUsed,
+      ...(aiEarnedCreditsResolved !== undefined
+        ? { communityAiEarnedCredits: aiEarnedCreditsResolved }
+        : {}),
+      ...(aiAvailableCreditsResolved !== undefined
+        ? { communityAiAvailableCredits: aiAvailableCreditsResolved }
+        : {}),
+      communityAiMonthlyMaxCredits: aiMonthlyMaxCreditsResolved,
       usageResetDate,
       lastFeatureActivityAt,
       currentDeviceCount,
@@ -1886,6 +1982,67 @@ export async function updateAdminRuntimeOcrConfig(payload: {
   if (error || !data || typeof data !== "object") {
     throw new Error(
       error?.message || "Failed updating runtime OCR configuration via Supabase RPC."
+    );
+  }
+
+  return {
+    ok: true,
+    runtimeMode: mapRuntimeOcrMonitoringRpcRow(data as Record<string, unknown>).monitoring,
+  };
+}
+
+/**
+ * Updates runtime AI accumulating credit limits and AI emergency stop kill switch
+ * via `admin_update_runtime_ai_config` SECURITY DEFINER RPC (audit-logged server-side).
+ */
+export async function updateAdminRuntimeAiConfig(
+  payload: {
+    freeCommunityMode: boolean;
+    communityAiDailyLimit: number;
+    communityAiMonthlyLimit: number;
+    communityAiGlobalDailyLimit: number;
+    communityAiGlobalMonthlyLimit: number;
+    aiEmergencyStop: boolean;
+    note?: string;
+  },
+  clientOverride?: SupabaseClient
+): Promise<{ ok: true; runtimeMode: AdminRuntimeModeMonitoring }> {
+  const { supabase } = await requireSupabaseAdmin(clientOverride);
+  const dailyLimit = Math.trunc(Number(payload.communityAiDailyLimit));
+  const monthlyLimit = Math.trunc(Number(payload.communityAiMonthlyLimit));
+  const globalDailyLimit = Math.trunc(Number(payload.communityAiGlobalDailyLimit));
+  const globalMonthlyLimit = Math.trunc(Number(payload.communityAiGlobalMonthlyLimit));
+
+  if (
+    !Number.isFinite(dailyLimit) ||
+    dailyLimit < 1 ||
+    dailyLimit > 1000 ||
+    !Number.isFinite(monthlyLimit) ||
+    monthlyLimit < 1 ||
+    monthlyLimit > 100000 ||
+    !Number.isFinite(globalDailyLimit) ||
+    globalDailyLimit < 1 ||
+    globalDailyLimit > 1000000 ||
+    !Number.isFinite(globalMonthlyLimit) ||
+    globalMonthlyLimit < 1 ||
+    globalMonthlyLimit > 10000000
+  ) {
+    throw new Error("All AI quota limits must be positive integers within valid bounds.");
+  }
+
+  const { data, error } = await supabase.rpc("admin_update_runtime_ai_config", {
+    p_free_community_mode: Boolean(payload.freeCommunityMode),
+    p_ai_daily_limit: dailyLimit,
+    p_ai_monthly_limit: monthlyLimit,
+    p_ai_global_daily_limit: globalDailyLimit,
+    p_ai_global_monthly_limit: globalMonthlyLimit,
+    p_ai_emergency_stop: Boolean(payload.aiEmergencyStop),
+    p_note: payload.note?.trim().slice(0, 300) || null,
+  });
+
+  if (error || !data || typeof data !== "object") {
+    throw new Error(
+      error?.message || "Failed updating runtime AI configuration via Supabase RPC."
     );
   }
 

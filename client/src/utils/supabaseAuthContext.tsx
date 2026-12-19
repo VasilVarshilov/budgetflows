@@ -190,6 +190,37 @@ interface SupabaseAuthContextValue {
     featureName: FeatureUsageName,
     metadata?: Record<string, unknown> | null
   ) => Promise<void>;
+  consumeFeatureUsageAuthoritative: (
+    featureName: FeatureUsageName,
+    metadata?: Record<string, unknown> | null,
+    requestId?: string | null
+  ) => Promise<{
+    enforced: boolean;
+    allowed: boolean;
+    consumed: boolean;
+    reason?: "plan_restricted" | "limit_reached" | "service_unavailable";
+    denialCode?: string;
+    requestId?: string;
+    earnedCredits?: number | null;
+    usedCredits?: number;
+    availableCredits?: number | null;
+    monthlyMaxCredits?: number | null;
+    daysInMonth?: number | null;
+    dailyCreditRate?: number | null;
+    nextCreditAt?: string | null;
+    monthlyResetAt?: string | null;
+    dailyUsed?: number;
+    dailyLimit?: number | null;
+    monthlyUsed?: number;
+    monthlyLimit?: number | null;
+    freeCommunityMode?: boolean;
+    error?: string;
+  }>;
+  refundFeatureUsageAuthoritative: (
+    featureName: FeatureUsageName,
+    requestId: string,
+    reason?: string
+  ) => Promise<boolean>;
   refreshAccountState: () => Promise<void>;
 }
 
@@ -222,6 +253,10 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     communityOcrMonthlyLimit: null,
     ocrEmergencyStop: false,
     runtimeConfigAvailable: false,
+    communityAiDailyLimit: null,
+    communityAiMonthlyLimit: null,
+    aiEmergencyStop: false,
+    aiRuntimeConfigAvailable: false,
     updatedAt: null,
   });
   const [runtimeConfigError, setRuntimeConfigError] = useState<string | null>(null);
@@ -283,6 +318,10 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
             communityOcrMonthlyLimit: null,
             ocrEmergencyStop: true,
             runtimeConfigAvailable: false,
+            communityAiDailyLimit: null,
+            communityAiMonthlyLimit: null,
+            aiEmergencyStop: true,
+            aiRuntimeConfigAvailable: false,
             updatedAt: null,
           });
           setRuntimeConfigError("Unable to load runtime configuration.");
@@ -683,9 +722,65 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
         }
         if (
+          userRef.current?.id === targetUid &&
+          result.freeCommunityMode &&
+          featureName !== "OCR_SCAN" &&
+          (result.dailyUsed !== undefined ||
+            result.monthlyUsed !== undefined ||
+            result.availableCredits !== undefined)
+        ) {
+          const nowDate = new Date();
+          const nextAiMonthlyUsed =
+            result.usedCredits ?? result.monthlyUsed ?? undefined;
+          pendingSyncSourceRef.current = "usage_mutation";
+          setCommunityOcrUsage((prev) => ({
+            ...(prev || {
+              freeCommunityMode: true,
+              dailyUsed: 0,
+              dailyLimit: null,
+              dailyRemaining: null,
+              monthlyUsed: 0,
+              monthlyLimit: null,
+              monthlyRemaining: null,
+              utcDayKey: nowDate.toISOString().slice(0, 10),
+              utcMonthKey: nowDate.toISOString().slice(0, 7),
+            }),
+            freeCommunityMode: true,
+            aiCreditModel: "accumulating_daily_utc",
+            aiDailyRate: result.dailyCreditRate ?? prev?.aiDailyRate ?? 2,
+            aiDailyUsed: result.dailyUsed ?? prev?.aiDailyUsed ?? 0,
+            aiDailyLimit: result.dailyLimit ?? prev?.aiDailyLimit ?? null,
+            aiDailyRemaining:
+              result.availableCredits ??
+              result.dailyRemaining ??
+              prev?.aiDailyRemaining ??
+              null,
+            aiMonthlyUsed: nextAiMonthlyUsed ?? prev?.aiMonthlyUsed ?? 0,
+            aiMonthlyLimit:
+              result.monthlyMaxCredits ??
+              result.monthlyLimit ??
+              prev?.aiMonthlyLimit ??
+              null,
+            aiMonthlyRemaining:
+              result.availableCredits ??
+              result.monthlyRemaining ??
+              prev?.aiMonthlyRemaining ??
+              null,
+            aiEarnedCredits: result.earnedCredits ?? prev?.aiEarnedCredits ?? null,
+            aiUsedCredits: nextAiMonthlyUsed ?? prev?.aiUsedCredits ?? prev?.aiMonthlyUsed ?? 0,
+            aiAvailableCredits:
+              result.availableCredits ?? prev?.aiAvailableCredits ?? null,
+            aiMonthlyMaxCredits:
+              result.monthlyMaxCredits ?? prev?.aiMonthlyMaxCredits ?? null,
+            aiNextCreditAt: result.nextCreditAt ?? prev?.aiNextCreditAt ?? null,
+            aiMonthlyResetAt: result.monthlyResetAt ?? prev?.aiMonthlyResetAt ?? null,
+          }));
+          window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+        }
+        if (
           result.updatedStats &&
           userRef.current?.id === targetUid &&
-          !(featureName === "OCR_SCAN" && result.freeCommunityMode)
+          !result.freeCommunityMode
         ) {
           const nextStats = result.updatedStats;
           const isOcr = featureName === "OCR_SCAN";
@@ -781,6 +876,54 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
                 monthlyResetAt: res.monthlyResetAt ?? prev?.monthlyResetAt ?? null,
                 utcDayKey: prev?.utcDayKey || nowDate.toISOString().slice(0, 10),
                 utcMonthKey: prev?.utcMonthKey || nowDate.toISOString().slice(0, 7),
+              };
+            });
+            window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+          } else if (res.freeCommunityMode && featureName !== "OCR_SCAN") {
+            const nowDate = new Date();
+            pendingSyncSourceRef.current = "usage_mutation";
+            setCommunityOcrUsage((prev) => {
+              const nextDailyUsed =
+                res.dailyUsed ??
+                Math.max(0, (prev?.aiDailyUsed ?? 1) - 1);
+              const nextMonthlyUsed =
+                res.usedCredits ??
+                res.monthlyUsed ??
+                Math.max(0, (prev?.aiMonthlyUsed ?? 1) - 1);
+              const nextEarned =
+                res.earnedCredits ?? prev?.aiEarnedCredits ?? null;
+              const nextAvailable =
+                res.availableCredits ??
+                (nextEarned !== null
+                  ? Math.max(0, nextEarned - nextMonthlyUsed)
+                  : prev?.aiAvailableCredits ?? null);
+              return {
+                ...(prev || {
+                  freeCommunityMode: true,
+                  dailyUsed: 0,
+                  dailyLimit: null,
+                  dailyRemaining: null,
+                  monthlyUsed: 0,
+                  monthlyLimit: null,
+                  monthlyRemaining: null,
+                  utcDayKey: nowDate.toISOString().slice(0, 10),
+                  utcMonthKey: nowDate.toISOString().slice(0, 7),
+                }),
+                freeCommunityMode: true,
+                aiCreditModel: "accumulating_daily_utc",
+                aiDailyUsed: nextDailyUsed,
+                aiDailyRemaining: nextAvailable,
+                aiMonthlyUsed: nextMonthlyUsed,
+                aiMonthlyLimit:
+                  res.monthlyMaxCredits ?? prev?.aiMonthlyLimit ?? null,
+                aiMonthlyRemaining: nextAvailable,
+                aiEarnedCredits: nextEarned,
+                aiUsedCredits: nextMonthlyUsed,
+                aiAvailableCredits: nextAvailable,
+                aiMonthlyMaxCredits:
+                  res.monthlyMaxCredits ?? prev?.aiMonthlyMaxCredits ?? null,
+                aiNextCreditAt: res.nextCreditAt ?? prev?.aiNextCreditAt ?? null,
+                aiMonthlyResetAt: res.monthlyResetAt ?? prev?.aiMonthlyResetAt ?? null,
               };
             });
             window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
@@ -1362,6 +1505,234 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     []
   );
 
+  const consumeFeatureUsageAuthoritative = useCallback(
+    async (
+      featureName: FeatureUsageName,
+      metadata?: Record<string, unknown> | null,
+      requestId?: string | null
+    ) => {
+      const activeClient = clientRef.current;
+      const activeUser = userRef.current;
+      if (!activeClient || !activeUser) {
+        return { enforced: false, allowed: true, consumed: false };
+      }
+
+      const targetUid = activeUser.id;
+      const effectiveReqId =
+        (requestId && requestId.trim()) ||
+        (typeof metadata?.request_id === "string" && metadata.request_id.trim()) ||
+        `req_${typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`}`;
+
+      const result = await logFeatureUsageToSupabase(
+        activeClient,
+        targetUid,
+        featureName,
+        { ...(metadata ?? {}), request_id: effectiveReqId }
+      );
+
+      markFeatureUsageCommitted(
+        result.requestId || effectiveReqId,
+        featureName === "OCR_SCAN" ? "ocr" : "ai"
+      );
+
+      if (result.blocked) {
+        return {
+          enforced: true,
+          allowed: false,
+          consumed: false,
+          reason: result.reason,
+          denialCode: result.denialCode,
+          requestId: result.requestId || effectiveReqId,
+          freeCommunityMode: result.freeCommunityMode,
+          earnedCredits: result.earnedCredits,
+          usedCredits: result.usedCredits,
+          availableCredits: result.availableCredits,
+          monthlyMaxCredits: result.monthlyMaxCredits,
+          daysInMonth: result.daysInMonth,
+          dailyCreditRate: result.dailyCreditRate,
+          nextCreditAt: result.nextCreditAt,
+          monthlyResetAt: result.monthlyResetAt,
+          dailyUsed: result.dailyUsed,
+          dailyLimit: result.dailyLimit,
+          monthlyUsed: result.monthlyUsed,
+          monthlyLimit: result.monthlyLimit,
+        };
+      }
+
+      if (!result.logged && result.error) {
+        return {
+          enforced: true,
+          allowed: false,
+          consumed: false,
+          reason: "service_unavailable" as const,
+          denialCode: featureName === "OCR_SCAN" ? "ocr_config_unavailable" : "ai_config_unavailable",
+          requestId: result.requestId || effectiveReqId,
+          error: result.error,
+        };
+      }
+
+      if (
+        userRef.current?.id === targetUid &&
+        result.freeCommunityMode &&
+        featureName !== "OCR_SCAN" &&
+        (result.dailyUsed !== undefined ||
+          result.monthlyUsed !== undefined ||
+          result.availableCredits !== undefined)
+      ) {
+        const nowDate = new Date();
+        const nextAiMonthlyUsed =
+          result.usedCredits ?? result.monthlyUsed ?? undefined;
+        pendingSyncSourceRef.current = "usage_mutation";
+        setCommunityOcrUsage((prev) => ({
+          ...(prev || {
+            freeCommunityMode: true,
+            dailyUsed: 0,
+            dailyLimit: null,
+            dailyRemaining: null,
+            monthlyUsed: 0,
+            monthlyLimit: null,
+            monthlyRemaining: null,
+            utcDayKey: nowDate.toISOString().slice(0, 10),
+            utcMonthKey: nowDate.toISOString().slice(0, 7),
+          }),
+          freeCommunityMode: true,
+          aiCreditModel: "accumulating_daily_utc",
+          aiDailyRate: result.dailyCreditRate ?? prev?.aiDailyRate ?? 2,
+          aiDailyUsed: result.dailyUsed ?? prev?.aiDailyUsed ?? 0,
+          aiDailyLimit: result.dailyLimit ?? prev?.aiDailyLimit ?? null,
+          aiDailyRemaining:
+            result.availableCredits ??
+            result.dailyRemaining ??
+            prev?.aiDailyRemaining ??
+            null,
+          aiMonthlyUsed: nextAiMonthlyUsed ?? prev?.aiMonthlyUsed ?? 0,
+          aiMonthlyLimit:
+            result.monthlyMaxCredits ??
+            result.monthlyLimit ??
+            prev?.aiMonthlyLimit ??
+            null,
+          aiMonthlyRemaining:
+            result.availableCredits ??
+            result.monthlyRemaining ??
+            prev?.aiMonthlyRemaining ??
+            null,
+          aiEarnedCredits: result.earnedCredits ?? prev?.aiEarnedCredits ?? null,
+          aiUsedCredits: nextAiMonthlyUsed ?? prev?.aiUsedCredits ?? prev?.aiMonthlyUsed ?? 0,
+          aiAvailableCredits:
+            result.availableCredits ?? prev?.aiAvailableCredits ?? null,
+          aiMonthlyMaxCredits:
+            result.monthlyMaxCredits ?? prev?.aiMonthlyMaxCredits ?? null,
+          aiNextCreditAt: result.nextCreditAt ?? prev?.aiNextCreditAt ?? null,
+          aiMonthlyResetAt: result.monthlyResetAt ?? prev?.aiMonthlyResetAt ?? null,
+        }));
+        window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+      } else if (
+        result.updatedStats &&
+        userRef.current?.id === targetUid &&
+        !result.freeCommunityMode
+      ) {
+        pendingSyncSourceRef.current = "usage_mutation";
+        setUsageStats(result.updatedStats);
+        window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+      }
+
+      return {
+        enforced: true,
+        allowed: true,
+        consumed: Boolean(result.logged),
+        requestId: result.requestId || effectiveReqId,
+        freeCommunityMode: result.freeCommunityMode,
+        earnedCredits: result.earnedCredits,
+        usedCredits: result.usedCredits,
+        availableCredits: result.availableCredits,
+        monthlyMaxCredits: result.monthlyMaxCredits,
+        daysInMonth: result.daysInMonth,
+        dailyCreditRate: result.dailyCreditRate,
+        nextCreditAt: result.nextCreditAt,
+        monthlyResetAt: result.monthlyResetAt,
+        dailyUsed: result.dailyUsed,
+        dailyLimit: result.dailyLimit,
+        monthlyUsed: result.monthlyUsed,
+        monthlyLimit: result.monthlyLimit,
+      };
+    },
+    []
+  );
+
+  const refundFeatureUsageAuthoritative = useCallback(
+    async (
+      featureName: FeatureUsageName,
+      requestId: string,
+      reason: string = "execution_failed"
+    ): Promise<boolean> => {
+      const activeClient = clientRef.current;
+      const activeUser = userRef.current;
+      if (!activeClient || !activeUser || !requestId) return false;
+      const res = await refundFeatureUsageToSupabase(
+        activeClient,
+        activeUser.id,
+        featureName,
+        requestId,
+        reason
+      );
+      if (res.refunded && userRef.current?.id === activeUser.id) {
+        if (res.freeCommunityMode && featureName !== "OCR_SCAN") {
+          const nowDate = new Date();
+          pendingSyncSourceRef.current = "usage_mutation";
+          setCommunityOcrUsage((prev) => {
+            const nextDailyUsed =
+              res.dailyUsed ?? Math.max(0, (prev?.aiDailyUsed ?? 1) - 1);
+            const nextMonthlyUsed =
+              res.usedCredits ??
+              res.monthlyUsed ??
+              Math.max(0, (prev?.aiMonthlyUsed ?? 1) - 1);
+            const nextEarned = res.earnedCredits ?? prev?.aiEarnedCredits ?? null;
+            const nextAvailable =
+              res.availableCredits ??
+              (nextEarned !== null
+                ? Math.max(0, nextEarned - nextMonthlyUsed)
+                : prev?.aiAvailableCredits ?? null);
+            return {
+              ...(prev || {
+                freeCommunityMode: true,
+                dailyUsed: 0,
+                dailyLimit: null,
+                dailyRemaining: null,
+                monthlyUsed: 0,
+                monthlyLimit: null,
+                monthlyRemaining: null,
+                utcDayKey: nowDate.toISOString().slice(0, 10),
+                utcMonthKey: nowDate.toISOString().slice(0, 7),
+              }),
+              freeCommunityMode: true,
+              aiCreditModel: "accumulating_daily_utc",
+              aiDailyUsed: nextDailyUsed,
+              aiDailyRemaining: nextAvailable,
+              aiMonthlyUsed: nextMonthlyUsed,
+              aiMonthlyLimit:
+                res.monthlyMaxCredits ?? prev?.aiMonthlyLimit ?? null,
+              aiMonthlyRemaining: nextAvailable,
+              aiEarnedCredits: nextEarned,
+              aiUsedCredits: nextMonthlyUsed,
+              aiAvailableCredits: nextAvailable,
+              aiMonthlyMaxCredits:
+                res.monthlyMaxCredits ?? prev?.aiMonthlyMaxCredits ?? null,
+              aiNextCreditAt: res.nextCreditAt ?? prev?.aiNextCreditAt ?? null,
+              aiMonthlyResetAt: res.monthlyResetAt ?? prev?.aiMonthlyResetAt ?? null,
+            };
+          });
+          window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+        } else if (res.updatedStats) {
+          pendingSyncSourceRef.current = "usage_mutation";
+          setUsageStats(res.updatedStats);
+          window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
+        }
+      }
+      return Boolean(res.refunded);
+    },
+    []
+  );
+
   const openAuthModal = useCallback(
     (initialTab: "login" | "register" | "forgot" = "login") => {
       setAuthModalInitialTab(initialTab);
@@ -1560,6 +1931,8 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         requestPlanUpgrade,
         startFreeTrial,
         trackFeatureUsage,
+        consumeFeatureUsageAuthoritative,
+        refundFeatureUsageAuthoritative,
         refreshAccountState,
       }}
     >
@@ -1615,6 +1988,10 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
       communityOcrMonthlyLimit: null,
       ocrEmergencyStop: false,
       runtimeConfigAvailable: false,
+      communityAiDailyLimit: null,
+      communityAiMonthlyLimit: null,
+      aiEmergencyStop: false,
+      aiRuntimeConfigAvailable: false,
       updatedAt: null,
     },
     runtimeConfigError: null,
@@ -1633,6 +2010,12 @@ export function useSupabaseAuth(): SupabaseAuthContextValue {
     requestPlanUpgrade: async () => ({ success: false }),
     startFreeTrial: async () => ({ success: false }),
     trackFeatureUsage: async () => {},
+    consumeFeatureUsageAuthoritative: async () => ({
+      enforced: false,
+      allowed: true,
+      consumed: false,
+    }),
+    refundFeatureUsageAuthoritative: async () => false,
     refreshAccountState: async () => {},
   };
 }

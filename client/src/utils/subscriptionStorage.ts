@@ -6,6 +6,13 @@ import {
   getUtcDaysInMonth,
 } from "@shared/ocrCredits";
 import {
+  computeAccumulatingAiCredits,
+  DAILY_AI_CREDIT_EARN_RATE,
+  getNextAiUtcMidnightIso,
+  getNextAiUtcMonthResetIso,
+  getAiUtcDaysInMonth,
+} from "@shared/aiCredits";
+import {
   AdminUsageAnalyticsReport,
   AiFeatureCategory,
   BillingCheckoutResult,
@@ -210,6 +217,18 @@ interface AuthenticatedEntitlementSession {
   communityOcrUtcMonthKey: string;
   ocrEmergencyStop: boolean;
   runtimeConfigError: string | null;
+  communityAiDailyLimit: number | null;
+  communityAiLimit: number | null;
+  communityAiDailyUsed: number;
+  communityAiMonthlyUsed: number;
+  communityAiEarnedCredits: number | null;
+  communityAiMonthlyMaxCredits: number | null;
+  communityAiNextCreditAt: string | null;
+  communityAiMonthlyResetAt: string | null;
+  communityAiUtcDayKey: string;
+  communityAiUtcMonthKey: string;
+  aiEmergencyStop: boolean;
+  aiRuntimeConfigError: string | null;
   mirrorUids: string[];
   pendingOcrRequestIds: string[];
   pendingAiRequestIds: string[];
@@ -444,6 +463,10 @@ export function syncSupabaseSubscriptionSnapshot(params: {
   communityOcrLimit?: number | null;
   ocrEmergencyStop?: boolean;
   runtimeConfigError?: string | null;
+  communityAiDailyLimit?: number | null;
+  communityAiLimit?: number | null;
+  aiEmergencyStop?: boolean;
+  aiRuntimeConfigError?: string | null;
   registeredAt?: string | null;
   mirrorUids?: string[];
   syncSource?: "hydration" | "usage_mutation" | "admin_reset" | "trial_start";
@@ -638,6 +661,51 @@ export function syncSupabaseSubscriptionSnapshot(params: {
       ? "Community OCR limits are unavailable or invalid."
       : null;
 
+  const resolvedCommunityAiDailyLimit = parsePositiveIntOrNull(
+    params.communityAiDailyLimit !== undefined
+      ? params.communityAiDailyLimit
+      : params.communityOcrUsage?.aiDailyRate !== undefined &&
+        params.communityOcrUsage?.aiDailyRate !== null
+      ? params.communityOcrUsage.aiDailyRate
+      : params.communityOcrUsage?.aiDailyLimit !== undefined &&
+        params.communityOcrUsage?.aiDailyLimit !== null
+      ? params.communityOcrUsage.aiDailyLimit
+      : params.runtimeConfig?.communityAiDailyLimit !== undefined
+      ? params.runtimeConfig.communityAiDailyLimit
+      : null
+  );
+  const resolvedCommunityAiLimit = parsePositiveIntOrNull(
+    params.communityAiLimit !== undefined
+      ? params.communityAiLimit
+      : params.communityOcrUsage?.aiMonthlyMaxCredits !== undefined &&
+        params.communityOcrUsage?.aiMonthlyMaxCredits !== null
+      ? params.communityOcrUsage.aiMonthlyMaxCredits
+      : params.communityOcrUsage?.aiMonthlyLimit !== undefined &&
+        params.communityOcrUsage?.aiMonthlyLimit !== null
+      ? params.communityOcrUsage.aiMonthlyLimit
+      : params.runtimeConfig?.aiMonthlyMaxCredits !== undefined &&
+        params.runtimeConfig?.aiMonthlyMaxCredits !== null
+      ? params.runtimeConfig.aiMonthlyMaxCredits
+      : params.runtimeConfig?.communityAiMonthlyLimit !== undefined
+      ? params.runtimeConfig.communityAiMonthlyLimit
+      : null
+  );
+  const resolvedAiEmergencyStop =
+    typeof params.aiEmergencyStop === "boolean"
+      ? params.aiEmergencyStop
+      : params.runtimeConfig
+      ? Boolean(params.runtimeConfig.aiEmergencyStop)
+      : false;
+  const resolvedAiRuntimeConfigError =
+    params.aiRuntimeConfigError !== undefined
+      ? params.aiRuntimeConfigError
+      : params.runtimeConfig && params.runtimeConfig.aiRuntimeConfigAvailable === false
+      ? "AI runtime configuration unavailable."
+      : resolvedFreeCommunityMode &&
+        (resolvedCommunityAiDailyLimit === null || resolvedCommunityAiLimit === null)
+      ? "Community AI limits are unavailable or invalid."
+      : null;
+
   const currentUtcDayKey =
     params.communityOcrUsage?.utcDayKey || getUtcDayKey(now);
   const currentUtcMonthKey =
@@ -726,6 +794,68 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     params.runtimeConfig?.monthlyResetAt ||
     (prevMonthMatches ? prevAuthSession?.communityOcrMonthlyResetAt ?? null : null);
 
+  const prevAiDayMatches =
+    Boolean(prevAuthSession) &&
+    prevAuthSession!.communityAiUtcDayKey === currentUtcDayKey;
+  const prevAiMonthMatches =
+    Boolean(prevAuthSession) &&
+    prevAuthSession!.communityAiUtcMonthKey === currentUtcMonthKey;
+
+  const incomingCommunityAiDailyUsed =
+    params.communityOcrUsage?.aiDailyUsed !== undefined
+      ? Math.max(0, Math.floor(Number(params.communityOcrUsage.aiDailyUsed) || 0))
+      : prevAiDayMatches
+      ? prevAuthSession!.communityAiDailyUsed
+      : 0;
+  const incomingCommunityAiMonthlyUsed =
+    params.communityOcrUsage?.aiUsedCredits !== undefined ||
+    params.communityOcrUsage?.aiMonthlyUsed !== undefined
+      ? Math.max(
+          0,
+          Math.floor(
+            Number(
+              params.communityOcrUsage?.aiUsedCredits ??
+                params.communityOcrUsage?.aiMonthlyUsed
+            ) || 0
+          )
+        )
+      : prevAiMonthMatches
+      ? prevAuthSession!.communityAiMonthlyUsed
+      : 0;
+
+  const nextCommunityAiDailyUsed =
+    syncSource === "hydration" &&
+    prevAiDayMatches &&
+    pendingAiIds.length > 0 &&
+    prevAuthSession
+      ? Math.max(incomingCommunityAiDailyUsed, prevAuthSession.communityAiDailyUsed)
+      : incomingCommunityAiDailyUsed;
+  const nextCommunityAiMonthlyUsed =
+    syncSource === "hydration" &&
+    prevAiMonthMatches &&
+    pendingAiIds.length > 0 &&
+    prevAuthSession
+      ? Math.max(incomingCommunityAiMonthlyUsed, prevAuthSession.communityAiMonthlyUsed)
+      : incomingCommunityAiMonthlyUsed;
+  const nextCommunityAiEarnedCredits =
+    params.communityOcrUsage?.aiEarnedCredits !== undefined
+      ? parseNullableNonNeg(params.communityOcrUsage.aiEarnedCredits)
+      : prevAiDayMatches
+      ? prevAuthSession?.communityAiEarnedCredits ?? null
+      : null;
+  const nextCommunityAiMonthlyMaxCredits =
+    params.communityOcrUsage?.aiMonthlyMaxCredits !== undefined
+      ? parsePositiveIntOrNull(params.communityOcrUsage.aiMonthlyMaxCredits)
+      : resolvedCommunityAiLimit;
+  const nextCommunityAiNextCreditAt =
+    params.communityOcrUsage?.aiNextCreditAt ||
+    params.runtimeConfig?.nextCreditAt ||
+    (prevAiDayMatches ? prevAuthSession?.communityAiNextCreditAt ?? null : null);
+  const nextCommunityAiMonthlyResetAt =
+    params.communityOcrUsage?.aiMonthlyResetAt ||
+    params.runtimeConfig?.monthlyResetAt ||
+    (prevAiMonthMatches ? prevAuthSession?.communityAiMonthlyResetAt ?? null : null);
+
   const sessionChanged =
     !authenticatedEntitlementSession ||
     authenticatedEntitlementSession.supabaseUid !== targetUid ||
@@ -745,6 +875,17 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     authenticatedEntitlementSession.communityOcrUtcMonthKey !== currentUtcMonthKey ||
     authenticatedEntitlementSession.ocrEmergencyStop !== resolvedOcrEmergencyStop ||
     authenticatedEntitlementSession.runtimeConfigError !== resolvedRuntimeConfigError ||
+    authenticatedEntitlementSession.communityAiDailyLimit !== resolvedCommunityAiDailyLimit ||
+    authenticatedEntitlementSession.communityAiLimit !== resolvedCommunityAiLimit ||
+    authenticatedEntitlementSession.communityAiDailyUsed !== nextCommunityAiDailyUsed ||
+    authenticatedEntitlementSession.communityAiMonthlyUsed !== nextCommunityAiMonthlyUsed ||
+    authenticatedEntitlementSession.communityAiEarnedCredits !== nextCommunityAiEarnedCredits ||
+    authenticatedEntitlementSession.communityAiMonthlyMaxCredits !==
+      nextCommunityAiMonthlyMaxCredits ||
+    authenticatedEntitlementSession.communityAiUtcDayKey !== currentUtcDayKey ||
+    authenticatedEntitlementSession.communityAiUtcMonthKey !== currentUtcMonthKey ||
+    authenticatedEntitlementSession.aiEmergencyStop !== resolvedAiEmergencyStop ||
+    authenticatedEntitlementSession.aiRuntimeConfigError !== resolvedAiRuntimeConfigError ||
     authenticatedEntitlementSession.record.user_plan !== nextRecord.user_plan ||
     authenticatedEntitlementSession.record.ocr_used !== nextRecord.ocr_used ||
     authenticatedEntitlementSession.record.ai_requests_used !== nextRecord.ai_requests_used;
@@ -780,6 +921,18 @@ export function syncSupabaseSubscriptionSnapshot(params: {
     communityOcrUtcMonthKey: currentUtcMonthKey,
     ocrEmergencyStop: resolvedOcrEmergencyStop,
     runtimeConfigError: resolvedRuntimeConfigError,
+    communityAiDailyLimit: resolvedCommunityAiDailyLimit,
+    communityAiLimit: resolvedCommunityAiLimit,
+    communityAiDailyUsed: nextCommunityAiDailyUsed,
+    communityAiMonthlyUsed: nextCommunityAiMonthlyUsed,
+    communityAiEarnedCredits: nextCommunityAiEarnedCredits,
+    communityAiMonthlyMaxCredits: nextCommunityAiMonthlyMaxCredits,
+    communityAiNextCreditAt: nextCommunityAiNextCreditAt,
+    communityAiMonthlyResetAt: nextCommunityAiMonthlyResetAt,
+    communityAiUtcDayKey: currentUtcDayKey,
+    communityAiUtcMonthKey: currentUtcMonthKey,
+    aiEmergencyStop: resolvedAiEmergencyStop,
+    aiRuntimeConfigError: resolvedAiRuntimeConfigError,
     mirrorUids: Array.from(candidateMirrors),
     pendingOcrRequestIds: pendingOcrIds,
     pendingAiRequestIds: pendingAiIds,
@@ -946,17 +1099,18 @@ function dispatchSubscriptionUpdated(uid: string, record: SubscriptionRecord): v
   );
 }
 
-function mapAiCategoryToUsageFeatureName(
+export function mapAiCategoryToUsageFeatureName(
   feature: AiFeatureCategory
-): "AI_CHAT" | "AI_MONTHLY_REVIEW" | "AI_ANALYSIS" | "INVENTORY_AI" {
+): "AI_CHAT" | "AI_MONTHLY_REVIEW" | "AI_ANALYSIS" | "INVENTORY_AI" | "FUTURE_AI" {
   switch (feature) {
     case "monthly_review":
       return "AI_MONTHLY_REVIEW";
     case "ai_analysis":
       return "AI_ANALYSIS";
     case "inventory_ai":
-    case "future_ai":
       return "INVENTORY_AI";
+    case "future_ai":
+      return "FUTURE_AI";
     case "ai_chat":
     default:
       return "AI_CHAT";
@@ -969,7 +1123,8 @@ function dispatchFeatureUsageEvent(
     | "AI_CHAT"
     | "AI_MONTHLY_REVIEW"
     | "AI_ANALYSIS"
-    | "INVENTORY_AI",
+    | "INVENTORY_AI"
+    | "FUTURE_AI",
   metadata?: Record<string, unknown>
 ): void {
   if (typeof window === "undefined") return;
@@ -1303,6 +1458,88 @@ export function getSubscriptionSnapshot(
       ? 0
       : communityOcrDaysInMonth;
 
+    // Shared Community AI Accumulating Credit Calculation
+    const communityAiDailyLimit = freeCommunityMode ? authSess.communityAiDailyLimit : null;
+    const communityAiDailyUsed =
+      freeCommunityMode && authSess.communityAiUtcDayKey === currentUtcDay
+        ? authSess.communityAiDailyUsed
+        : 0;
+    const communityAiMonthlyUsed =
+      freeCommunityMode && authSess.communityAiUtcMonthKey === currentUtcMonth
+        ? authSess.communityAiMonthlyUsed
+        : 0;
+    const aiEmergencyStop =
+      !resolved.isSimulated && Boolean(authSess.aiEmergencyStop);
+    const aiRuntimeConfigError =
+      !resolved.isSimulated ? authSess.aiRuntimeConfigError : null;
+    const hasAiRuntimeFailure = Boolean(aiRuntimeConfigError);
+    const hasValidCommunityAiDailyLimit =
+      communityAiDailyLimit !== null &&
+      Number.isFinite(communityAiDailyLimit) &&
+      communityAiDailyLimit >= 1;
+    const effectiveAiDailyRate = hasValidCommunityAiDailyLimit
+      ? Math.floor(communityAiDailyLimit!)
+      : DAILY_AI_CREDIT_EARN_RATE;
+    const expectedAiMonthlyMax = daysInCurrentUtcMonth * effectiveAiDailyRate;
+    const rawAiMonthlyMaxFromSession =
+      authSess.communityAiUtcMonthKey === currentUtcMonth &&
+      authSess.communityAiMonthlyMaxCredits !== null
+        ? authSess.communityAiMonthlyMaxCredits
+        : authSess.communityAiLimit;
+    const hasValidCommunityAiMonthlyLimit =
+      rawAiMonthlyMaxFromSession !== null &&
+      Number.isFinite(rawAiMonthlyMaxFromSession) &&
+      rawAiMonthlyMaxFromSession >= 1;
+    const hasValidCommunityAiLimits =
+      hasValidCommunityAiDailyLimit && hasValidCommunityAiMonthlyLimit;
+
+    const aiCreditCalc = computeAccumulatingAiCredits({
+      registeredAt: regForCreditCalc,
+      now,
+      usedThisMonth: communityAiMonthlyUsed,
+      dailyRate: effectiveAiDailyRate,
+    });
+    const sameAiServerDay =
+      authSess.communityAiUtcDayKey === currentUtcDay &&
+      authSess.communityAiUtcMonthKey === currentUtcMonth;
+    const communityAiMonthlyMaxCredits =
+      hasValidCommunityAiLimits && rawAiMonthlyMaxFromSession !== null
+        ? expectedAiMonthlyMax
+        : aiCreditCalc.monthlyMaxCredits;
+    const computedAiEarnedCredits =
+      sameAiServerDay && authSess.communityAiEarnedCredits !== null
+        ? Math.min(
+            communityAiMonthlyMaxCredits,
+            Math.max(0, authSess.communityAiEarnedCredits)
+          )
+        : aiCreditCalc.earnedCredits;
+    const resolvedAiEarnedCredits =
+      aiEmergencyStop || hasAiRuntimeFailure || !hasValidCommunityAiLimits
+        ? 0
+        : computedAiEarnedCredits;
+    const resolvedCommunityAiDailyLimitNum =
+      aiEmergencyStop || hasAiRuntimeFailure || !hasValidCommunityAiLimits
+        ? 0
+        : effectiveAiDailyRate;
+    const resolvedCommunityAiMonthlyLimitNum = resolved.isAdminUnrestricted
+      ? aiEmergencyStop || hasAiRuntimeFailure
+        ? 0
+        : Number.POSITIVE_INFINITY
+      : aiEmergencyStop || hasAiRuntimeFailure || !hasValidCommunityAiLimits
+      ? 0
+      : communityAiMonthlyMaxCredits;
+    const aiAvailableAccumulatingCredits = freeCommunityMode
+      ? resolved.isAdminUnrestricted
+        ? null
+        : aiEmergencyStop || hasAiRuntimeFailure || !hasValidCommunityAiLimits
+        ? 0
+        : Math.max(0, resolvedAiEarnedCredits - communityAiMonthlyUsed)
+      : null;
+    const aiFeaturesAllowed =
+      !aiEmergencyStop &&
+      !hasAiRuntimeFailure &&
+      (resolved.isAdminUnrestricted || hasValidCommunityAiLimits);
+
     const entitlements: PlanEntitlements = freeCommunityMode
       ? {
           plan: baseEntitlements.plan,
@@ -1311,7 +1548,9 @@ export function getSubscriptionSnapshot(
           ocrLimit: resolved.isAdminUnrestricted
             ? resolvedCommunityMonthlyLimitNum
             : resolvedEarnedCredits,
-          aiLimit: Number.POSITIVE_INFINITY,
+          aiLimit: resolved.isAdminUnrestricted
+            ? resolvedCommunityAiMonthlyLimitNum
+            : resolvedAiEarnedCredits,
           periodKind: resolved.isAdminUnrestricted ? "unlimited" : "monthly",
           features: {
             ...ALL_FEATURES_ENABLED,
@@ -1319,6 +1558,11 @@ export function getSubscriptionSnapshot(
               !ocrEmergencyStop &&
               !hasRuntimeFailure &&
               (resolved.isAdminUnrestricted || hasValidCommunityLimits),
+            aiChat: aiFeaturesAllowed,
+            aiAnalysis: aiFeaturesAllowed,
+            monthlyReview: aiFeaturesAllowed,
+            inventoryAi: aiFeaturesAllowed,
+            futureAiFeatures: aiFeaturesAllowed,
           },
         }
       : baseEntitlements;
@@ -1366,6 +1610,14 @@ export function getSubscriptionSnapshot(
         authSess.communityOcrMonthlyResetAt) ||
       creditCalc.monthlyResetAt;
 
+    const communityAiNextCreditAt =
+      (sameAiServerDay && authSess.communityAiNextCreditAt) ||
+      aiCreditCalc.nextCreditAt;
+    const communityAiMonthlyResetAt =
+      (authSess.communityAiUtcMonthKey === currentUtcMonth &&
+        authSess.communityAiMonthlyResetAt) ||
+      aiCreditCalc.monthlyResetAt;
+
     const isUnlimited = resolved.isAdminUnrestricted;
     const ocrRemaining =
       entitlements.ocrLimit === Number.POSITIVE_INFINITY
@@ -1376,6 +1628,8 @@ export function getSubscriptionSnapshot(
     const aiRemaining =
       entitlements.aiLimit === Number.POSITIVE_INFINITY
         ? Number.POSITIVE_INFINITY
+        : freeCommunityMode
+        ? aiAvailableAccumulatingCredits ?? 0
         : Math.max(0, entitlements.aiLimit - record.ai_requests_used);
 
     return {
@@ -1413,6 +1667,31 @@ export function getSubscriptionSnapshot(
       communityOcrUtcDayKey: currentUtcDay,
       communityOcrUtcMonthKey: currentUtcMonth,
       ocrEmergencyStop,
+      communityAiDailyLimit: freeCommunityMode ? resolvedCommunityAiDailyLimitNum : null,
+      communityAiLimit: freeCommunityMode ? communityAiMonthlyMaxCredits : null,
+      communityAiDailyUsed,
+      communityAiMonthlyUsed,
+      communityAiDailyRemaining: freeCommunityMode ? aiAvailableAccumulatingCredits : null,
+      communityAiMonthlyRemaining: freeCommunityMode ? aiAvailableAccumulatingCredits : null,
+      communityAiEarnedCredits: freeCommunityMode
+        ? resolved.isAdminUnrestricted
+          ? null
+          : resolvedAiEarnedCredits
+        : null,
+      communityAiUsedCredits: communityAiMonthlyUsed,
+      communityAiAvailableCredits: aiAvailableAccumulatingCredits,
+      communityAiMonthlyMaxCredits: freeCommunityMode
+        ? aiEmergencyStop || hasAiRuntimeFailure || !hasValidCommunityAiLimits
+          ? 0
+          : communityAiMonthlyMaxCredits
+        : null,
+      communityAiDaysInMonth: daysInCurrentUtcMonth,
+      communityAiNextCreditAt,
+      communityAiMonthlyResetAt,
+      communityAiUtcDayKey: currentUtcDay,
+      communityAiUtcMonthKey: currentUtcMonth,
+      aiEmergencyStop,
+      aiRuntimeConfigError,
       isSimulated: resolved.isSimulated,
       simulatedPlan: resolved.simulatedPlan,
       isEntitlementLoading: resolved.isAdminUnrestricted ? false : authSess.isLoading,
@@ -1471,6 +1750,23 @@ export function getSubscriptionSnapshot(
     communityOcrUtcDayKey: getUtcDayKey(now),
     communityOcrUtcMonthKey: getUtcMonthKey(now),
     ocrEmergencyStop: false,
+    communityAiDailyLimit: null,
+    communityAiLimit: null,
+    communityAiDailyUsed: 0,
+    communityAiMonthlyUsed: 0,
+    communityAiDailyRemaining: null,
+    communityAiMonthlyRemaining: null,
+    communityAiEarnedCredits: null,
+    communityAiUsedCredits: 0,
+    communityAiAvailableCredits: null,
+    communityAiMonthlyMaxCredits: null,
+    communityAiDaysInMonth: getAiUtcDaysInMonth(now),
+    communityAiNextCreditAt: getNextAiUtcMidnightIso(now),
+    communityAiMonthlyResetAt: getNextAiUtcMonthResetIso(now),
+    communityAiUtcDayKey: getUtcDayKey(now),
+    communityAiUtcMonthKey: getUtcMonthKey(now),
+    aiEmergencyStop: false,
+    aiRuntimeConfigError: null,
     isSimulated: false,
     simulatedPlan: null,
     isEntitlementLoading: false,
@@ -1764,6 +2060,53 @@ export function checkAiAccess(
   const snapshot = getSubscriptionSnapshot(specificUid, now);
   const { record, entitlements, effectiveEntitlement, isAdminUnrestricted } = snapshot;
   const entitlementKey = mapAiFeatureToEntitlement(feature);
+  const useSession = doesUidUseAuthSession(specificUid) && authenticatedEntitlementSession;
+  const aiRuntimeConfigError = useSession
+    ? authenticatedEntitlementSession!.aiRuntimeConfigError
+    : null;
+  const isLoadingAuthSession = useSession ? authenticatedEntitlementSession!.isLoading : false;
+
+  if (snapshot.isEntitlementLoading || isLoadingAuthSession) {
+    if (!isAdminUnrestricted) {
+      return {
+        allowed: false,
+        reason: "entitlement_loading",
+        messageKey: "subscription.loadingEntitlementDesc",
+        plan: record.user_plan,
+        effectiveEntitlement,
+        isAdminUnrestricted: false,
+        freeCommunityMode: snapshot.freeCommunityMode,
+        isLoading: true,
+        used: snapshot.freeCommunityMode
+          ? snapshot.communityAiMonthlyUsed
+          : record.ai_requests_used,
+        limit: entitlements.aiLimit,
+        remaining: 0,
+      };
+    }
+  }
+
+  // Fail-closed AI emergency stop & runtime config guard — applies to ALL users including ADMIN_UNRESTRICTED
+  if (!snapshot.isSimulated && (snapshot.aiEmergencyStop || aiRuntimeConfigError)) {
+    return {
+      allowed: false,
+      reason: "service_unavailable",
+      denialCode: snapshot.aiEmergencyStop
+        ? "ai_emergency_stop"
+        : "ai_config_unavailable",
+      messageKey: "ai.credits.serviceTemporarilyDisabledErr",
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted,
+      freeCommunityMode: snapshot.freeCommunityMode,
+      error: aiRuntimeConfigError || "ai_emergency_stop",
+      used: snapshot.freeCommunityMode
+        ? snapshot.communityAiMonthlyUsed
+        : record.ai_requests_used,
+      limit: 0,
+      remaining: 0,
+    };
+  }
 
   if (isAdminUnrestricted) {
     return {
@@ -1771,24 +2114,14 @@ export function checkAiAccess(
       plan: record.user_plan,
       effectiveEntitlement: "ADMIN_UNRESTRICTED",
       isAdminUnrestricted: true,
-      used: record.ai_requests_used,
+      freeCommunityMode: snapshot.freeCommunityMode,
+      used: snapshot.freeCommunityMode
+        ? snapshot.communityAiMonthlyUsed
+        : record.ai_requests_used,
       limit: Number.POSITIVE_INFINITY,
       remaining: Number.POSITIVE_INFINITY,
-    };
-  }
-
-  if (snapshot.isEntitlementLoading) {
-    return {
-      allowed: false,
-      reason: "entitlement_loading",
-      messageKey: "subscription.loadingEntitlementDesc",
-      plan: record.user_plan,
-      effectiveEntitlement,
-      isAdminUnrestricted: false,
-      isLoading: true,
-      used: record.ai_requests_used,
-      limit: entitlements.aiLimit,
-      remaining: 0,
+      dailyUsed: snapshot.communityAiDailyUsed,
+      monthlyUsed: snapshot.communityAiMonthlyUsed,
     };
   }
 
@@ -1800,8 +2133,11 @@ export function checkAiAccess(
       plan: record.user_plan,
       effectiveEntitlement,
       isAdminUnrestricted: false,
+      freeCommunityMode: snapshot.freeCommunityMode,
       error: snapshot.entitlementError,
-      used: record.ai_requests_used,
+      used: snapshot.freeCommunityMode
+        ? snapshot.communityAiMonthlyUsed
+        : record.ai_requests_used,
       limit: entitlements.aiLimit,
       remaining: 0,
     };
@@ -1813,9 +2149,106 @@ export function checkAiAccess(
       plan: record.user_plan,
       effectiveEntitlement,
       isAdminUnrestricted: false,
-      used: record.ai_requests_used,
+      freeCommunityMode: snapshot.freeCommunityMode,
+      used: snapshot.freeCommunityMode
+        ? snapshot.communityAiMonthlyUsed
+        : record.ai_requests_used,
       limit: entitlements.aiLimit,
-      remaining: Math.max(0, entitlements.aiLimit - record.ai_requests_used),
+      remaining: snapshot.aiRemaining,
+    };
+  }
+
+  if (snapshot.freeCommunityMode && !snapshot.isSimulated) {
+    const dailyLimit = snapshot.communityAiDailyLimit ?? 0;
+    const monthlyMaxCredits = snapshot.communityAiMonthlyMaxCredits ?? 0;
+    const dailyUsed = snapshot.communityAiDailyUsed;
+    const usedCredits = snapshot.communityAiUsedCredits;
+    const earnedCredits = snapshot.communityAiEarnedCredits ?? 0;
+    const availableCredits = snapshot.communityAiAvailableCredits ?? 0;
+
+    if (dailyLimit <= 0 || monthlyMaxCredits <= 0 || !entitlements.features[entitlementKey]) {
+      return {
+        allowed: false,
+        reason: "service_unavailable",
+        denialCode: "ai_config_unavailable",
+        messageKey: "ai.credits.serviceTemporarilyDisabledErr",
+        plan: record.user_plan,
+        effectiveEntitlement,
+        isAdminUnrestricted: false,
+        freeCommunityMode: true,
+        used: usedCredits,
+        limit: 0,
+        remaining: 0,
+        earnedCredits: 0,
+        usedCredits,
+        availableCredits: 0,
+        monthlyMaxCredits: Math.max(0, monthlyMaxCredits),
+        daysInMonth: snapshot.communityAiDaysInMonth,
+        dailyCreditRate: Math.max(0, dailyLimit),
+        nextCreditAt: snapshot.communityAiNextCreditAt,
+        monthlyResetAt: snapshot.communityAiMonthlyResetAt,
+        dailyUsed,
+        dailyLimit: Math.max(0, dailyLimit),
+        dailyRemaining: 0,
+        monthlyUsed: usedCredits,
+        monthlyLimit: Math.max(0, monthlyMaxCredits),
+        monthlyRemaining: 0,
+      };
+    }
+
+    if (availableCredits <= 0) {
+      return {
+        allowed: false,
+        reason: "limit_reached",
+        denialCode: "no_credits_remaining",
+        messageKey: "ai.credits.noCreditsRemainingErr",
+        plan: record.user_plan,
+        effectiveEntitlement,
+        isAdminUnrestricted: false,
+        freeCommunityMode: true,
+        used: usedCredits,
+        limit: earnedCredits,
+        remaining: 0,
+        earnedCredits,
+        usedCredits,
+        availableCredits: 0,
+        monthlyMaxCredits,
+        daysInMonth: snapshot.communityAiDaysInMonth,
+        dailyCreditRate: dailyLimit,
+        nextCreditAt: snapshot.communityAiNextCreditAt,
+        monthlyResetAt: snapshot.communityAiMonthlyResetAt,
+        dailyUsed,
+        dailyLimit,
+        dailyRemaining: 0,
+        monthlyUsed: usedCredits,
+        monthlyLimit: monthlyMaxCredits,
+        monthlyRemaining: 0,
+      };
+    }
+
+    return {
+      allowed: true,
+      plan: record.user_plan,
+      effectiveEntitlement,
+      isAdminUnrestricted: false,
+      freeCommunityMode: true,
+      used: usedCredits,
+      limit: earnedCredits,
+      remaining: availableCredits,
+      earnedCredits,
+      usedCredits,
+      availableCredits,
+      monthlyMaxCredits,
+      daysInMonth: snapshot.communityAiDaysInMonth,
+      dailyCreditRate: dailyLimit,
+      nextCreditAt: snapshot.communityAiNextCreditAt,
+      monthlyResetAt: snapshot.communityAiMonthlyResetAt,
+      dailyUsed,
+      dailyLimit,
+      dailyRemaining: availableCredits,
+      monthlyUsed: usedCredits,
+      monthlyLimit: monthlyMaxCredits,
+      monthlyRemaining: availableCredits,
     };
   }
 
@@ -1823,6 +2256,7 @@ export function checkAiAccess(
     return {
       allowed: false,
       reason: "plan_restricted",
+      denialCode: "plan_restricted",
       messageKey:
         feature === "inventory_ai"
           ? "subscription.errors.inventoryRequiresPremium"
@@ -1830,6 +2264,7 @@ export function checkAiAccess(
       plan: record.user_plan,
       effectiveEntitlement,
       isAdminUnrestricted: false,
+      freeCommunityMode: false,
       used: record.ai_requests_used,
       limit: entitlements.aiLimit,
       remaining: 0,
@@ -1840,10 +2275,12 @@ export function checkAiAccess(
     return {
       allowed: false,
       reason: "limit_reached",
+      denialCode: "monthly_limit_reached",
       messageKey: "subscription.errors.monthlyLimitReached",
       plan: record.user_plan,
       effectiveEntitlement,
       isAdminUnrestricted: false,
+      freeCommunityMode: false,
       used: record.ai_requests_used,
       limit: entitlements.aiLimit,
       remaining: 0,
@@ -1855,6 +2292,7 @@ export function checkAiAccess(
     plan: record.user_plan,
     effectiveEntitlement,
     isAdminUnrestricted: false,
+    freeCommunityMode: false,
     used: record.ai_requests_used,
     limit: entitlements.aiLimit,
     remaining: Math.max(0, entitlements.aiLimit - record.ai_requests_used),
@@ -2672,9 +3110,15 @@ export function consumeAiUsage(
       ? options.requestId.trim()
       : createUsageRequestId();
 
+  const isCommunityAi = Boolean(
+    useSession &&
+      authenticatedEntitlementSession &&
+      snapshot.freeCommunityMode &&
+      !snapshot.isSimulated
+  );
+
   // Idempotent guard: duplicate invocation with same requestId never increments twice
   if (processedLocalUsageRequestIds.has(`${targetUid}:${requestId}`)) {
-    const entitlements = snapshot.entitlements;
     if (snapshot.isAdminUnrestricted) {
       return {
         allowed: true,
@@ -2683,13 +3127,45 @@ export function consumeAiUsage(
         effectiveEntitlement: "ADMIN_UNRESTRICTED",
         isAdminUnrestricted: true,
         freeCommunityMode: snapshot.freeCommunityMode,
-        used: current.ai_requests_used,
+        used: isCommunityAi ? snapshot.communityAiMonthlyUsed : current.ai_requests_used,
         limit: Number.POSITIVE_INFINITY,
         remaining: Number.POSITIVE_INFINITY,
+        dailyUsed: snapshot.communityAiDailyUsed,
+        monthlyUsed: snapshot.communityAiMonthlyUsed,
         record: current,
         requestId,
       };
     }
+    if (isCommunityAi) {
+      return {
+        allowed: true,
+        consumed: true,
+        plan: current.user_plan,
+        effectiveEntitlement: snapshot.effectiveEntitlement,
+        isAdminUnrestricted: false,
+        freeCommunityMode: true,
+        used: snapshot.communityAiUsedCredits,
+        limit: snapshot.communityAiEarnedCredits ?? 0,
+        remaining: snapshot.communityAiAvailableCredits ?? 0,
+        earnedCredits: snapshot.communityAiEarnedCredits ?? 0,
+        usedCredits: snapshot.communityAiUsedCredits,
+        availableCredits: snapshot.communityAiAvailableCredits ?? 0,
+        monthlyMaxCredits: snapshot.communityAiMonthlyMaxCredits,
+        daysInMonth: snapshot.communityAiDaysInMonth,
+        dailyCreditRate: snapshot.communityAiDailyLimit,
+        nextCreditAt: snapshot.communityAiNextCreditAt,
+        monthlyResetAt: snapshot.communityAiMonthlyResetAt,
+        dailyUsed: snapshot.communityAiDailyUsed,
+        dailyLimit: snapshot.communityAiDailyLimit ?? 0,
+        dailyRemaining: snapshot.communityAiAvailableCredits ?? 0,
+        monthlyUsed: snapshot.communityAiUsedCredits,
+        monthlyLimit: snapshot.communityAiMonthlyMaxCredits ?? 0,
+        monthlyRemaining: snapshot.communityAiAvailableCredits ?? 0,
+        record: current,
+        requestId,
+      };
+    }
+    const entitlements = snapshot.entitlements;
     return {
       allowed: true,
       consumed: true,
@@ -2710,7 +3186,97 @@ export function consumeAiUsage(
 
   rememberLocalRequestId(`${targetUid}:${requestId}`);
 
-  // Single-counter increment ONLY: never modify ocr_used
+  // In FREE_COMMUNITY_MODE, update ONLY dedicated Community AI daily/monthly counters.
+  // NEVER modify commercial `ai_requests_used` or sibling OCR counters!
+  if (isCommunityAi && authenticatedEntitlementSession) {
+    const currentDayKey = getUtcDayKey(now);
+    const currentMonthKey = getUtcMonthKey(now);
+    const nextDailyUsed =
+      (authenticatedEntitlementSession.communityAiUtcDayKey === currentDayKey
+        ? authenticatedEntitlementSession.communityAiDailyUsed
+        : 0) + 1;
+    const nextMonthlyUsed =
+      (authenticatedEntitlementSession.communityAiUtcMonthKey === currentMonthKey
+        ? authenticatedEntitlementSession.communityAiMonthlyUsed
+        : 0) + 1;
+
+    authenticatedEntitlementSession = {
+      ...authenticatedEntitlementSession,
+      communityAiDailyUsed: nextDailyUsed,
+      communityAiMonthlyUsed: nextMonthlyUsed,
+      communityAiUtcDayKey: currentDayKey,
+      communityAiUtcMonthKey: currentMonthKey,
+      pendingAiRequestIds: [
+        ...authenticatedEntitlementSession.pendingAiRequestIds,
+        requestId,
+      ],
+    };
+
+    const earnedCredits = snapshot.communityAiEarnedCredits ?? 0;
+    const nextAvailableCredits = snapshot.isAdminUnrestricted
+      ? Number.POSITIVE_INFINITY
+      : Math.max(0, earnedCredits - nextMonthlyUsed);
+
+    recordMonthlyUsageAnalytics(targetUid, "ai", feature, now);
+    dispatchSubscriptionUpdated(targetUid, current);
+    dispatchFeatureUsageEvent(mapAiCategoryToUsageFeatureName(feature), {
+      ...(options?.metadata || {}),
+      category: feature,
+      request_id: requestId,
+      plan: current.user_plan,
+      effectiveEntitlement: snapshot.effectiveEntitlement,
+      isAdminUnrestricted: snapshot.isAdminUnrestricted,
+      free_community_mode: true,
+    });
+
+    if (snapshot.isAdminUnrestricted) {
+      return {
+        allowed: true,
+        consumed: true,
+        plan: current.user_plan,
+        effectiveEntitlement: "ADMIN_UNRESTRICTED",
+        isAdminUnrestricted: true,
+        freeCommunityMode: true,
+        used: nextMonthlyUsed,
+        limit: Number.POSITIVE_INFINITY,
+        remaining: Number.POSITIVE_INFINITY,
+        dailyUsed: nextDailyUsed,
+        monthlyUsed: nextMonthlyUsed,
+        record: current,
+        requestId,
+      };
+    }
+
+    return {
+      allowed: true,
+      consumed: true,
+      plan: current.user_plan,
+      effectiveEntitlement: snapshot.effectiveEntitlement,
+      isAdminUnrestricted: false,
+      freeCommunityMode: true,
+      used: nextMonthlyUsed,
+      limit: earnedCredits,
+      remaining: nextAvailableCredits,
+      earnedCredits,
+      usedCredits: nextMonthlyUsed,
+      availableCredits: nextAvailableCredits,
+      monthlyMaxCredits: snapshot.communityAiMonthlyMaxCredits,
+      daysInMonth: snapshot.communityAiDaysInMonth,
+      dailyCreditRate: snapshot.communityAiDailyLimit,
+      nextCreditAt: snapshot.communityAiNextCreditAt,
+      monthlyResetAt: snapshot.communityAiMonthlyResetAt,
+      dailyUsed: nextDailyUsed,
+      dailyLimit: snapshot.communityAiDailyLimit ?? 0,
+      dailyRemaining: nextAvailableCredits,
+      monthlyUsed: nextMonthlyUsed,
+      monthlyLimit: snapshot.communityAiMonthlyMaxCredits ?? 0,
+      monthlyRemaining: nextAvailableCredits,
+      record: current,
+      requestId,
+    };
+  }
+
+  // Commercial plan mode: single-counter increment ONLY (never modify ocr_used)
   const nextRecord: SubscriptionRecord = {
     ...current,
     ai_requests_used: current.ai_requests_used + 1,
@@ -2846,6 +3412,47 @@ export function refundFeatureUsageLocal(
         new CustomEvent(FEATURE_USAGE_REFUND_EVENT, {
           detail: {
             feature_name: "OCR_SCAN",
+            request_id: cleanReqId,
+            reason: options?.reason || "execution_failed",
+          },
+        })
+      );
+    }
+
+    return { refunded: true, record: current };
+  }
+
+  const isCommunityAi = Boolean(
+    kind === "ai" &&
+      useSession &&
+      authenticatedEntitlementSession &&
+      authenticatedEntitlementSession.freeCommunityMode &&
+      !authenticatedEntitlementSession.simulatedPlan
+  );
+
+  if (isCommunityAi && useSession && authenticatedEntitlementSession) {
+    authenticatedEntitlementSession = {
+      ...authenticatedEntitlementSession,
+      communityAiDailyUsed: Math.max(
+        0,
+        authenticatedEntitlementSession.communityAiDailyUsed - 1
+      ),
+      communityAiMonthlyUsed: Math.max(
+        0,
+        authenticatedEntitlementSession.communityAiMonthlyUsed - 1
+      ),
+      pendingAiRequestIds: authenticatedEntitlementSession.pendingAiRequestIds.filter(
+        (id) => id !== cleanReqId
+      ),
+    };
+
+    dispatchSubscriptionUpdated(targetUid, current);
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(FEATURE_USAGE_REFUND_EVENT, {
+          detail: {
+            feature_name: mapAiCategoryToUsageFeatureName(options?.feature || "ai_chat"),
             request_id: cleanReqId,
             reason: options?.reason || "execution_failed",
           },

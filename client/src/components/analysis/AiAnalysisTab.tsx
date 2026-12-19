@@ -103,10 +103,12 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
     snapshot,
     canUse,
     checkAi,
-    consumeAi,
+    consumeAiAuthoritative,
+    refundAi,
     isEntitlementLoading,
     entitlementError,
   } = useSubscription();
+  const [isRefreshingAnalysis, setIsRefreshingAnalysis] = useState(false);
   const [selectedFilter, setSelectedFilter] = useState<FilterCategory>("all");
   const [summaryScope, setSummaryScope] = useState<"current" | "all">("current");
   const [analysisRevision, setAnalysisRevision] = useState(0);
@@ -222,7 +224,8 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
     return analysis.insights.filter((item) => item.category === selectedFilter);
   }, [analysis, selectedFilter]);
 
-  const handleRefreshAnalysis = () => {
+  const handleRefreshAnalysis = async () => {
+    if (isRefreshingAnalysis) return;
     const access = checkAi("ai_analysis");
     if (!access.allowed) {
       if (access.reason === "plan_restricted") {
@@ -232,13 +235,27 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
       setAiGateNotice(access);
       return;
     }
-    const consumed = consumeAi("ai_analysis");
-    if (!consumed.allowed || !consumed.consumed) {
-      setAiGateNotice(consumed);
-      return;
+    setIsRefreshingAnalysis(true);
+    let reservedRequestId: string | undefined;
+    try {
+      const consumed = await consumeAiAuthoritative("ai_analysis", {
+        source: "ai_analysis_refresh",
+      });
+      if (!consumed.allowed || !consumed.consumed) {
+        setAiGateNotice(consumed);
+        return;
+      }
+      reservedRequestId = consumed.requestId;
+      setAiGateNotice(null);
+      setAnalysisRevision((v) => v + 1);
+    } catch (err) {
+      if (reservedRequestId) {
+        await refundAi(reservedRequestId, "ai_analysis", "execution_failed");
+      }
+      console.warn("[AiAnalysisTab] Refresh failed:", err);
+    } finally {
+      setIsRefreshingAnalysis(false);
     }
-    setAiGateNotice(null);
-    setAnalysisRevision((v) => v + 1);
   };
 
   const handleRequestMonthlyReview = () => {
@@ -355,24 +372,39 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={!aiAnalysisAccess.allowed}
-              onClick={handleRefreshAnalysis}
-              className="min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white/15 hover:bg-white/25 disabled:opacity-50 disabled:cursor-not-allowed text-white border border-white/20 font-semibold text-xs sm:text-sm inline-flex items-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
-            >
-              <RefreshCw className="w-4 h-4 shrink-0" />
-              <span>{t("subscription.refreshAnalysisBtn")}</span>
-            </button>
-            <button
-              type="button"
-              disabled={!monthlyReviewAccess.allowed}
-              onClick={handleRequestMonthlyReview}
-              className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white hover:bg-indigo-50 disabled:opacity-50 disabled:cursor-not-allowed text-indigo-900 font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition-all cursor-pointer active:scale-[0.98]"
-            >
-              <span>{t("ai.monthlyReviewBtn")}</span>
-            </button>
+          <div className="flex flex-col items-start md:items-end gap-2 shrink-0">
+            {snapshot.freeCommunityMode &&
+              !snapshot.isSimulated &&
+              !snapshot.isAdminUnrestricted && (
+                <span className="text-[11px] font-semibold text-indigo-100/90 tabular-nums px-2.5 py-1 rounded-lg bg-white/10 border border-white/15">
+                  {t("ai.credits.availableLabel")}:{" "}
+                  {snapshot.communityAiAvailableCredits ?? 0} /{" "}
+                  {snapshot.communityAiEarnedCredits ?? 0}
+                </span>
+              )}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={!aiAnalysisAccess.allowed || isRefreshingAnalysis}
+                onClick={() => void handleRefreshAnalysis()}
+                className="min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white/15 hover:bg-white/25 disabled:opacity-50 disabled:cursor-not-allowed text-white border border-white/20 font-semibold text-xs sm:text-sm inline-flex items-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
+              >
+                <RefreshCw
+                  className={`w-4 h-4 shrink-0 ${
+                    isRefreshingAnalysis ? "animate-spin" : ""
+                  }`}
+                />
+                <span>{t("subscription.refreshAnalysisBtn")}</span>
+              </button>
+              <button
+                type="button"
+                disabled={!monthlyReviewAccess.allowed || isRefreshingAnalysis}
+                onClick={handleRequestMonthlyReview}
+                className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white hover:bg-indigo-50 disabled:opacity-50 disabled:cursor-not-allowed text-indigo-900 font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition-all cursor-pointer active:scale-[0.98]"
+              >
+                <span>{t("ai.monthlyReviewBtn")}</span>
+              </button>
+            </div>
           </div>
         </div>
 

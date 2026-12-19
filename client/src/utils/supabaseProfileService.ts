@@ -974,6 +974,10 @@ export async function loadAppRuntimeConfig(client: SupabaseClient): Promise<{
       communityOcrMonthlyLimit: null,
       ocrEmergencyStop: true,
       runtimeConfigAvailable: false,
+      communityAiDailyLimit: null,
+      communityAiMonthlyLimit: null,
+      aiEmergencyStop: true,
+      aiRuntimeConfigAvailable: false,
       updatedAt: null,
     },
     error: errorMessage,
@@ -1000,8 +1004,12 @@ export async function loadAppRuntimeConfig(client: SupabaseClient): Promise<{
     }
 
     const raw = data as Record<string, unknown>;
-    const available = raw.runtime_config_available !== false;
-    if (!available) {
+    const ocrAvailable = raw.runtime_config_available !== false;
+    const aiAvailable =
+      raw.ai_runtime_config_available !== undefined
+        ? raw.ai_runtime_config_available !== false
+        : ocrAvailable;
+    if (!ocrAvailable && !aiAvailable) {
       return failClosed("Runtime configuration row is missing or invalid.");
     }
 
@@ -1010,10 +1018,20 @@ export async function loadAppRuntimeConfig(client: SupabaseClient): Promise<{
     const parsedMonthlyLimit = parsePositiveIntLimit(
       raw.community_ocr_monthly_limit ?? raw.monthly_max_credits
     );
+    const parsedAiDailyLimit = parsePositiveIntLimit(
+      raw.community_ai_daily_limit ?? raw.ai_daily_credit_rate
+    );
+    const parsedAiMonthlyLimit = parsePositiveIntLimit(
+      raw.community_ai_monthly_limit ?? raw.ai_monthly_max_credits
+    );
 
-    if (freeCommunityMode && (parsedDailyLimit === null || parsedMonthlyLimit === null)) {
-      return failClosed("Community OCR limits are missing or invalid.");
+    if (freeCommunityMode && (parsedDailyLimit === null || parsedMonthlyLimit === null) && (parsedAiDailyLimit === null || parsedAiMonthlyLimit === null)) {
+      return failClosed("Community resource limits are missing or invalid.");
     }
+
+    const aiConfigValid =
+      aiAvailable &&
+      (!freeCommunityMode || (parsedAiDailyLimit !== null && parsedAiMonthlyLimit !== null));
 
     return {
       config: {
@@ -1030,7 +1048,15 @@ export async function loadAppRuntimeConfig(client: SupabaseClient): Promise<{
         monthlyResetAt:
           typeof raw.monthly_reset_at === "string" ? raw.monthly_reset_at : null,
         ocrEmergencyStop: Boolean(raw.ocr_emergency_stop),
-        runtimeConfigAvailable: true,
+        runtimeConfigAvailable: ocrAvailable && (!freeCommunityMode || (parsedDailyLimit !== null && parsedMonthlyLimit !== null)),
+        aiCreditModel:
+          typeof raw.ai_credit_model === "string" ? raw.ai_credit_model : "accumulating_daily_utc",
+        communityAiDailyLimit: parsedAiDailyLimit,
+        communityAiMonthlyLimit: parsedAiMonthlyLimit,
+        aiMonthlyMaxCredits:
+          parsePositiveIntLimit(raw.ai_monthly_max_credits) ?? parsedAiMonthlyLimit,
+        aiEmergencyStop: Boolean(raw.ai_emergency_stop) || !aiConfigValid,
+        aiRuntimeConfigAvailable: aiConfigValid,
         updatedAt:
           typeof raw.updated_at === "string" ? raw.updated_at : null,
       },
@@ -1091,6 +1117,15 @@ export async function loadCommunityOcrUsageSnapshot(
       parseNullableInt(raw.available_credits) ??
       (earnedCredits !== null ? Math.max(0, earnedCredits - monthlyUsed) : null);
 
+    const aiMonthlyUsed = parseNonNeg(raw.ai_used_credits ?? raw.community_ai_monthly_used);
+    const aiMonthlyMaxCredits = parseNullableInt(
+      raw.ai_monthly_max_credits ?? raw.community_ai_monthly_limit
+    );
+    const aiEarnedCredits = parseNullableInt(raw.ai_earned_credits);
+    const aiAvailableCredits =
+      parseNullableInt(raw.ai_available_credits) ??
+      (aiEarnedCredits !== null ? Math.max(0, aiEarnedCredits - aiMonthlyUsed) : null);
+
     return {
       snapshot: {
         freeCommunityMode: Boolean(raw.free_community_mode),
@@ -1114,13 +1149,27 @@ export async function loadCommunityOcrUsageSnapshot(
         monthlyResetAt: parseOptStr(raw.monthly_reset_at),
         utcDayKey: parseOptStr(raw.utc_day_key) || fallbackDay,
         utcMonthKey: parseOptStr(raw.utc_month_key) || fallbackMonth,
+        aiCreditModel: parseOptStr(raw.ai_credit_model) || "accumulating_daily_utc",
+        aiDailyRate: parseNullableInt(raw.ai_daily_credit_rate ?? raw.community_ai_daily_limit),
+        aiDailyUsed: parseNonNeg(raw.community_ai_daily_used),
+        aiDailyLimit: parseNullableInt(raw.community_ai_daily_limit),
+        aiDailyRemaining: aiAvailableCredits,
+        aiMonthlyUsed,
+        aiMonthlyLimit: aiMonthlyMaxCredits,
+        aiMonthlyRemaining: aiAvailableCredits,
+        aiEarnedCredits,
+        aiUsedCredits: aiMonthlyUsed,
+        aiAvailableCredits,
+        aiMonthlyMaxCredits,
+        aiNextCreditAt: parseOptStr(raw.ai_next_credit_at ?? raw.next_credit_at),
+        aiMonthlyResetAt: parseOptStr(raw.ai_monthly_reset_at ?? raw.monthly_reset_at),
       },
       error: null,
     };
   } catch (err: any) {
     return {
       snapshot: null,
-      error: err?.message || "Unable to load community OCR usage.",
+      error: err?.message || "Unable to load community usage.",
     };
   }
 }
@@ -1207,6 +1256,7 @@ type UsageMutationOutcome = {
   availableCredits?: number | null;
   monthlyMaxCredits?: number | null;
   daysInMonth?: number | null;
+  dailyCreditRate?: number | null;
   registrationUtcDate?: string | null;
   nextCreditAt?: string | null;
   monthlyResetAt?: string | null;
@@ -1321,6 +1371,7 @@ export async function consumeFeatureUsageViaRpc(
       available_credits?: number | null;
       monthly_max_credits?: number | null;
       days_in_month?: number | null;
+      daily_credit_rate?: number | null;
       registration_utc_date?: string | null;
       next_credit_at?: string | null;
       monthly_reset_at?: string | null;
@@ -1360,6 +1411,7 @@ export async function consumeFeatureUsageViaRpc(
       availableCredits: parseNullableNum(payload.available_credits),
       monthlyMaxCredits: parseNullableNum(payload.monthly_max_credits),
       daysInMonth: parseNullableNum(payload.days_in_month),
+      dailyCreditRate: parseNullableNum(payload.daily_credit_rate),
       registrationUtcDate: parseOptStr(payload.registration_utc_date),
       nextCreditAt: parseOptStr(payload.next_credit_at),
       monthlyResetAt: parseOptStr(payload.monthly_reset_at),
@@ -1368,6 +1420,8 @@ export async function consumeFeatureUsageViaRpc(
     const isUnbypassableBlock =
       payload.reason === "ocr_emergency_stop" ||
       payload.reason === "ocr_config_unavailable" ||
+      payload.reason === "ai_emergency_stop" ||
+      payload.reason === "ai_config_unavailable" ||
       payload.reason === "global_daily_limit_reached" ||
       payload.reason === "global_monthly_limit_reached" ||
       payload.reason === "global_limit_reached";
@@ -1375,7 +1429,9 @@ export async function consumeFeatureUsageViaRpc(
     if (!payload.allowed && (!payload.is_admin_unrestricted || isUnbypassableBlock)) {
       const mappedReason =
         payload.reason === "ocr_emergency_stop" ||
-        payload.reason === "ocr_config_unavailable"
+        payload.reason === "ocr_config_unavailable" ||
+        payload.reason === "ai_emergency_stop" ||
+        payload.reason === "ai_config_unavailable"
           ? "service_unavailable"
           : payload.reason === "no_credits_remaining" ||
             payload.reason === "daily_limit_reached" ||
@@ -1390,6 +1446,8 @@ export async function consumeFeatureUsageViaRpc(
         payload.reason === "no_credits_remaining" ||
         payload.reason === "ocr_emergency_stop" ||
         payload.reason === "ocr_config_unavailable" ||
+        payload.reason === "ai_emergency_stop" ||
+        payload.reason === "ai_config_unavailable" ||
         payload.reason === "daily_limit_reached" ||
         payload.reason === "monthly_limit_reached" ||
         payload.reason === "global_daily_limit_reached" ||
@@ -1518,10 +1576,21 @@ export async function logFeatureUsageToSupabase(
       return res;
     }
 
+    if (!isOcr && (!runtimeCfg.aiRuntimeConfigAvailable || runtimeCfg.aiEmergencyStop || isCommunityModeActive)) {
+      const res: UsageMutationOutcome = {
+        logged: false,
+        blocked: true,
+        reason: "service_unavailable",
+        denialCode: runtimeCfg.aiEmergencyStop ? "ai_emergency_stop" : "ai_config_unavailable",
+        updatedStats: current,
+        requestId: rawReqId,
+      };
+      rememberCompletedUsageRequest(cacheKey, res);
+      return res;
+    }
+
     if (!isAdminAccount) {
-      if (isCommunityModeActive) {
-        // AI features remain unlimited without modifying commercial usage counters
-      } else {
+      {
         const activeLimits = limits[planState.effectivePlan] || DEFAULT_SUPABASE_LIMITS.BASIC;
         const limit = isOcr ? activeLimits.ocr_limit : activeLimits.ai_limit;
         const used = isOcr
@@ -1688,6 +1757,7 @@ export async function refundFeatureUsageToSupabase(
   if (!cleanReqId) {
     return { refunded: false, error: "request_id is required for refund." };
   }
+  const isOcr = featureName === "OCR_SCAN";
 
   return enqueueUserUsageMutation(userId, async () => {
     try {
@@ -1754,19 +1824,19 @@ export async function refundFeatureUsageToSupabase(
       // Fallback below
     }
 
-    const isOcr = featureName === "OCR_SCAN";
-    if (isOcr) {
-      const runtimeOutcome = await loadAppRuntimeConfig(client);
-      if (
-        !runtimeOutcome.config.runtimeConfigAvailable ||
-        runtimeOutcome.config.freeCommunityMode
-      ) {
-        completedUsageRequestsCache.delete(`${userId}:${cleanReqId}`);
-        return {
-          refunded: false,
-          error: "Community OCR refunds require server refund_feature_usage RPC.",
-        };
-      }
+    const runtimeOutcome = await loadAppRuntimeConfig(client);
+    if (
+      !runtimeOutcome.config.runtimeConfigAvailable ||
+      !runtimeOutcome.config.aiRuntimeConfigAvailable ||
+      runtimeOutcome.config.freeCommunityMode
+    ) {
+      completedUsageRequestsCache.delete(`${userId}:${cleanReqId}`);
+      return {
+        refunded: false,
+        error: isOcr
+          ? "Community OCR refunds require server refund_feature_usage RPC."
+          : "Community AI refunds require server refund_feature_usage RPC.",
+      };
     }
     await client
       .from("feature_usage_logs")

@@ -820,14 +820,56 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
                       : `${user.communityOcrEarnedCredits ?? "—"} / ${user.communityOcrMonthlyMaxCredits ?? "—"}`}
                   </span>
                 </div>
-                <div className="flex items-center justify-between py-1.5">
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800/80">
                   <span className="text-slate-600 dark:text-slate-400">
-                    Credits Available Now
+                    OCR Credits Available Now
                   </span>
                   <span className="font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
                     {isAdminAccount
                       ? "Unlimited (Global cap applies)"
                       : user.communityOcrAvailableCredits ?? "—"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800/80">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    AI Used Today (UTC)
+                    {freeCommunityMode ? "" : " (Paused)"}
+                  </span>
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {isAdminAccount
+                      ? `${user.communityAiDailyUsed ?? 0} (Exempt per-user; global cap applies)`
+                      : user.communityAiDailyUsed ?? 0}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800/80">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    AI Used This Month (UTC)
+                    {freeCommunityMode ? "" : " (Paused)"}
+                  </span>
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {isAdminAccount
+                      ? `${user.communityAiMonthlyUsed ?? 0} (Exempt per-user; global cap applies)`
+                      : user.communityAiMonthlyUsed ?? 0}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5 border-b border-slate-100 dark:border-slate-800/80">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    AI Credits Earned This Month (UTC)
+                  </span>
+                  <span className="font-semibold tabular-nums text-slate-900 dark:text-white">
+                    {isAdminAccount
+                      ? "Exempt (Admin Unrestricted)"
+                      : `${user.communityAiEarnedCredits ?? "—"} / ${user.communityAiMonthlyMaxCredits ?? "—"}`}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1.5">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    AI Credits Available Now
+                  </span>
+                  <span className="font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
+                    {isAdminAccount
+                      ? "Unlimited (Global cap applies)"
+                      : user.communityAiAvailableCredits ?? "—"}
                   </span>
                 </div>
               </div>

@@ -149,6 +149,7 @@ export const de: TranslationShape<TranslationSchema> = {
     label: "Sprache",
     switchLanguageAria: "Oberflächensprache auswählen",
     menuTitle: "Oberflächensprache",
+    settingsDesc: "Wählen Sie Ihre bevorzugte Oberflächensprache. Änderungen werden sofort wirksam.",
     bg: "Български",
     en: "English",
     es: "Español",
@@ -184,6 +185,96 @@ export const de: TranslationShape<TranslationSchema> = {
     },
     aboutDescription:
       "Diese App wurde entwickelt, um die Verwaltung persönlicher und familiärer Finanzen, das Verfolgen von Ausgaben und die Sparplanung einfacher zu machen.",
+    aboutFeaturesBtn: "Hauptfunktionen der App",
+    aboutFeaturesBackBtn: "Zurück",
+    featuresList: {
+      subtitle: "Entdecken Sie die wichtigsten Werkzeuge von Budget Force 365 für Ihre persönlichen und familiären Finanzen.",
+      categories: {
+        planning: "Budget, Ziele & Berichte",
+        ai: "Scan & KI-Werkzeuge",
+        inventory: "Inventar & Einkauf",
+        sync: "Sicherung, Import & Sync",
+        alerts: "Benachrichtigungen",
+      },
+      items: {
+        incomeExpenses: {
+          title: "Einnahmen und Ausgaben",
+          description: "Erfassen Sie tägliche Ausgaben und monatliche Einnahmen übersichtlich nach Kategorien und Monaten.",
+        },
+        budgets: {
+          title: "Budgets",
+          description: "Legen Sie monatliche Limits pro Kategorie fest und verfolgen Sie den Budgetverlauf in Echtzeit.",
+        },
+        savingsGoals: {
+          title: "Ersparnisse und Sparziele",
+          description: "Planen Sie Ersparnisse und verfolgen Sie den Fortschritt für jedes persönliche oder familiäre Ziel.",
+        },
+        emergencyFund: {
+          title: "Notgroschen",
+          description: "Bauen Sie eine eigene finanzielle Reserve für unerwartete Ausgaben auf und behalten Sie sie im Blick.",
+        },
+        financialCalendar: {
+          title: "Finanzkalender",
+          description: "Sehen Sie Einnahmen, Ausgaben und wiederkehrende Zahlungen Tag für Tag im Kalender.",
+        },
+        reportsStatistics: {
+          title: "Berichte und Statistiken",
+          description: "Analysieren Sie Ausgabentrends mit Diagrammen, Monatsvergleichen und Kategorieübersichten.",
+        },
+        receiptOcr: {
+          title: "OCR-Belegscan",
+          description: "Scannen Sie Kassenbons per Kamera oder Galerie, um Händler, Summen und Positionen automatisch zu erkennen.",
+        },
+        aiChat: {
+          title: "KI-Chat",
+          description: "Stellen Sie Fragen zu Ihren Finanzen und erhalten Sie Hinweise auf Basis Ihrer erfassten Daten.",
+        },
+        aiAnalysis: {
+          title: "KI-Analyse",
+          description: "Erhalten Sie strukturierte Einblicke in Ausgabenmuster, Gewohnheiten und Sparpotenziale.",
+        },
+        monthlyAiReview: {
+          title: "Monatlicher KI-Rückblick",
+          description: "Lesen Sie eine kompakte Monatsauswertung Ihrer Einnahmen, Ausgaben und finanziellen Fortschritte.",
+        },
+        homeInventory: {
+          title: "Haushaltsinventar",
+          description: "Organisieren Sie Haushaltsartikel, Vorräte und Verbrauchsgüter an einem zentralen Ort.",
+        },
+        inventoryAnalytics: {
+          title: "Inventaranalyse",
+          description: "Verfolgen Sie Kaufhäufigkeit, Bestände und Ausgaben je Inventarartikel.",
+        },
+        addInventoryFromExpenses: {
+          title: "Artikel aus Ausgaben hinzufügen",
+          description: "Übertragen Sie gekaufte Artikel direkt aus einer gespeicherten Ausgabe ins Haushaltsinventar.",
+        },
+        shoppingChecklist: {
+          title: "Einkaufsliste",
+          description: "Erstellen Sie Einkaufslisten und wandeln Sie abgehakte Artikel direkt in Ausgaben um.",
+        },
+        googleDriveBackup: {
+          title: "Google Drive Sicherung & Wiederherstellung",
+          description: "Erstellen und stellen Sie persönliche Backups sicher in Ihrem Google Drive wieder her.",
+        },
+        dataImportExport: {
+          title: "Datenimport und -export",
+          description: "Exportieren und importieren Sie Ihre Finanzdaten in gängigen Formaten zur Archivierung und Auswertung.",
+        },
+        supabaseCloudSync: {
+          title: "Supabase Cloud-Synchronisation",
+          description: "Synchronisieren Sie Ihre Finanzdaten und Einstellungen sicher über die Cloud hinweg.",
+        },
+        multiDeviceAccess: {
+          title: "Zugriff auf mehreren Geräten",
+          description: "Greifen Sie nach der Anmeldung auf Smartphone, Tablet und Desktop auf Ihre aktuellen Finanzen zu.",
+        },
+        notifications: {
+          title: "Benachrichtigungen",
+          description: "Erhalten Sie hilfreiche Hinweise und Erinnerungen zu Budgets, Rechnungen und fälligen Zahlungen.",
+        },
+      },
+    },
     feedbackTitle: "Fehlermeldungen & Funktionswünsche",
     feedbackLine1:
       "Haben Sie einen Fehler gefunden oder eine Idee für eine neue Funktion?",
@@ -1985,6 +2076,21 @@ export const de: TranslationShape<TranslationSchema> = {
     refreshBtn: "Analyse aktualisieren",
     monthlyReviewBtn: "✨ Monatsrückblick",
     monthlyReviewPrompt: "Erstelle meinen monatlichen Finanzrückblick",
+    credits: {
+      availableLabel: "Verfügbare KI-Credits",
+      usedTodayUtcLabel: "KI heute genutzt (UTC)",
+      usedThisMonthSummary: "In diesem Monat genutzte KI-Anfragen: {used} von {earned} (Monatslimit {max})",
+      accumulatingHint: "Du erhältst {daily} KI-Credits pro UTC-Kalendertag. Ungenutzte Credits sammeln sich im aktuellen Monat an (bis zu {max}) und verfallen zum Beginn des nächsten UTC-Monats.",
+      sharedPoolHint: "Gemeinsam genutzt für KI-Chat, Finanzanalyse, Monatsrückblick und Inventar-KI.",
+      globalCapacityHint: "Die gemeinsame KI-Kapazität hat das Schutzlimit für den aktuellen UTC-Zeitraum erreicht. Bitte versuche es später erneut.",
+      noCreditsRemainingErr: "Du hast alle verfügbaren KI-Anfragen aufgebraucht. Deine nächsten Credits sind morgen verfügbar.",
+      noCreditsRemainingOnDateErr: "Du hast alle verfügbaren KI-Anfragen aufgebraucht. Deine nächsten Credits sind am {date} verfügbar.",
+      globalLimitReachedErr: "Die KI-Dienstkapazität ist für diesen Zeitraum vorübergehend erreicht. Bitte versuche es später erneut.",
+      globalDailyLimitReachedErr: "Die tägliche KI-Dienstkapazität ist vorübergehend erreicht. Bitte versuche es morgen (UTC) erneut.",
+      globalMonthlyLimitReachedErr: "Die monatliche KI-Dienstkapazität ist vorübergehend erreicht. Bitte versuche es nächsten Monat (UTC) erneut.",
+      serviceTemporarilyDisabledErr: "KI-Funktionen sind vorübergehend wegen Wartung pausiert.",
+      serviceTemporarilyDisabledShort: "KI pausiert",
+    },
     applyBudgetBtn: "Auf Budgets anwenden",
     savingsRateTitle: "Sparquote",
     ofIncomeLabel: "der Einnahmen",
@@ -2629,9 +2735,10 @@ export const de: TranslationShape<TranslationSchema> = {
     trialLimitReachedErr: "Ihr Testlimit für das Scannen von Belegen wurde erreicht.",
     monthlyLimitReachedErr: "Das monatliche Limit für das Scannen von Belegen wurde erreicht.",
     workerUnavailableErr: "Der Beleg-Scan-Dienst ist vorübergehend nicht verfügbar. Bitte versuchen Sie es erneut.",
-    freeLimitReachedErr: "Sie haben alle verfügbaren Beleg-Scans aufgebraucht. Ihr nächster kostenloser Scan wird morgen verfügbar sein.",
-    dailyLimitReachedErr: "Sie haben alle verfügbaren Beleg-Scans aufgebraucht. Ihr nächster kostenloser Scan wird morgen verfügbar sein.",
-    noCreditsRemainingErr: "Sie haben alle verfügbaren Beleg-Scans aufgebraucht. Ihr nächster kostenloser Scan wird morgen verfügbar sein.",
+    freeLimitReachedErr: "Sie haben alle verfügbaren Beleg-Scans aufgebraucht. Ihr nächster Scan wird morgen verfügbar sein.",
+    dailyLimitReachedErr: "Sie haben alle verfügbaren Beleg-Scans aufgebraucht. Ihr nächster Scan wird morgen verfügbar sein.",
+    noCreditsRemainingErr: "Sie haben alle verfügbaren Beleg-Scans aufgebraucht. Ihr nächster Scan wird morgen verfügbar sein.",
+    noCreditsRemainingOnDateErr: "Sie haben alle verfügbaren Beleg-Scans aufgebraucht. Ihr nächster Scan wird am {date} verfügbar sein.",
     serviceTemporarilyDisabledErr: "Der OCR-Scan-Dienst ist vorübergehend wegen Wartung pausiert.",
     globalLimitReachedErr: "Das Scannen von Belegen ist aufgrund hoher Auslastung vorübergehend nicht verfügbar.",
     globalDailyLimitReachedErr: "Das Scannen von Belegen ist aufgrund hoher Auslastung vorübergehend nicht verfügbar.",
@@ -3308,6 +3415,8 @@ export const de: TranslationShape<TranslationSchema> = {
     creditsEarnedThisMonth: "Diesen Monat erhaltene Guthaben",
     creditsUsedThisMonth: "Diesen Monat genutzte Guthaben",
     creditsAvailableNow: "Aktuell verfügbare Guthaben",
+    scansAvailableLabel: "Verfügbare Scans",
+    scansUsedThisMonthSummary: "Diesen Monat genutzte Scans: {used} von {earned} (Monatsmax. {max})",
     creditScheduleTitle: "Guthaben-Zeitplan",
     nextCreditAvailability: "Nächstes verfügbares Guthaben",
     monthlyResetDate: "Monatliches Zurücksetzungsdatum",

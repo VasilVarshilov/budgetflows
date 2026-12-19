@@ -54,7 +54,7 @@ const RESOURCES: Record<SupportedLanguage, Record<string, unknown>> = {
 
 check("Legal constants and 7-language bundles exist cleanly", () => {
   assert.equal(CURRENT_TERMS_VERSION, "2.0-community");
-  assert.equal(LEGAL_LAST_UPDATED_DATE, "2026-12-16");
+  assert.equal(LEGAL_LAST_UPDATED_DATE, "2026-12-18");
   for (const lang of LANGUAGES) {
     assert.ok(LEGAL_BUNDLES[lang], `Missing bundle for ${lang}`);
     const privacy = getLegalDocument(lang, "privacy");
@@ -64,15 +64,20 @@ check("Legal constants and 7-language bundles exist cleanly", () => {
   }
 });
 
-check("Privacy Policy and Terms disclose accurate infrastructure, placeholders, Drive appDataFolder, Revolut voluntary support, and tracker disavowals across all 7 languages", () => {
+check("Privacy Policy and Terms resolve all placeholders and disclose verified operator, West EU Supabase region, CPDP, Drive appDataFolder, Revolut, and tracker disavowals across all 7 languages", () => {
   for (const lang of LANGUAGES) {
     const privacyText = JSON.stringify(getLegalDocument(lang, "privacy"));
     const termsText = JSON.stringify(getLegalDocument(lang, "terms"));
     const combined = `${privacyText}\n${termsText}`;
 
-    assert.match(combined, /\[PLACEHOLDER:/, `${lang}: missing [PLACEHOLDER: ...] markers`);
+    assert.doesNotMatch(combined, /\[PLACEHOLDER:/i, `${lang}: unresolved [PLACEHOLDER: ...] markers remain`);
+    assert.doesNotMatch(combined, /Standard Contractual Clauses|\bSCCs?\b/i, `${lang}: unverified blanket SCC claim found`);
     assert.match(combined, /GitHub Pages/i, `${lang}: missing GitHub Pages disclosure`);
     assert.match(combined, /Supabase/i, `${lang}: missing Supabase disclosure`);
+    assert.match(privacyText, /West EU/i, `${lang}: missing Supabase West EU disclosure`);
+    assert.match(privacyText, /eu-west-1/, `${lang}: missing Supabase eu-west-1 region disclosure`);
+    assert.match(privacyText, /https:\/\/cpdp\.bg\//, `${lang}: missing CPDP website`);
+    assert.match(privacyText, /kzld@cpdp\.bg/, `${lang}: missing CPDP email`);
     assert.match(combined, /Cloudflare/i, `${lang}: missing Cloudflare disclosure`);
     assert.match(combined, /budgetflows/, `${lang}: missing budgetflows Worker identity`);
     assert.match(combined, /Gemini/i, `${lang}: missing Gemini OCR disclosure`);
@@ -83,8 +88,27 @@ check("Privacy Policy and Terms disclose accurate infrastructure, placeholders, 
     assert.doesNotMatch(combined, /vasil\.varshilov13@gmail\.com/, `${lang}: stale admin email leaked into legal docs`);
     if (lang === "bg") {
       assert.match(combined, /Васил Вършилов/, "bg: missing Cyrillic operator name");
+      assert.match(combined, /Пловдив, България/, "bg: missing Plovdiv, Bulgaria");
+      assert.match(
+        privacyText,
+        /Основната база данни на Budget Force 365 се хоства чрез Supabase в региона West EU \(Ирландия\), Европейски съюз\./,
+        "bg: missing verbatim Supabase West EU (Ireland) sentence"
+      );
+      assert.match(
+        privacyText,
+        /Budget Force 365 използва технически и диагностични логове за осигуряване на сигурността, установяване на грешки и поддържане на нормалната работа на приложението\./,
+        "bg: missing verbatim technical logs retention base sentence"
+      );
     } else {
       assert.match(combined, /Vasil Varshilov/, `${lang}: missing Latin operator name`);
+      assert.match(combined, /Plovdiv/, `${lang}: missing Plovdiv location`);
+    }
+    if (lang === "en") {
+      assert.match(
+        privacyText,
+        /The primary database of Budget Force 365 is hosted through Supabase in the West EU \(Ireland\) region, European Union\./,
+        "en: missing verbatim Supabase West EU (Ireland) sentence"
+      );
     }
 
     // Ensure analytics disavowal section explicitly names and disavows trackers

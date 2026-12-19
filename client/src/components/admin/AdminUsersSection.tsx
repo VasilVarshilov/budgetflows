@@ -371,6 +371,7 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                     <th className="py-3 px-3">Trial End</th>
                     <th className="py-3 px-3">Last Login</th>
                     {freeCommunityMode && <th className="py-3 px-3">Community OCR</th>}
+                    {freeCommunityMode && <th className="py-3 px-3">Community AI</th>}
                     <th className="py-3 px-3">Devices</th>
                     <th className="py-3 px-4">Cloud Sync</th>
                   </tr>
@@ -415,6 +416,21 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                               {u.communityOcrEarnedCredits ?? "—"} earned ·{" "}
                               {u.communityOcrMonthlyUsed ?? 0} used ·{" "}
                               <strong>{u.communityOcrAvailableCredits ?? "—"}</strong> avail
+                            </span>
+                          )}
+                        </td>
+                      )}
+                      {freeCommunityMode && (
+                        <td className="py-3 px-3 whitespace-nowrap tabular-nums text-indigo-700 dark:text-indigo-200 font-medium">
+                          {u.role === "ADMIN" ? (
+                            <span className="text-violet-700 dark:text-violet-300">
+                              Exempt · {u.communityAiMonthlyUsed ?? 0} used
+                            </span>
+                          ) : (
+                            <span>
+                              {u.communityAiEarnedCredits ?? "—"} earned ·{" "}
+                              {u.communityAiMonthlyUsed ?? 0} used ·{" "}
+                              <strong>{u.communityAiAvailableCredits ?? "—"}</strong> avail
                             </span>
                           )}
                         </td>
@@ -509,6 +525,18 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                         {u.role === "ADMIN"
                           ? `Exempt (${u.communityOcrDailyUsed ?? 0} today · ${u.communityOcrMonthlyUsed ?? 0} month)`
                           : `${u.communityOcrEarnedCredits ?? "—"} earned · ${u.communityOcrMonthlyUsed ?? 0} used · ${u.communityOcrAvailableCredits ?? "—"} avail (${u.communityOcrDailyUsed ?? 0} today)`}
+                      </span>
+                    </div>
+                  )}
+                  {freeCommunityMode && (
+                    <div className="col-span-2">
+                      <span className="text-slate-500 dark:text-slate-400 block">
+                        AI Credits (This UTC Month)
+                      </span>
+                      <span className="tabular-nums font-semibold text-indigo-700 dark:text-indigo-200">
+                        {u.role === "ADMIN"
+                          ? `Exempt (${u.communityAiDailyUsed ?? 0} today · ${u.communityAiMonthlyUsed ?? 0} month)`
+                          : `${u.communityAiEarnedCredits ?? "—"} earned · ${u.communityAiMonthlyUsed ?? 0} used · ${u.communityAiAvailableCredits ?? "—"} avail (${u.communityAiDailyUsed ?? 0} today)`}
                       </span>
                     </div>
                   )}

@@ -8,6 +8,7 @@ import {
   Crown,
   FileText,
   Gauge,
+  Globe,
   History,
   Loader2,
   ScanLine,
@@ -18,7 +19,7 @@ import {
   UserCog,
   Zap,
 } from "lucide-react";
-import { useI18n, getIntlLocale } from "@/i18n";
+import { useI18n, getIntlLocale, type SupportedLanguage } from "@/i18n";
 import { useSubscription } from "@/utils/subscriptionContext";
 import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
 import { UserPlan } from "@/types/subscription";
@@ -66,7 +67,7 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
   onSectionChange,
   onOpenLegal,
 }) => {
-  const { t, language } = useI18n();
+  const { t, language, setLanguage, options } = useI18n();
   const [activeSection, setActiveSection] = useState<SettingsSubTab>(initialSection);
 
   useEffect(() => {
@@ -104,6 +105,18 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
     communityOcrNextCreditAt,
     communityOcrMonthlyResetAt,
     ocrEmergencyStop,
+    communityAiDailyLimit,
+    communityAiLimit,
+    communityAiDailyUsed,
+    communityAiMonthlyUsed,
+    communityAiEarnedCredits,
+    communityAiUsedCredits,
+    communityAiAvailableCredits,
+    communityAiMonthlyMaxCredits,
+    communityAiDaysInMonth,
+    communityAiNextCreditAt,
+    communityAiMonthlyResetAt,
+    aiEmergencyStop,
     isEntitlementLoading,
     entitlementError,
     isSimulationActive,
@@ -160,8 +173,28 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
     : isCommunityEdition
     ? ocrMonthlyMaxCredits
     : activeLimitRow?.ocr_limit ?? snapshot.ocrLimit;
-  const aiLimit = isAdminUnrestricted || isCommunityEdition
+  const aiDailyLimit = isAdminUnrestricted
     ? Number.POSITIVE_INFINITY
+    : isCommunityEdition
+    ? communityAiDailyLimit !== null && communityAiDailyLimit >= 1
+      ? communityAiDailyLimit
+      : 0
+    : Number.POSITIVE_INFINITY;
+  const aiDailyUsed = isCommunityEdition ? communityAiDailyUsed : 0;
+  const aiMonthlyMaxCredits = isCommunityEdition
+    ? communityAiMonthlyMaxCredits ??
+      (communityAiDaysInMonth !== null && Number.isFinite(aiDailyLimit) && aiDailyLimit > 0
+        ? communityAiDaysInMonth * aiDailyLimit
+        : null) ??
+      (communityAiLimit !== null && communityAiLimit >= 1 ? communityAiLimit : 0)
+    : 0;
+  const aiEarnedCredits = isCommunityEdition
+    ? Math.max(0, communityAiEarnedCredits ?? 0)
+    : 0;
+  const aiLimit = isAdminUnrestricted
+    ? Number.POSITIVE_INFINITY
+    : isCommunityEdition
+    ? aiMonthlyMaxCredits
     : activeLimitRow?.ai_limit ?? snapshot.aiLimit;
 
   const ocrUsed = isCommunityEdition
@@ -175,9 +208,17 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
         communityOcrAvailableCredits ?? Math.max(0, ocrEarnedCredits - ocrUsed)
       )
     : Math.max(0, ocrLimit - ocrUsed);
-  const aiUsed = isAuthenticated
+  const aiUsed = isCommunityEdition
+    ? Math.max(communityAiUsedCredits, communityAiMonthlyUsed)
+    : isAuthenticated
     ? usageStats?.ai_requests_used ?? snapshot.record.ai_requests_used
     : snapshot.record.ai_requests_used;
+  const aiAvailableCredits = isCommunityEdition
+    ? Math.max(
+        0,
+        communityAiAvailableCredits ?? Math.max(0, aiEarnedCredits - aiUsed)
+      )
+    : Math.max(0, aiLimit - aiUsed);
 
   const trialDaysRemaining = snapshot.trialDaysRemaining;
   const trialUsed = snapshot.trialUsed;
@@ -194,15 +235,25 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
 
   const formattedResetDate = formatShortLocaleDate(usageResetDateIso, locale);
   const formattedTrialEndDate = formatShortLocaleDate(trialEndDateIso, locale);
-  const formattedNextCreditDate = formatShortLocaleDate(communityOcrNextCreditAt, locale);
-  const formattedMonthlyResetDate = formatShortLocaleDate(communityOcrMonthlyResetAt, locale);
+  const formattedNextCreditDate = formatShortLocaleDate(
+    communityOcrNextCreditAt || communityAiNextCreditAt,
+    locale
+  );
+  const formattedMonthlyResetDate = formatShortLocaleDate(
+    communityOcrMonthlyResetAt || communityAiMonthlyResetAt,
+    locale
+  );
 
   const ocrPercent = isAdminUnrestricted
     ? 100
     : isCommunityEdition
     ? getProgressPercent(ocrUsed, ocrEarnedCredits)
     : getProgressPercent(ocrUsed, ocrLimit);
-  const aiPercent = isAdminUnrestricted || isCommunityEdition ? 100 : getProgressPercent(aiUsed, aiLimit);
+  const aiPercent = isAdminUnrestricted
+    ? 100
+    : isCommunityEdition
+    ? getProgressPercent(aiUsed, aiEarnedCredits)
+    : getProgressPercent(aiUsed, aiLimit);
 
   const pendingPlusRequest = upgradeRequests.some(
     (req) =>
@@ -442,7 +493,7 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
           </div>
         )}
 
-        {/* Emergency OCR Notice */}
+        {/* Emergency OCR / AI Notices */}
         {isCommunityEdition && ocrEmergencyStop && (
           <div className="mt-4">
             <div
@@ -452,6 +503,19 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
               <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
               <p className="text-xs font-semibold text-rose-800 dark:text-rose-200">
                 {t("ocr.serviceTemporarilyDisabledErr")}
+              </p>
+            </div>
+          </div>
+        )}
+        {aiEmergencyStop && (
+          <div className="mt-4">
+            <div
+              role="alert"
+              className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/70 p-3.5 sm:p-4 flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              <p className="text-xs font-semibold text-rose-800 dark:text-rose-200">
+                {t("ai.credits.serviceTemporarilyDisabledErr")}
               </p>
             </div>
           </div>
@@ -697,6 +761,42 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
         </div>
       )}
 
+      {/* Language Selection Setting */}
+      <div
+        id="settings-language-card"
+        className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+      >
+        <div className="flex items-start gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-sky-50 dark:bg-sky-950/60 border border-sky-100 dark:border-sky-900/60 text-sky-600 dark:text-sky-400 flex items-center justify-center shrink-0 mt-0.5">
+            <Globe className="w-4 h-4" />
+          </div>
+          <div className="min-w-0">
+            <label
+              htmlFor="settings-language-select"
+              className="block text-sm font-bold text-slate-900 dark:text-white"
+            >
+              {t("language.label")}
+            </label>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {t("language.settingsDesc")}
+            </p>
+          </div>
+        </div>
+        <select
+          id="settings-language-select"
+          value={language}
+          onChange={(e) => setLanguage(e.target.value as SupportedLanguage)}
+          aria-label={t("language.label")}
+          className="min-h-[44px] w-full sm:w-auto sm:min-w-[210px] px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-semibold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/40 cursor-pointer shrink-0"
+        >
+          {options.map((opt) => (
+            <option key={opt.code} value={opt.code}>
+              {opt.code.toUpperCase()} — {opt.nativeName}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* Live Usage Meters */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* OCR Usage Card */}
@@ -806,37 +906,85 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
               <span className="text-xs sm:text-sm font-extrabold text-violet-700 dark:text-violet-300 shrink-0">
                 {t("subscription.unlimitedAccess")}
               </span>
-            ) : isCommunityEdition ? (
-              <span className="text-xs sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-300 shrink-0">
-                {t("subscription.unlimitedAccess")}
-              </span>
-            ) : (
+            ) : !isCommunityEdition ? (
               <span className="text-base sm:text-lg font-black text-slate-900 dark:text-white tabular-nums shrink-0">
                 {aiUsed} / {aiLimit}
+              </span>
+            ) : (
+              <span
+                className={`text-sm sm:text-base font-black tabular-nums shrink-0 ${
+                  aiAvailableCredits > 0
+                    ? "text-indigo-700 dark:text-indigo-300"
+                    : "text-amber-600 dark:text-amber-400"
+                }`}
+              >
+                {aiAvailableCredits} {t("subscription.creditsAvailableShort")}
               </span>
             )}
           </div>
 
-          <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                isAdminUnrestricted
-                  ? "bg-violet-600 dark:bg-violet-500"
-                  : isCommunityEdition
-                  ? "bg-emerald-500 dark:bg-emerald-400"
-                  : getProgressBarColor(aiUsed, aiLimit, "bg-indigo-600 dark:bg-indigo-500")
-              }`}
-              style={{
-                width: `${isAdminUnrestricted || isCommunityEdition || aiLimit > 0 ? aiPercent : 0}%`,
-              }}
-            />
-          </div>
+          {isCommunityEdition && !isAdminUnrestricted ? (
+            <div className="space-y-2.5">
+              <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${getProgressBarColor(
+                    aiUsed,
+                    aiEarnedCredits,
+                    "bg-indigo-600 dark:bg-indigo-500"
+                  )}`}
+                  style={{ width: `${aiEarnedCredits > 0 ? aiPercent : 0}%` }}
+                />
+              </div>
+              <div className="space-y-1.5 text-[11px] pt-0.5">
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>{t("subscription.creditsEarnedThisMonth")}</span>
+                  <span className="tabular-nums font-extrabold text-slate-900 dark:text-white">
+                    {aiEarnedCredits} / {aiMonthlyMaxCredits}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>{t("subscription.creditsUsedThisMonth")}</span>
+                  <span className="tabular-nums font-extrabold text-slate-900 dark:text-white">
+                    {aiUsed}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                  <span>{t("subscription.creditsAvailableNow")}</span>
+                  <span
+                    className={`tabular-nums font-extrabold ${
+                      aiAvailableCredits > 0
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-amber-600 dark:text-amber-400"
+                    }`}
+                  >
+                    {aiAvailableCredits}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="w-full h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${
+                  isAdminUnrestricted
+                    ? "bg-violet-600 dark:bg-violet-500"
+                    : getProgressBarColor(aiUsed, aiLimit, "bg-indigo-600 dark:bg-indigo-500")
+                }`}
+                style={{
+                  width: `${isAdminUnrestricted || aiLimit > 0 ? aiPercent : 0}%`,
+                }}
+              />
+            </div>
+          )}
 
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
             {isAdminUnrestricted
               ? t("subscription.recordedUsageLabel", { count: aiUsed })
               : isCommunityEdition
-              ? t("subscription.aiUnlimitedIncluded")
+              ? `${t("ai.credits.accumulatingHint", {
+                  daily: Number.isFinite(aiDailyLimit) && aiDailyLimit > 0 ? aiDailyLimit : 2,
+                  max: aiMonthlyMaxCredits,
+                })} ${t("ai.credits.sharedPoolHint")}`
               : currentPlan === "TRIAL"
               ? t("subscription.trialQuotaWindow")
               : t("subscription.monthlyQuotaWindow")}
@@ -903,10 +1051,14 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
             </div>
             <div className="min-w-0 text-right">
               <span className="text-slate-400 dark:text-slate-500 block truncate">
-                {t("subscription.lifetimeAiLabel")}
+                {isCommunityEdition
+                  ? t("ai.credits.usedTodayUtcLabel")
+                  : t("subscription.lifetimeAiLabel")}
               </span>
               <span className="font-bold text-slate-700 dark:text-slate-200 tabular-nums">
-                {isAuthenticated
+                {isCommunityEdition
+                  ? aiDailyUsed
+                  : isAuthenticated
                   ? usageStats?.ai_requests_used ?? 0
                   : analytics.total_ai_requests}
               </span>

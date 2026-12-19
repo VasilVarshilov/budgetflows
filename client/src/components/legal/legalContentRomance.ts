@@ -5,17 +5,17 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
     privacy: {
       title: "Política de Privacidad",
       subtitle: "Budget Force 365 — Finanzas personales gratuitas, inventario del hogar y sincronización",
-      effectiveLabel: "Fecha de revisión / publicación",
+      effectiveLabel: "Última actualización",
       versionLabel: "Versión",
       placeholderBanner:
-        "Aviso del operador: Budget Force 365 es operado por una persona física (Vasil Varshilov, Bulgaria, UE; no existe empresa registrada). Los campos [PLACEHOLDER: ...] señalan detalles operativos pendientes (como región de base de datos Supabase, dirección postal opcional y plazo exacto de logs) para confirmar antes de su aprobación formal.",
+        "Aviso del operador y del servicio: Budget Force 365 es desarrollado y operado por una persona física (Vasil Varshilov, Plovdiv, Bulgaria, Unión Europea; no existe empresa registrada). Todas las funciones actuales son gratuitas, sujetas a límites técnicos de recursos. Contacto: vasil.varshilov@yahoo.com (actualizado el 18 de diciembre de 2026).",
       sections: [
         {
           id: "controller",
           heading: "1. Responsable del Tratamiento y Contacto",
           paragraphs: [
-            "Budget Force 365 es operado por Vasil Varshilov como Persona Física / Operador Individual ubicado en Bulgaria, Unión Europea. Actualmente no existe ninguna sociedad mercantil, NIF ni número de IVA registrado.",
-            "Para consultas de privacidad o derechos RGPD escriba a vasil.varshilov@yahoo.com. Dirección postal formal (si aplica): [PLACEHOLDER: Dirección de correspondencia, Bulgaria, UE]. Delegado de Protección de Datos (DPD): No aplicable (operador individual; contacto directo en vasil.varshilov@yahoo.com).",
+            "Budget Force 365 es desarrollado y operado por Vasil Varshilov como Persona Física / Operador Individual establecido en Plovdiv, Bulgaria, Unión Europea. No existe sociedad mercantil, número de registro empresarial ni número de IVA.",
+            "Contacto de correspondencia y privacidad: Vasil Varshilov, Plovdiv, Bulgaria — Correo: vasil.varshilov@yahoo.com. Al tratarse de una persona física, no se publica una dirección residencial privada en el sitio web. Este correo atiende consultas de privacidad, derechos RGPD, eliminación de cuentas, soporte, sugerencias y avisos legales. DPD: No aplicable.",
           ],
         },
         {
@@ -30,11 +30,11 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "3. Categorías de Datos Tratados",
           paragraphs: ["Solo tratamos los datos necesarios para las funciones que usted utiliza:"],
           bullets: [
-            "Datos de cuenta: Correo electrónico, nombre visible, proveedor de acceso (contraseña o Google OAuth), rol interno y versión/fecha de aceptación de los Términos.",
+            "Datos de cuenta: Correo electrónico, nombre visible, proveedor de acceso (contraseña o Google OAuth), rol interno y versión/fecha de aceptación e historial de Términos.",
             "Datos financieros: Presupuestos, ingresos, gastos, ahorros, reglas recurrentes, listas de compra, cálculos eléctricos y notificaciones.",
             "Inventario del Hogar: Artículos, estancias, categorías, compras, garantías y fotos en Supabase Cloud Storage.",
-            "Recibos, OCR e IA: Imágenes subidas, texto/artículos extraídos, consultas IA e identificadores temporales (`request_id`) para límites técnicos e idempotencia.",
-            "Almacenamiento local y seguridad: `localStorage` y `sessionStorage` para caché sin conexión/preferencias, contadores de uso y registros transitorios de seguridad/tasa en Supabase y Cloudflare Worker.",
+            "Recibos, OCR e IA: Imágenes subidas, texto/artículos extraídos, consultas IA e identificadores (`request_id`) para límites técnicos e idempotencia.",
+            "Almacenamiento local y seguridad: `localStorage` y `sessionStorage` para caché sin conexión y preferencias, junto con registros técnicos de uso, tasa, seguridad y auditoría en Supabase y Cloudflare Worker.",
           ],
         },
         {
@@ -53,12 +53,12 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "5. Proveedores de Infraestructura y Enlace Externo Revolut",
           paragraphs: ["No vendemos sus datos. Trabajamos únicamente con proveedores técnicos esenciales:"],
           bullets: [
-            "GitHub Pages: Alojamiento estático de la aplicación web.",
-            "Supabase (Auth, PostgreSQL, Cloud Storage): Cuentas, datos protegidos por RLS, contadores de uso, logs de seguridad y archivos.",
-            "Cloudflare Worker (`budgetflows`): Valida JWT de Supabase, verifica límites técnicos OCR y envía solicitudes a Google Gemini sin exponer claves en el navegador.",
+            "GitHub Pages y GitHub Actions: Alojamiento estático y flujos manuales de copia cifrada almacenados temporalmente como artefactos cifrados en GitHub Actions.",
+            "Supabase (Auth, PostgreSQL, Cloud Storage): Cuentas, datos protegidos por RLS, registros técnicos de uso OCR/IA, auditoría administrativa y archivos.",
+            "Cloudflare Worker (`budgetflows`): Valida JWT de Supabase, verifica créditos técnicos OCR y límites globales, aplica control de tasa en memoria y envía recibos a Google Gemini sin exponer claves en el navegador.",
             "Google Gemini API: Procesa imágenes de recibos y consultas IA enviadas por usted para devolver resultados estructurados.",
             "Google Drive API (Opcional): Guarda copias de seguridad exclusivamente en la carpeta oculta `appDataFolder` de su Google Drive.",
-            "Revolut (Apoyo Voluntario Opcional): El apoyo financiero voluntario mediante Revolut (`revolut.me/vasilvarshilov`) es opcional. Al abrir el enlace o escanear el código QR sale de Budget Force 365 hacia Revolut, que trata los datos de pago según sus propias políticas. Budget Force 365 no recopila ni almacena tarjetas ni credenciales bancarias y no realiza afirmaciones sobre qué datos de pago pueda recibir el destinatario.",
+            "Revolut (Apoyo Voluntario Opcional): El apoyo financiero voluntario mediante Revolut (`revolut.me/vasilvarshilov`) es opcional e independiente del acceso. Al abrir el enlace o escanear el código QR sale de Budget Force 365 hacia Revolut, que trata los datos de pago según sus propias políticas; Budget Force 365 no recopila ni almacena tarjetas ni credenciales bancarias ni afirma qué información muestra Revolut al destinatario.",
           ],
         },
         {
@@ -66,32 +66,39 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "6. Sin Rastreadores Publicitarios",
           paragraphs: [
             "Budget Force 365 no incluye Google Analytics, Meta Pixel, Mixpanel ni SDKs publicitarios o cookies de seguimiento entre sitios.",
-            "`localStorage` y `sessionStorage` se usan solo para caché sin conexión, preferencias y continuidad de sesión.",
+            "`localStorage` y `sessionStorage` se usan solo localmente para caché sin conexión, preferencias y continuidad de sesión hasta su borrado manual o al cerrar sesión/eliminar la cuenta.",
           ],
         },
         {
           id: "international-transfers",
-          heading: "7. Transferencias Internacionales",
+          heading: "7. Región de la Base de Datos y Transferencias Internacionales",
           paragraphs: [
-            "Los datos pueden tratarse en la región Supabase [PLACEHOLDER: Región de base de datos], la red global de Cloudflare y Google APIs bajo Cláusulas Contractuales Tipo (SCC) o mecanismos de adecuación.",
+            "La base de datos principal de Budget Force 365 está alojada a través de Supabase en la región West EU (Irlanda), Unión Europea (AWS `eu-west-1`).",
+            "Esta ubicación verificada en la UE se aplica únicamente a la base de datos principal de Supabase. Otros componentes de infraestructura — como la red global de Cloudflare (`budgetflows` Worker), Google APIs (Gemini API, Google OAuth, Google Drive opcional), GitHub (Pages y copias cifradas en GitHub Actions) y Revolut (si accede voluntariamente) — operan globalmente o pueden tratar datos fuera de Bulgaria y del EEE.",
+            "Cuando se traten datos fuera del EEE por estos proveedores externos, dichas transferencias quedan sujetas a los mecanismos de salvaguardia, decisiones de adecuación y condiciones contractuales de cada proveedor.",
           ],
         },
         {
           id: "retention",
-          heading: "8. Conservación y Eliminación",
+          heading: "8. Conservación, Registros Técnicos, Copias y Eliminación",
           paragraphs: [
-            "Sus registros activos permanecen hasta que los elimine o borre su cuenta en `Ajustes → Cuenta y eliminación`.",
-            "Al eliminar la cuenta se borran de Supabase su perfil, presupuestos, movimientos, inventario, fotos y contadores. Solo se conservan registros de auditoría anonimizados y un hash SHA-256 irreversible sin datos personales.",
-            "Los registros técnicos transitorios en Cloudflare y Supabase siguen las políticas operativas del proveedor ([PLACEHOLDER: Plazo exacto de retención de logs si se especifica]).",
-            "Las copias en su Google Drive (`appDataFolder`) permanecen bajo su control exclusivo y no se borran automáticamente.",
+            "Budget Force 365 utiliza registros técnicos y de diagnóstico para garantizar la seguridad, detectar errores y mantener el funcionamiento normal de la aplicación. Los plazos de conservación dependen del tipo de información, el proveedor utilizado y la configuración aplicable. Los datos se conservan solo mientras sean necesarios para su finalidad o para cumplir obligaciones legales.",
+            "Sus registros activos permanecen en Supabase hasta que los elimine o borre su cuenta en `Ajustes → Cuenta y eliminación`.",
+          ],
+          bullets: [
+            "Registros de plataforma Supabase (Auth, PostgreSQL, API y Edge Functions): Gestionados según la configuración operativa de Supabase; al borrar la cuenta se elimina su usuario Auth y datos de la app, mientras los registros de plataforma siguen la retención del proveedor.",
+            "Cloudflare Worker (`budgetflows`): Diagnósticos según retención operativa de Cloudflare; controles en memoria caducan automáticamente tras 60 segundos (límites por IP/usuario) y 5 minutos (bloqueo por fallos de autenticación e idempotencia `request_id`).",
+            "Registros de uso OCR e IA: Las filas por usuario (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) aplican créditos diarios UTC acumulables y topes mensuales (sin traslado al mes siguiente) y se eliminan por completo al borrar la cuenta; los contadores globales agregados sin datos personales (`ocr_global_usage_counters`) se mantienen para proteger los límites del servicio.",
+            "Auditoría administrativa y eliminación: `admin_audit_logs` no tiene caducidad automática, pero anonimiza los datos personales al borrar la cuenta. El estado transitorio `account_deletion_requests` (incluido su bloqueo de 15 minutos) se elimina al finalizar, y `account_deletion_logs` conserva un hash HMAC-SHA256 irreversible sin datos personales para integridad de seguridad.",
+            "Copias cifradas en GitHub Actions y copias descargadas: Los artefactos cifrados AES-256-GCM en GitHub Actions (`budget-force-365-supabase-backup`) tienen retención automática configurada de 7 días (`retention-days: 7`). Las copias existentes no se borran inmediatamente al eliminar una cuenta; los artefactos caducan a los 7 días y las copias descargadas localmente o guardadas en Google Drive (`appDataFolder`) permanecen bajo su control hasta su eliminación manual.",
           ],
         },
         {
           id: "rights",
-          heading: "9. Sus Derechos",
+          heading: "9. Sus Derechos y Autoridad de Control",
           paragraphs: [
-            "Puede acceder, rectificar, exportar (JSON/CSV), limitar, oponerse, retirar consentimientos y eliminar su cuenta en `Ajustes → Cuenta y eliminación` escribiendo también a vasil.varshilov@yahoo.com.",
-            "Autoridad de control: Comisión de Protección de Datos Personales de Bulgaria (CPDP) o su autoridad local ([PLACEHOLDER: Enlace de autoridad de control]).",
+            "Puede acceder, rectificar, exportar (JSON/CSV), limitar, oponerse, retirar consentimientos y eliminar su cuenta en `Ajustes → Cuenta y eliminación` escribiendo también a Vasil Varshilov a vasil.varshilov@yahoo.com.",
+            "También puede reclamar ante su autoridad local de la UE/EEE o ante la autoridad de control búlgara: Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), web: https://cpdp.bg/, correo: kzld@cpdp.bg, dirección: 2 Prof. Tsvetan Lazarov Blvd., 1592 Sofía, Bulgaria. Nota: Esta es la dirección de la autoridad supervisora búlgara, no la dirección del desarrollador.",
           ],
         },
         {
@@ -103,14 +110,14 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "security",
           heading: "11. Seguridad",
           paragraphs: [
-            "Aplicamos HTTPS, Row-Level Security (RLS) en PostgreSQL, validación JWT en cada solicitud OCR, límites técnicos y reautenticación obligatoria antes de eliminar la cuenta.",
+            "Aplicamos HTTPS, Row-Level Security (RLS) en PostgreSQL, validación JWT en cada solicitud OCR, límites técnicos, cifrado AES-256-GCM en artefactos de respaldo y reautenticación obligatoria antes de eliminar la cuenta.",
           ],
         },
         {
           id: "changes",
           heading: "12. Cambios en la Política",
           paragraphs: [
-            "Las actualizaciones modifican la versión y fecha mostradas en la aplicación ([PLACEHOLDER: Fecha oficial de aprobación si se republica]).",
+            "Esta revisión aprobada tiene fecha del 18 de diciembre de 2026 (`2026-12-18`). Cualquier actualización futura actualizará la versión y la fecha mostradas en la aplicación.",
           ],
         },
       ],
@@ -118,17 +125,17 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
     terms: {
       title: "Términos de Servicio",
       subtitle: "Budget Force 365 — Servicio Gratuito y Apoyo Voluntario",
-      effectiveLabel: "Fecha de revisión / publicación",
+      effectiveLabel: "Última actualización",
       versionLabel: "Versión",
       placeholderBanner:
-        "Aviso del operador: Budget Force 365 se ofrece actualmente de forma gratuita por Vasil Varshilov (persona física, Bulgaria, UE). Los campos [PLACEHOLDER: ...] señalan detalles formales pendientes (dirección postal opcional y ciudad judicial en Bulgaria).",
+        "Aviso del operador y del servicio: Budget Force 365 se ofrece actualmente de forma gratuita por Vasil Varshilov (persona física, Plovdiv, Bulgaria, Unión Europea; sin empresa registrada). Contacto: vasil.varshilov@yahoo.com (actualizado el 18 de diciembre de 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Aceptación",
+          heading: "1. Aceptación y Datos del Operador",
           paragraphs: [
             "Al crear una cuenta, marcar la casilla de aceptación o continuar usando Budget Force 365, acepta estos Términos (Versión 2.0-community) y reconoce la Política de Privacidad.",
-            "Operador: Vasil Varshilov (Persona Física / Individual), Bulgaria, Unión Europea. Correo: vasil.varshilov@yahoo.com. No existe empresa registrada. Dirección postal (si procede): [PLACEHOLDER: Dirección de correspondencia, Bulgaria, UE].",
+            "Operador: Vasil Varshilov (Persona Física / Individual), con sede en Plovdiv, Bulgaria, Unión Europea. Correo: vasil.varshilov@yahoo.com. No existe empresa registrada ni número de IVA. Al operar como persona física, no se publica una dirección residencial privada en el sitio web.",
           ],
         },
         {
@@ -152,11 +159,11 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "free-service",
           heading: "5. Servicio Gratuito y Funciones Incluidas",
           paragraphs: [
-            "Budget Force 365 se ofrece actualmente de forma gratuita.",
-            "Todas las funciones de la aplicación están disponibles sin pago obligatorio, sujetas a límites técnicos razonables de recursos: presupuestos, gastos, ingresos, ahorros, calendario y análisis, sincronización Supabase, Inventario del Hogar e IA, Chat IA, importación/exportación de archivos, copia en Google Drive (`appDataFolder`) y escaneo OCR de recibos con Gemini.",
+            "Budget Force 365 se ofrece de forma gratuita.",
+            "Todas las funciones actuales están disponibles sin pago obligatorio, sujetas a límites técnicos razonables de recursos: presupuestos, gastos, ingresos, ahorros, calendario y análisis, sincronización Supabase, Inventario del Hogar e IA, Chat IA, importación/exportación de archivos, copia en Google Drive (`appDataFolder`) y escaneo OCR de recibos con Gemini.",
           ],
           bullets: [
-            "No existen pagos obligatorios, compras de suscripciones, renovaciones automáticas ni desbloqueos de pago.",
+            "No existen pagos obligatorios, suscripciones de pago, renovaciones automáticas ni desbloqueos de pago.",
             "Cualquier servicio comercial futuro requeriría aviso previo y nuevos Términos, sin cobros retroactivos.",
           ],
         },
@@ -164,12 +171,12 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "voluntary-support",
           heading: "6. Apoyo Financiero Voluntario (Revolut)",
           paragraphs: [
-            "El modal opcional «¡Apóyame!» enlaza con Revolut (`revolut.me/vasilvarshilov`) para quienes deseen contribuir voluntariamente al desarrollo y mantenimiento.",
+            "El modal opcional «¡Apóyame!» enlaza con Revolut (`https://revolut.me/vasilvarshilov`, `@vasilvarshilov`) para quienes deseen contribuir voluntariamente al desarrollo y mantenimiento.",
           ],
           bullets: [
-            "El apoyo es opcional y no es necesario para usar ninguna función.",
+            "El apoyo es opcional, independiente del acceso y no es necesario para usar ninguna función.",
             "No es recurrente por defecto ni crea suscripciones u obligaciones de pago automático.",
-            "No desbloquea funciones, no aumenta cuotas OCR o de IA ni otorga prioridad.",
+            "No compra funciones adicionales, no aumenta cuotas OCR o de IA ni otorga prioridad.",
             "Es un apoyo financiero voluntario, no una donación benéfica deducible de impuestos.",
             "No garantiza funciones futuras ni disponibilidad ininterrumpida.",
             "Abrir Revolut le lleva a una plataforma externa sujeta a las condiciones de Revolut.",
@@ -179,7 +186,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "technical-limits",
           heading: "7. Límites Técnicos de Recursos y OCR",
           paragraphs: [
-            "El escaneo de recibos con Gemini (y las salvaguardas globales diarias/mensuales) puede estar sujeto a límites técnicos de uso, como topes mensuales por cuenta y protecciones globales.",
+            "El escaneo de recibos con Gemini (incluidos los créditos diarios UTC acumulables con tope mensual y las salvaguardas globales) está sujeto a límites técnicos de uso.",
             "Estos límites protegen la disponibilidad del servicio y evitan un consumo excesivo de API; no son restricciones comerciales de suscripción.",
           ],
         },
@@ -206,7 +213,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "termination-user",
           heading: "12. Eliminación por el Usuario",
-          paragraphs: ["Puede eliminar su cuenta irreversiblemente en `Ajustes → Cuenta y eliminación` tras reautenticarse. El historial previo de consentimiento se conserva salvo eliminación de la cuenta."],
+          paragraphs: ["Puede eliminar su cuenta irreversiblemente en `Ajustes → Cuenta y eliminación` tras reautenticarse. Se borran su perfil, datos financieros, inventario, archivos y registros de uso en Supabase; las copias externas en Google Drive o locales quedan bajo su control y los artefactos cifrados en GitHub Actions caducan a los 7 días."],
         },
         {
           id: "termination-operator",
@@ -231,17 +238,21 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "governing-law",
           heading: "17. Ley Aplicable y Jurisdicción",
-          paragraphs: ["Rigen las leyes de la República de Bulgaria y de la Unión Europea, sin perjuicio de derechos imperativos del consumidor; tribunales competentes: [PLACEHOLDER: Ciudad / Tribunal en Bulgaria]."],
+          paragraphs: [
+            "Estos Términos de Servicio se rigen por las leyes de la República de Bulgaria.",
+            "El operador de Budget Force 365 está establecido en Plovdiv, Bulgaria.",
+            "Cualquier controversia será resuelta por los tribunales competentes de conformidad con la legislación aplicable, sin limitar ningún derecho imperativo del consumidor.",
+          ],
         },
         {
           id: "modifications",
           heading: "18. Modificaciones",
-          paragraphs: ["Las actualizaciones usan una nueva versión (`2.0-community` o posterior) sin sobrescribir consentimientos anteriores."],
+          paragraphs: ["Las actualizaciones usan una nueva versión (`2.0-community` o posterior) sin sobrescribir consentimientos anteriores. Revisión vigente desde el 18 de diciembre de 2026 (`2026-12-18`)."],
         },
         {
           id: "contact",
           heading: "19. Contacto Legal",
-          paragraphs: ["Escriba a Vasil Varshilov a vasil.varshilov@yahoo.com (Bulgaria, UE; dirección postal si aplica: [PLACEHOLDER: Dirección postal])."],
+          paragraphs: ["Para avisos legales, soporte y consultas: Vasil Varshilov, Plovdiv, Bulgaria, correo: vasil.varshilov@yahoo.com."],
         },
       ],
     },
@@ -250,24 +261,24 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
     privacy: {
       title: "Politique de Confidentialité",
       subtitle: "Budget Force 365 — Finances personnelles gratuites, inventaire et synchro cloud",
-      effectiveLabel: "Date de révision / publication",
+      effectiveLabel: "Dernière mise à jour",
       versionLabel: "Version",
       placeholderBanner:
-        "Mention Opérateur : Budget Force 365 est exploité par une personne physique (Vasil Varshilov, Bulgarie, UE ; aucune société enregistrée). Les mentions [PLACEHOLDER: ...] indiquent les détails techniques/formels restants (région Supabase, adresse postale optionnelle et durée exacte des journaux) à valider avant approbation finale.",
+        "Mention Opérateur et Service : Budget Force 365 est développé et exploité par une personne physique (Vasil Varshilov, Plovdiv, Bulgarie, Union européenne ; aucune société enregistrée). Toutes les fonctionnalités actuelles sont gratuites dans le respect de limites techniques. Contact : vasil.varshilov@yahoo.com (mis à jour le 18 décembre 2026).",
       sections: [
         {
           id: "controller",
           heading: "1. Responsable de Traitement et Contact",
           paragraphs: [
-            "Budget Force 365 est exploité par Vasil Varshilov, agissant en tant que Personne Physique / Opérateur Individuel basé en Bulgarie, Union européenne. Aucune société commerciale ni numéro de TVA n'existe actuellement.",
-            "Contact confidentialité / RGPD : vasil.varshilov@yahoo.com. Adresse postale (si requise) : [PLACEHOLDER: Adresse de correspondance, Bulgarie, UE]. DPO : Non applicable (opérateur individuel ; contact direct à vasil.varshilov@yahoo.com).",
+            "Budget Force 365 est développé et exploité par Vasil Varshilov, Personne Physique / Opérateur Individuel établi à Plovdiv, Bulgarie, Union européenne. Aucune société commerciale ni numéro de TVA n'existe.",
+            "Contact confidentialité et correspondance : Vasil Varshilov, Plovdiv, Bulgarie — E-mail : vasil.varshilov@yahoo.com. L'opérateur étant une personne physique, aucune adresse résidentielle privée n'est publiée sur le site. Cette adresse reçoit les demandes RGPD, demandes de suppression de compte, retours et notifications légales. DPO : Non applicable.",
           ],
         },
         {
           id: "scope",
           heading: "2. Périmètre et Architecture",
           paragraphs: [
-            "Cette politique décrit le traitement de vos données sur l'application gratuite hébergée sur GitHub Pages, l'authentification Supabase Auth (e-mail ou Google Login), Supabase PostgreSQL/Cloud Storage, la sauvegarde Google Drive optionnelle, l'OCR via Cloudflare Worker (`budgetflows`) et Google Gemini API, ainsi que le lien externe optionnel Revolut.",
+            "Cette politique décrit le traitement de vos données sur l'application gratuite hébergée sur GitHub Pages, l'authentification Supabase Auth (e-mail ou Google Login), Supabase PostgreSQL et Cloud Storage, la sauvegarde Google Drive optionnelle, l'OCR via Cloudflare Worker (`budgetflows`) et Google Gemini API, ainsi que le lien externe optionnel Revolut.",
           ],
         },
         {
@@ -275,11 +286,11 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "3. Données Traitées",
           paragraphs: ["Nous traitons uniquement les données nécessaires aux fonctionnalités activées :"],
           bullets: [
-            "Compte : E-mail, nom affiché, méthode de connexion (mot de passe ou Google OAuth), rôle interne et version/horodatage d'acceptation des Conditions.",
+            "Compte : E-mail, nom affiché, méthode de connexion (mot de passe ou Google OAuth), rôle interne et version/horodatage et historique d'acceptation des Conditions.",
             "Finances : Budgets, revenus, dépenses, épargne, récurrences, listes de courses, estimations électriques et notifications.",
             "Inventaire Domestique : Articles, pièces, catégories, achats, garanties et photos dans Supabase Cloud Storage.",
             "Reçus, OCR & IA : Photos envoyées, articles extraits, requêtes IA et identifiants `request_id` pour les limites techniques et l'idempotence.",
-            "Stockage local & sécurité : `localStorage`/`sessionStorage` pour le cache hors ligne et préférences, compteurs d'usage et journaux transitoires de sécurité dans Supabase et Cloudflare Worker.",
+            "Stockage local & sécurité : `localStorage`/`sessionStorage` pour le cache hors ligne et préférences, ainsi que les journaux techniques d'usage, de débit, de sécurité et d'audit dans Supabase et Cloudflare Worker.",
           ],
         },
         {
@@ -298,12 +309,12 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "5. Sous-traitants Techniques & Lien Externe Revolut",
           paragraphs: ["Aucune vente de données. Fournisseurs utilisés :"],
           bullets: [
-            "GitHub Pages : Hébergement statique.",
-            "Supabase (Auth, PostgreSQL, Cloud Storage) : Comptes, données RLS, compteurs, journaux de sécurité et pièces jointes.",
-            "Cloudflare Worker (`budgetflows`) : Vérifie les JWT Supabase, applique les limites techniques OCR et transmet les reçus à Google Gemini sans exposer de clé API dans le navigateur.",
+            "GitHub Pages & GitHub Actions : Hébergement statique et sauvegardes chiffrées manuelles conservées temporairement comme artefacts chiffrés GitHub Actions.",
+            "Supabase (Auth, PostgreSQL, Cloud Storage) : Comptes, données RLS, journaux techniques OCR/IA, audit administratif et pièces jointes.",
+            "Cloudflare Worker (`budgetflows`) : Vérifie les JWT Supabase, contrôle les crédits OCR techniques et plafonds globaux, applique une limitation en mémoire et transmet les reçus à Google Gemini sans exposer de clé API dans le navigateur.",
             "Google Gemini API : Extraction structurée de reçus et requêtes IA.",
             "Google Drive API (Optionnel) : Sauvegarde exclusivement dans le dossier caché `appDataFolder` de votre Google Drive.",
-            "Revolut (Soutien Volontaire Optionnel) : Le soutien financier volontaire via Revolut (`revolut.me/vasilvarshilov`) est facultatif. En cliquant sur le lien ou en scannant le QR code, vous quittez Budget Force 365 pour Revolut, qui traite le paiement selon sa propre politique. Budget Force 365 ne collecte ni ne stocke aucune donnée bancaire ou de carte.",
+            "Revolut (Soutien Volontaire Optionnel) : Le soutien financier via Revolut (`revolut.me/vasilvarshilov`) est facultatif et indépendant de l'accès. En ouvrant le lien ou le QR code, vous quittez Budget Force 365 vers Revolut ; Budget Force 365 ne collecte ni ne stocke aucune donnée bancaire ou de carte.",
           ],
         },
         {
@@ -311,32 +322,39 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "6. Aucun Traceur Publicitaire",
           paragraphs: [
             "Budget Force 365 n'inclut aucun Google Analytics, Meta Pixel, Mixpanel ni SDK publicitaire.",
-            "`localStorage` et `sessionStorage` servent uniquement au cache hors ligne, aux préférences et à la continuité de session.",
+            "`localStorage` et `sessionStorage` servent uniquement localement au cache hors ligne, aux préférences et à la continuité de session jusqu'à leur suppression par l'utilisateur ou lors de la déconnexion/suppression.",
           ],
         },
         {
           id: "international-transfers",
-          heading: "7. Transferts Internationaux",
+          heading: "7. Région de la Base de Données & Transferts Internationaux",
           paragraphs: [
-            "Traitement dans la région Supabase [PLACEHOLDER: Région base de données], via Cloudflare et Google APIs sous Clauses Contractuelles Types (CCT) ou décisions d'adéquation.",
+            "La base de données principale de Budget Force 365 est hébergée via Supabase dans la région West EU (Irlande), Union européenne (AWS `eu-west-1`).",
+            "Cette localisation UE vérifiée concerne uniquement la base de données principale Supabase. Les autres services utilisés — le réseau mondial Cloudflare (`budgetflows` Worker), Google APIs (Gemini, Google OAuth, Google Drive optionnel), GitHub (Pages et artefacts chiffrés GitHub Actions) et Revolut (en cas d'ouverture volontaire) — opèrent à l'échelle mondiale ou peuvent impliquer un traitement hors de Bulgarie et de l'EEE.",
+            "Tout transfert hors EEE par ces prestataires reste régi par les garanties, décisions d'adéquation et conditions contractuelles propres à chaque fournisseur.",
           ],
         },
         {
           id: "retention",
-          heading: "8. Conservation et Suppression",
+          heading: "8. Conservation, Journaux Techniques, Sauvegardes et Suppression",
           paragraphs: [
-            "Les données actives restent conservées jusqu'à suppression manuelle ou suppression du compte dans `Paramètres → Compte et suppression`.",
-            "Lors de la suppression du compte, profil, finances, inventaire, photos et compteurs sont effacés de Supabase ; seuls des journaux anonymisés et un hachage SHA-256 irréversible sont conservés.",
-            "Les journaux techniques transitoires suivent les politiques d'exploitation de Cloudflare/Supabase ([PLACEHOLDER: Durée exacte des journaux si définie]).",
-            "Les sauvegardes dans votre Google Drive (`appDataFolder`) restent sous votre contrôle exclusif.",
+            "Budget Force 365 utilise des journaux techniques et de diagnostic pour assurer la sécurité, détecter les erreurs et maintenir le bon fonctionnement de l'application. Les durées de conservation dépendent de la nature des données, du prestataire et des réglages applicables, et ne dépassent pas la durée nécessaire à la finalité ou à une obligation légale.",
+            "Les données actives restent conservées dans Supabase jusqu'à leur suppression ou la suppression du compte dans `Paramètres → Compte et suppression`.",
+          ],
+          bullets: [
+            "Journaux plateforme Supabase (Auth, PostgreSQL, API et Edge Functions) : Gérés selon les durées opérationnelles de Supabase ; la suppression du compte efface l'utilisateur Auth et les données applicatives, tandis que les journaux plateforme suivent la rétention du fournisseur.",
+            "Cloudflare Worker (`budgetflows`) : Diagnostics soumis aux règles Cloudflare ; fenêtres de sécurité en mémoire expirant automatiquement après 60 secondes (limites IP/utilisateur) et 5 minutes (protection anti-échecs auth et cache `request_id`).",
+            "Registres OCR & IA : Les lignes par utilisateur (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) appliquent les crédits quotidiens UTC cumulables et plafonds mensuels (sans report au mois suivant) et sont effacées lors de la suppression du compte ; les compteurs globaux agrégés non personnels (`ocr_global_usage_counters`) demeurent pour les seuils de service.",
+            "Audit administratif et suppression : `admin_audit_logs` n'expire pas automatiquement mais anonymise les données personnelles lors de la suppression du compte. `account_deletion_requests` (dont le verrouillage de 15 minutes) est effacé à l'issue de la suppression, et `account_deletion_logs` conserve un hachage HMAC-SHA256 non personnel pour l'intégrité.",
+            "Sauvegardes chiffrées GitHub Actions & exports : Les artefacts chiffrés AES-256-GCM dans GitHub Actions (`budget-force-365-supabase-backup`) expirent automatiquement après 7 jours (`retention-days: 7`). Les copies existantes ne sont pas effacées immédiatement lors de la suppression d'un compte ; vos sauvegardes téléchargées ou Google Drive (`appDataFolder`) restent sous votre contrôle.",
           ],
         },
         {
           id: "rights",
-          heading: "9. Vos Droits",
+          heading: "9. Vos Droits et Autorité de Contrôle",
           paragraphs: [
-            "Droits d'accès, rectification, export (JSON/CSV), limitation, opposition et suppression définitive via `Paramètres → Compte et suppression` ou vasil.varshilov@yahoo.com.",
-            "Autorité de contrôle : Commission bulgare de protection des données (CPDP) ou votre autorité locale ([PLACEHOLDER: Lien vers l'autorité]).",
+            "Droits d'accès, rectification, export (JSON/CSV), limitation, opposition et suppression définitive via `Paramètres → Compte et suppression` ou auprès de Vasil Varshilov à vasil.varshilov@yahoo.com.",
+            "Autorité de contrôle compétente : votre autorité locale de l'UE/EEE ou l'autorité bulgare : Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), site web : https://cpdp.bg/, e-mail : kzld@cpdp.bg, adresse : 2 Prof. Tsvetan Lazarov Blvd., 1592 Sofia, Bulgarie. Remarque : il s'agit de l'adresse de l'autorité de contrôle bulgare et non de celle du développeur.",
           ],
         },
         {
@@ -348,30 +366,30 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "security",
           heading: "11. Sécurité",
           paragraphs: [
-            "Chiffrement HTTPS, politiques RLS PostgreSQL, vérification JWT OCR, limites techniques et ré-authentification obligatoire avant suppression.",
+            "Chiffrement HTTPS, politiques RLS PostgreSQL, vérification JWT OCR, limites techniques, chiffrement AES-256-GCM des sauvegardes et ré-authentification obligatoire avant suppression.",
           ],
         },
         {
           id: "changes",
           heading: "12. Modifications",
-          paragraphs: ["Toute révision met à jour la version et la date affichées ([PLACEHOLDER: Date d'approbation officielle si révisé])."],
+          paragraphs: ["Cette révision approuvée est datée du 18 décembre 2026 (`2026-12-18`). Toute révision future met à jour la version et la date affichées dans l'application."],
         },
       ],
     },
     terms: {
       title: "Conditions d'Utilisation",
       subtitle: "Budget Force 365 — Service Gratuit et Soutien Volontaire",
-      effectiveLabel: "Date de révision / publication",
+      effectiveLabel: "Dernière mise à jour",
       versionLabel: "Version",
       placeholderBanner:
-        "Avis opérateur : Budget Force 365 est fourni gratuitement par Vasil Varshilov (personne physique, Bulgarie, UE). Les mentions [PLACEHOLDER: ...] signalent les précisions formelles restantes (adresse postale optionnelle et tribunal compétent en Bulgarie).",
+        "Avis opérateur et service : Budget Force 365 est fourni gratuitement par Vasil Varshilov (personne physique, Plovdiv, Bulgarie, Union européenne ; aucune société enregistrée). Contact : vasil.varshilov@yahoo.com (mis à jour le 18 décembre 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Acceptation",
+          heading: "1. Acceptation et Informations Opérateur",
           paragraphs: [
             "En créant un compte, en cochant la case d'acceptation ou en utilisant Budget Force 365, vous acceptez ces Conditions (Version 2.0-community) et la Politique de Confidentialité.",
-            "Opérateur : Vasil Varshilov (Personne Physique), Bulgarie, Union européenne. Contact : vasil.varshilov@yahoo.com. Aucune société enregistrée. Adresse postale (si requise) : [PLACEHOLDER: Adresse de correspondance, Bulgarie, UE].",
+            "Opérateur : Vasil Varshilov (Personne Physique), établi à Plovdiv, Bulgarie, Union européenne. Contact : vasil.varshilov@yahoo.com. Aucune société enregistrée ni numéro de TVA. Aucune adresse résidentielle privée n'est publiée sur ce site.",
           ],
         },
         {
@@ -395,11 +413,11 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "free-service",
           heading: "5. Service Gratuit et Fonctionnalités Accessibles",
           paragraphs: [
-            "Budget Force 365 est actuellement fourni gratuitement.",
-            "Toutes les fonctionnalités sont accessibles sans paiement obligatoire, sous réserve de limites techniques raisonnables : budgets, dépenses, revenus, épargne, calendrier et analyses, synchro Supabase, Inventaire et IA, Chat IA, import/export, sauvegarde Google Drive (`appDataFolder`) et OCR Gemini.",
+            "Budget Force 365 est fourni gratuitement.",
+            "Toutes les fonctionnalités actuelles sont accessibles sans paiement obligatoire, sous réserve de limites techniques raisonnables : budgets, dépenses, revenus, épargne, calendrier et analyses, synchro Supabase, Inventaire et IA, Chat IA, import/export, sauvegarde Google Drive (`appDataFolder`) et OCR Gemini.",
           ],
           bullets: [
-            "Aucun paiement obligatoire, abonnement commercial, renouvellement automatique ou déblocage payant n'est actif.",
+            "Aucun paiement obligatoire, abonnement payant, renouvellement automatique ou déblocage payant n'est actif.",
             "Toute future offre payante nécessiterait un préavis clair et de nouvelles Conditions sans facturation rétroactive.",
           ],
         },
@@ -407,10 +425,10 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "voluntary-support",
           heading: "6. Soutien Financier Volontaire (Revolut)",
           paragraphs: [
-            "La fenêtre optionnelle « Me soutenir ! » renvoie vers Revolut (`revolut.me/vasilvarshilov`) pour soutenir volontairement le projet.",
+            "La fenêtre optionnelle « Me soutenir ! » renvoie vers Revolut (`https://revolut.me/vasilvarshilov`, `@vasilvarshilov`) pour soutenir volontairement le projet.",
           ],
           bullets: [
-            "Le soutien est facultatif et non requis pour utiliser l'application.",
+            "Le soutien est facultatif, indépendant de l'accès et non requis pour utiliser l'application.",
             "Il est ponctuel par défaut et ne crée aucun abonnement ni paiement récurrent.",
             "Il n'achète aucune fonctionnalité, n'augmente pas les quotas OCR/IA et n'offre aucun accès prioritaire.",
             "Il constitue un soutien financier volontaire et non un don caritatif déductible d'impôts.",
@@ -422,7 +440,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "technical-limits",
           heading: "7. Limites Techniques de Ressources et OCR",
           paragraphs: [
-            "Le scan de reçus via Gemini (ainsi que les seuils globaux quotidiens/mensuels) peut être soumis à des limites techniques d'utilisation.",
+            "Le scan de reçus via Gemini (crédits quotidiens UTC cumulables avec plafond mensuel et seuils globaux) est soumis à des limites techniques d'utilisation.",
             "Ces limites protègent la disponibilité du service et empêchent une consommation API excessive ; il ne s'agit pas de restrictions d'abonnement commercial.",
           ],
         },
@@ -449,7 +467,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "termination-user",
           heading: "12. Suppression par l'Utilisateur",
-          paragraphs: ["Suppression définitive possible dans `Paramètres → Compte et suppression` après ré-authentification. L'historique d'acceptation existant reste préservé hors suppression de compte."],
+          paragraphs: ["Suppression définitive possible dans `Paramètres → Compte et suppression` après ré-authentification. Profil, données financières, inventaire, fichiers et journaux d'usage Supabase sont effacés ; les copies Google Drive ou locales restent sous votre contrôle et les artefacts GitHub Actions expirent après 7 jours."],
         },
         {
           id: "termination-operator",
@@ -473,18 +491,22 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         },
         {
           id: "governing-law",
-          heading: "17. Droit Applicable",
-          paragraphs: ["Droit de la République de Bulgarie et droit de l'UE, sans préjudice des règles protectrices impératives du consommateur ; tribunaux : [PLACEHOLDER: Ville / Tribunal en Bulgarie]."],
+          heading: "17. Droit Applicable et Juridiction",
+          paragraphs: [
+            "Les présentes Conditions d'Utilisation sont régies par le droit de la République de Bulgarie.",
+            "L'opérateur de Budget Force 365 est établi à Plovdiv, Bulgarie.",
+            "Tout litige sera tranché par les juridictions compétentes conformément au droit applicable, sans limiter les droits impératifs des consommateurs.",
+          ],
         },
         {
           id: "modifications",
           heading: "18. Révisions",
-          paragraphs: ["Toute révision met à jour la version (`2.0-community` ou ultérieure) sans écraser l'historique existant."],
+          paragraphs: ["Toute révision met à jour la version (`2.0-community` ou ultérieure) sans écraser l'historique existant. Révision datée du 18 décembre 2026 (`2026-12-18`)."],
         },
         {
           id: "contact",
           heading: "19. Contact Légal",
-          paragraphs: ["Adressez vos notifications à Vasil Varshilov : vasil.varshilov@yahoo.com (Bulgarie, UE ; adresse postale si applicable : [PLACEHOLDER: Adresse postale])."],
+          paragraphs: ["Pour toute notification légale ou question : Vasil Varshilov, Plovdiv, Bulgarie, e-mail : vasil.varshilov@yahoo.com."],
         },
       ],
     },
@@ -493,24 +515,24 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
     privacy: {
       title: "Informativa sulla Privacy",
       subtitle: "Budget Force 365 — Finanze personali gratuite, inventario e sincronizzazione cloud",
-      effectiveLabel: "Data di revisione / pubblicazione",
+      effectiveLabel: "Ultimo aggiornamento",
       versionLabel: "Versione",
       placeholderBanner:
-        "Avviso Titolare: Budget Force 365 è gestito da una persona fisica (Vasil Varshilov, Bulgaria, UE; nessuna società registrata). I campi [PLACEHOLDER: ...] indicano dettagli operativi residui (regione Supabase, indirizzo postale opzionale e durata esatta dei log) da confermare prima dell'approvazione finale.",
+        "Avviso Operatore e Servizio: Budget Force 365 è sviluppato e gestito da una persona fisica (Vasil Varshilov, Plovdiv, Bulgaria, Unione Europea; nessuna società registrata). Tutte le funzionalità attuali sono gratuite nei limiti tecnici delle risorse. Contatto: vasil.varshilov@yahoo.com (aggiornato il 18 dicembre 2026).",
       sections: [
         {
           id: "controller",
           heading: "1. Titolare del Trattamento e Contatti",
           paragraphs: [
-            "Budget Force 365 è gestito da Vasil Varshilov come Persona Fisica / Operatore Individuale residente in Bulgaria, Unione Europea. Non esiste alcuna società registrata né partita IVA.",
-            "Contatto privacy / GDPR: vasil.varshilov@yahoo.com. Indirizzo postale formale (se richiesto): [PLACEHOLDER: Indirizzo di corrispondenza, Bulgaria, UE]. DPO: Non applicabile (operatore individuale; contatto diretto: vasil.varshilov@yahoo.com).",
+            "Budget Force 365 è sviluppato e gestito da Vasil Varshilov come Persona Fisica / Operatore Individuale stabilito a Plovdiv, Bulgaria, Unione Europea. Non esiste alcuna società registrata né partita IVA.",
+            "Contatto per corrispondenza e privacy: Vasil Varshilov, Plovdiv, Bulgaria — Email: vasil.varshilov@yahoo.com. Poiché l'operatore è una persona fisica, nessun indirizzo di residenza privato è pubblicato sul sito web. Questa email gestisce richieste privacy, diritti GDPR, supporto per eliminazione account, feedback e comunicazioni legali. DPO: Non applicabile.",
           ],
         },
         {
           id: "scope",
           heading: "2. Ambito e Architettura",
           paragraphs: [
-            "Descrive il trattamento dei dati nell'app gratuita su GitHub Pages, autenticazione Supabase Auth (email o Google Login), sincronizzazione Supabase PostgreSQL/Cloud Storage, backup opzionale Google Drive, OCR via Cloudflare Worker (`budgetflows`) e Google Gemini API, nonché il link esterno opzionale a Revolut.",
+            "Descrive il trattamento dei dati nell'app gratuita su GitHub Pages, autenticazione Supabase Auth (email o Google Login), sincronizzazione Supabase PostgreSQL e Cloud Storage, backup opzionale Google Drive, OCR via Cloudflare Worker (`budgetflows`) e Google Gemini API, nonché il link esterno opzionale a Revolut.",
           ],
         },
         {
@@ -518,11 +540,11 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "3. Categorie di Dati",
           paragraphs: ["Trattiamo solo i dati necessari alle funzionalità utilizzate:"],
           bullets: [
-            "Account: Email, nome visualizzato, metodo di accesso (password o Google OAuth), ruolo interno e data/versione di accettazione dei Termini.",
+            "Account: Email, nome visualizzato, metodo di accesso (password o Google OAuth), ruolo interno e data/versione e storico di accettazione dei Termini.",
             "Dati Finanziari: Budget, entrate, spese, risparmi, ricorrenze, liste della spesa, calcoli elettricità e notifiche.",
             "Inventario Domestico: Articoli, stanze, categorie, acquisti, garanzie e foto su Supabase Cloud Storage.",
             "Scontrini, OCR e IA: Immagini caricate, voci estratte, richieste IA e `request_id` per limiti tecnici e idempotenza.",
-            "Memoria locale e sicurezza: `localStorage`/`sessionStorage` per cache offline/preferenze, contatori d'uso e log transitori di sicurezza su Supabase e Cloudflare Worker.",
+            "Memoria locale e sicurezza: `localStorage`/`sessionStorage` per cache offline e preferenze, oltre a registri tecnici di utilizzo, rate-limit, sicurezza e audit su Supabase e Cloudflare Worker.",
           ],
         },
         {
@@ -541,12 +563,12 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "5. Fornitori Infrastrutturali e Link Esterno Revolut",
           paragraphs: ["Nessuna vendita di dati a terzi. Fornitori utilizzati:"],
           bullets: [
-            "GitHub Pages: Hosting statico.",
-            "Supabase (Auth, PostgreSQL, Cloud Storage): Account, dati RLS, contatori, log di sicurezza e file.",
-            "Cloudflare Worker (`budgetflows`): Verifica JWT Supabase, limiti tecnici OCR e inoltro sicuro a Google Gemini senza esporre chiavi nel browser.",
+            "GitHub Pages e GitHub Actions: Hosting statico e flussi manuali di backup cifrati archiviati temporaneamente come artefatti cifrati.",
+            "Supabase (Auth, PostgreSQL, Cloud Storage): Account, dati RLS, registri tecnici OCR/IA, audit amministrativo e file.",
+            "Cloudflare Worker (`budgetflows`): Verifica JWT Supabase, crediti OCR tecnici e limiti globali, applica limiti temporanei in memoria e inoltra a Google Gemini senza esporre chiavi nel browser.",
             "Google Gemini API: Estrazione dati da scontrini e richieste IA.",
             "Google Drive API (Opzionale): Backup solo nella cartella nascosta `appDataFolder` del tuo Drive.",
-            "Revolut (Supporto Volontario Opzionale): Il supporto economico tramite Revolut (`revolut.me/vasilvarshilov`) è facoltativo. Aprendo il link o il QR code esci da Budget Force 365 verso Revolut, che tratta i dati di pagamento secondo le proprie informative; Budget Force 365 non raccoglie né memorizza dati di carte o conti.",
+            "Revolut (Supporto Volontario Opzionale): Il supporto tramite Revolut (`revolut.me/vasilvarshilov`) è facoltativo e indipendente dall'accesso. Aprendo il link o il QR code esci da Budget Force 365 verso Revolut; Budget Force 365 non raccoglie né memorizza dati di carte o conti bancari.",
           ],
         },
         {
@@ -554,32 +576,39 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "6. Nessun Tracker Pubblicitario",
           paragraphs: [
             "Budget Force 365 non utilizza Google Analytics, Meta Pixel, Mixpanel né SDK pubblicitari.",
-            "`localStorage` e `sessionStorage` servono solo per cache offline, preferenze e sessione.",
+            "`localStorage` e `sessionStorage` servono solo localmente per cache offline, preferenze e sessione fino a rimozione manuale o disconnessione/eliminazione.",
           ],
         },
         {
           id: "international-transfers",
-          heading: "7. Trasferimenti Internazionali",
+          heading: "7. Regione del Database e Trasferimenti Internazionali",
           paragraphs: [
-            "Trattamento nella regione Supabase [PLACEHOLDER: Regione database], rete Cloudflare e Google APIs tramite Clausole Contrattuali Standard (SCC) o decisioni di adeguatezza.",
+            "Il database principale di Budget Force 365 è ospitato tramite Supabase nella regione West EU (Irlanda), Unione Europea (AWS `eu-west-1`).",
+            "Questa collocazione UE verificata riguarda esclusivamente il database principale Supabase. Altri componenti — tra cui la rete globale Cloudflare (`budgetflows` Worker), Google APIs (Gemini, Google OAuth, Google Drive opzionale), GitHub (Pages e artefatti cifrati GitHub Actions) e Revolut (in caso di accesso volontario) — operano a livello globale o possono trattare dati al di fuori della Bulgaria e dello SEE.",
+            "Eventuali trasferimenti al di fuori dello SEE da parte di tali fornitori restano disciplinati dalle garanzie, decisioni di adeguatezza e condizioni contrattuali di ciascun fornitore.",
           ],
         },
         {
           id: "retention",
-          heading: "8. Conservazione e Cancellazione",
+          heading: "8. Conservazione, Log Tecnici, Backup e Cancellazione",
           paragraphs: [
-            "I dati attivi restano fino alla cancellazione manuale o dell'account in `Impostazioni → Account ed eliminazione`.",
-            "Con l'eliminazione account vengono rimossi profilo, dati finanziari, inventario, foto e contatori da Supabase; restano solo log anonimi e un hash SHA-256 irreversibile senza dati personali.",
-            "I log tecnici transitori seguono le policy operative dei fornitori ([PLACEHOLDER: Durata esatta dei log se definita]).",
-            "I backup su Google Drive (`appDataFolder`) restano sotto il tuo controllo esclusivo.",
+            "Budget Force 365 utilizza log tecnici e diagnostici per garantire la sicurezza, rilevare errori e mantenere il regolare funzionamento dell'app. I tempi di conservazione dipendono dal tipo di dato, dal fornitore e dalle impostazioni applicabili, limitatamente a quanto necessario per la finalità o per obblighi di legge.",
+            "I dati attivi restano su Supabase fino alla cancellazione manuale o dell'account in `Impostazioni → Account ed eliminazione`.",
+          ],
+          bullets: [
+            "Log della piattaforma Supabase (Auth, PostgreSQL, API ed Edge Functions): Gestiti secondo le policy operative di Supabase; la cancellazione rimuove utente Auth e dati applicativi, mentre i log piattaforma restano soggetti al fornitore.",
+            "Cloudflare Worker (`budgetflows`): Diagnostica secondo policy Cloudflare; finestre di sicurezza in memoria scadono automaticamente dopo 60 secondi (limiti IP/utente) e 5 minuti (throttling auth falliti e cache `request_id`).",
+            "Registri OCR e IA: Le tabelle per utente (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) gestiscono crediti giornalieri UTC cumulabili e limiti mensili (senza riporto) e vengono eliminate alla chiusura dell'account; i contatori globali aggregati non personali (`ocr_global_usage_counters`) restano per i limiti di servizio.",
+            "Audit amministrativo e cancellazione: `admin_audit_logs` non ha scadenza automatica ma anonimizza i dati personali alla cancellazione account. `account_deletion_requests` (incluso blocco di 15 minuti) viene eliminata al completamento, e `account_deletion_logs` conserva un hash HMAC-SHA256 irreversibile privo di dati personali.",
+            "Backup cifrati GitHub Actions e copie scaricate: Gli artefatti cifrati AES-256-GCM su GitHub Actions (`budget-force-365-supabase-backup`) scadono automaticamente dopo 7 giorni (`retention-days: 7`). Le copie esistenti non vengono rimosse istantaneamente alla cancellazione di un account; backup scaricati localmente o su Google Drive (`appDataFolder`) restano sotto il tuo controllo.",
           ],
         },
         {
           id: "rights",
-          heading: "9. Diritti dell'Interessato",
+          heading: "9. Diritti dell'Interessato e Autorità di Controllo",
           paragraphs: [
-            "Accesso, rettifica, esportazione (JSON/CSV), limitazione, opposizione ed eliminazione permanente in `Impostazioni → Account ed eliminazione` o scrivendo a vasil.varshilov@yahoo.com.",
-            "Autorità Garante: Commissione bulgara per la protezione dei dati (CPDP) o Autorità locale ([PLACEHOLDER: Link Garante Privacy]).",
+            "Accesso, rettifica, esportazione (JSON/CSV), limitazione, opposizione ed eliminazione permanente in `Impostazioni → Account ed eliminazione` o scrivendo a Vasil Varshilov a vasil.varshilov@yahoo.com.",
+            "Hai inoltre diritto di reclamo alla tua autorità locale UE/SEE o all'autorità bulgara: Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), sito web: https://cpdp.bg/, email: kzld@cpdp.bg, indirizzo: 2 Prof. Tsvetan Lazarov Blvd., 1592 Sofia, Bulgaria. Nota: Questo è l'indirizzo dell'autorità di controllo bulgara, non dell'operatore.",
           ],
         },
         {
@@ -591,30 +620,30 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "security",
           heading: "11. Sicurezza",
           paragraphs: [
-            "HTTPS, PostgreSQL RLS, verifica JWT su ogni richiesta OCR, limiti tecnici e riautenticazione prima della cancellazione account.",
+            "HTTPS, PostgreSQL RLS, verifica JWT su ogni richiesta OCR, limiti tecnici, cifratura AES-256-GCM per i backup e riautenticazione prima della cancellazione account.",
           ],
         },
         {
           id: "changes",
           heading: "12. Aggiornamenti",
-          paragraphs: ["Le modifiche aggiornano versione e data indicate nell'app ([PLACEHOLDER: Data di approvazione ufficiale se ripubblicata])."],
+          paragraphs: ["Questa revisione approvata è datata 18 dicembre 2026 (`2026-12-18`). Eventuali modifiche future aggiornano versione e data nell'app."],
         },
       ],
     },
     terms: {
       title: "Termini di Servizio",
       subtitle: "Budget Force 365 — Servizio Gratuito e Supporto Volontario",
-      effectiveLabel: "Data di revisione / pubblicazione",
+      effectiveLabel: "Ultimo aggiornamento",
       versionLabel: "Versione",
       placeholderBanner:
-        "Avviso operatore: Budget Force 365 è offerto gratuitamente da Vasil Varshilov (persona fisica, Bulgaria, UE). I campi [PLACEHOLDER: ...] indicano dettagli formali residui (indirizzo postale opzionale e città del foro competente in Bulgaria).",
+        "Avviso operatore e servizio: Budget Force 365 è offerto gratuitamente da Vasil Varshilov (persona fisica, Plovdiv, Bulgaria, Unione Europea; nessuna società registrata). Contatto: vasil.varshilov@yahoo.com (aggiornato il 18 dicembre 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Accettazione",
+          heading: "1. Accettazione e Dati dell'Operatore",
           paragraphs: [
             "Registrandoti, selezionando la casella di consenso o continuando a usare Budget Force 365 accetti questi Termini (Versione 2.0-community) e l'Informativa Privacy.",
-            "Operatore: Vasil Varshilov (Persona Fisica), Bulgaria, Unione Europea. Email: vasil.varshilov@yahoo.com. Nessuna società registrata. Indirizzo postale (se applicabile): [PLACEHOLDER: Indirizzo di corrispondenza, Bulgaria, UE].",
+            "Operatore: Vasil Varshilov (Persona Fisica), con sede a Plovdiv, Bulgaria, Unione Europea. Email: vasil.varshilov@yahoo.com. Nessuna società registrata né partita IVA. Nessun indirizzo di residenza privato è pubblicato sul sito web.",
           ],
         },
         {
@@ -638,8 +667,8 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "free-service",
           heading: "5. Servizio Gratuito e Funzionalità Incluse",
           paragraphs: [
-            "Budget Force 365 è attualmente fornito gratuitamente.",
-            "Tutte le funzionalità sono disponibili senza pagamenti obbligatori, nei limiti tecnici delle risorse: budget, spese, entrate, risparmi, calendario/analisi, sync Supabase, Inventario e IA, Chat IA, import/export, backup Google Drive (`appDataFolder`) e OCR Gemini.",
+            "Budget Force 365 è fornito gratuitamente.",
+            "Tutte le funzionalità attuali sono disponibili senza pagamenti obbligatori, nei limiti tecnici delle risorse: budget, spese, entrate, risparmi, calendario/analisi, sync Supabase, Inventario e IA, Chat IA, import/export, backup Google Drive (`appDataFolder`) e OCR Gemini.",
           ],
           bullets: [
             "Non vi sono pagamenti obbligatori, abbonamenti a pagamento, rinnovi automatici o sblocchi a pagamento.",
@@ -650,12 +679,12 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "voluntary-support",
           heading: "6. Supporto Finanziario Volontario (Revolut)",
           paragraphs: [
-            "La finestra opzionale «Supportami!» collega a Revolut (`revolut.me/vasilvarshilov`) per chi desidera contribuire volontariamente allo sviluppo.",
+            "La finestra opzionale «Supportami!» collega a Revolut (`https://revolut.me/vasilvarshilov`, `@vasilvarshilov`) per chi desidera contribuire volontariamente allo sviluppo.",
           ],
           bullets: [
-            "Il supporto è facoltativo e non richiesto per usare l'app.",
+            "Il supporto è facoltativo, indipendente dall'accesso e non richiesto per usare l'app.",
             "Non è ricorrente per impostazione predefinita e non crea abbonamenti o pagamenti automatici.",
-            "Non sblocca funzionalità, non aumenta quote OCR/IA e non offre accesso prioritario.",
+            "Non acquista funzionalità aggiuntive, non aumenta quote OCR/IA e non offre accesso prioritario.",
             "È supporto finanziario volontario, non una donazione benefica fiscalmente deducibile.",
             "Non garantisce funzionalità future né continuità ininterrotta del servizio.",
             "Il link esterno porta su Revolut secondo i termini di Revolut.",
@@ -665,7 +694,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "technical-limits",
           heading: "7. Limiti Tecnici di Risorse e OCR",
           paragraphs: [
-            "La scansione scontrini con Gemini (e le soglie globali giornaliere/mensili) può essere soggetta a limiti tecnici d'uso.",
+            "La scansione scontrini con Gemini (crediti giornalieri UTC cumulabili con limite mensile e soglie globali) è soggetta a limiti tecnici d'uso.",
             "Tali limiti proteggono la disponibilità del servizio ed evitano consumi eccessivi di API; non sono restrizioni commerciali di abbonamento.",
           ],
         },
@@ -692,7 +721,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "termination-user",
           heading: "12. Cancellazione dall'Utente",
-          paragraphs: ["Eliminazione irreversibile in `Impostazioni → Account ed eliminazione` previa riautenticazione. Lo storico dei consensi resta preservato salvo eliminazione account."],
+          paragraphs: ["Eliminazione irreversibile in `Impostazioni → Account ed eliminazione` previa riautenticazione. Profilo, dati finanziari, inventario, file e log d'uso Supabase vengono eliminati; backup Google Drive o locali restano sotto il tuo controllo e gli artefatti GitHub Actions scadono dopo 7 giorni."],
         },
         {
           id: "termination-operator",
@@ -716,18 +745,22 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         },
         {
           id: "governing-law",
-          heading: "17. Legge Applicabile",
-          paragraphs: ["Legge della Repubblica di Bulgaria e dell'UE, salve le tutele inderogabili del consumatore; foro competente: [PLACEHOLDER: Città / Tribunale in Bulgaria]."],
+          heading: "17. Legge Applicabile e Giurisdizione",
+          paragraphs: [
+            "I presenti Termini di Servizio sono regolati dalle leggi della Repubblica di Bulgaria.",
+            "L'operatore di Budget Force 365 ha sede a Plovdiv, Bulgaria.",
+            "Eventuali controversie saranno risolte dai tribunali competenti secondo la legge applicabile, senza limitare i diritti inderogabili dei consumatori.",
+          ],
         },
         {
           id: "modifications",
           heading: "18. Modifiche",
-          paragraphs: ["Aggiornamenti tramite nuova versione (`2.0-community` o successiva) senza sovrascrivere i consensi precedenti."],
+          paragraphs: ["Aggiornamenti tramite nuova versione (`2.0-community` o successiva) senza sovrascrivere i consensi precedenti. Revisione datata 18 dicembre 2026 (`2026-12-18`)."],
         },
         {
           id: "contact",
           heading: "19. Contatti Legali",
-          paragraphs: ["Scrivi a Vasil Varshilov: vasil.varshilov@yahoo.com (Bulgaria, UE; indirizzo postale se applicabile: [PLACEHOLDER: Indirizzo postale])."],
+          paragraphs: ["Per comunicazioni legali, supporto e richieste: Vasil Varshilov, Plovdiv, Bulgaria, email: vasil.varshilov@yahoo.com."],
         },
       ],
     },
@@ -736,24 +769,24 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
     privacy: {
       title: "Política de Privacidade",
       subtitle: "Budget Force 365 — Finanças pessoais gratuitas, inventário e sincronização na nuvem",
-      effectiveLabel: "Data de revisão / publicação",
+      effectiveLabel: "Última atualização",
       versionLabel: "Versão",
       placeholderBanner:
-        "Aviso do Operador: O Budget Force 365 é operado por uma pessoa singular (Vasil Varshilov, Bulgária, UE; não existe empresa registada). Os campos [PLACEHOLDER: ...] indicam detalhes operacionais pendentes (região Supabase, morada postal opcional e prazo exato de logs) a confirmar antes da aprovação formal.",
+        "Aviso do Operador e Serviço: O Budget Force 365 é desenvolvido e operado por uma pessoa singular (Vasil Varshilov, Plovdiv, Bulgária, União Europeia; não existe empresa registada). Todas as funcionalidades atuais são gratuitas, sujeitas a limites técnicos de recursos. Contacto: vasil.varshilov@yahoo.com (atualizado em 18 de dezembro de 2026).",
       sections: [
         {
           id: "controller",
           heading: "1. Responsável pelo Tratamento e Contacto",
           paragraphs: [
-            "O Budget Force 365 é operado por Vasil Varshilov enquanto Pessoa Singular / Operador Individual na Bulgária, União Europeia. Não existe atualmente qualquer sociedade comercial nem número de IVA registado.",
-            "Contacto de privacidade / RGPD: vasil.varshilov@yahoo.com. Morada postal formal (se aplicável): [PLACEHOLDER: Morada de correspondência, Bulgária, UE]. EPD/DPO: Não aplicável (operador individual; contacto direto em vasil.varshilov@yahoo.com).",
+            "O Budget Force 365 é desenvolvido e operado por Vasil Varshilov enquanto Pessoa Singular / Operador Individual estabelecido em Plovdiv, Bulgária, União Europeia. Não existe sociedade comercial nem número de IVA.",
+            "Contacto de correspondência e privacidade: Vasil Varshilov, Plovdiv, Bulgária — Email: vasil.varshilov@yahoo.com. Por se tratar de pessoa singular, não é publicada morada residencial privada no site. Este email recebe pedidos de privacidade, direitos RGPD, eliminação de conta, apoio, sugestões e comunicações legais. EPD/DPO: Não aplicável.",
           ],
         },
         {
           id: "scope",
           heading: "2. Âmbito e Arquitetura",
           paragraphs: [
-            "Explica o tratamento de dados na aplicação gratuita hospedada no GitHub Pages, autenticação Supabase Auth (email ou Google Login), sincronização Supabase PostgreSQL/Cloud Storage, cópia opcional Google Drive, OCR via Cloudflare Worker (`budgetflows`) e Google Gemini API, e na ligação externa opcional à Revolut.",
+            "Explica o tratamento de dados na aplicação gratuita hospedada no GitHub Pages, autenticação Supabase Auth (email ou Google Login), sincronização Supabase PostgreSQL e Cloud Storage, cópia opcional Google Drive, OCR via Cloudflare Worker (`budgetflows`) e Google Gemini API, e na ligação externa opcional à Revolut.",
           ],
         },
         {
@@ -761,11 +794,11 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "3. Categorias de Dados",
           paragraphs: ["Tratamos apenas os dados necessários às funcionalidades usadas por si:"],
           bullets: [
-            "Conta: Email, nome de exibição, método de entrada (palavra-passe ou Google OAuth), função interna e versão/data de aceitação dos Termos.",
+            "Conta: Email, nome de exibição, método de entrada (palavra-passe ou Google OAuth), função interna e versão/data e histórico de aceitação dos Termos.",
             "Finanças: Orçamentos, receitas, despesas, poupanças, recorrências, listas de compras, cálculos de eletricidade e notificações.",
             "Inventário Doméstico: Artigos, divisões, categorias, compras, garantias e fotografias no Supabase Cloud Storage.",
             "Recibos, OCR e IA: Imagens enviadas, itens extraídos, consultas IA e `request_id` para limites técnicos e idempotência.",
-            "Armazenamento local e segurança: `localStorage`/`sessionStorage` para cache offline e preferências, contadores de uso e registos transitórios de segurança no Supabase e Cloudflare Worker.",
+            "Armazenamento local e segurança: `localStorage`/`sessionStorage` para cache offline e preferências, além de registos técnicos de uso, taxa, segurança e auditoria no Supabase e Cloudflare Worker.",
           ],
         },
         {
@@ -784,12 +817,12 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "5. Subcontratantes Técnicos e Ligação Externa Revolut",
           paragraphs: ["Não vendemos dados. Fornecedores técnicos utilizados:"],
           bullets: [
-            "GitHub Pages: Alojamento estático.",
-            "Supabase (Auth, PostgreSQL, Cloud Storage): Contas, dados protegidos por RLS, contadores, registos de segurança e anexos.",
-            "Cloudflare Worker (`budgetflows`): Valida JWT Supabase, verifica limites técnicos OCR e encaminha recibos para o Google Gemini sem expor chaves no navegador.",
+            "GitHub Pages e GitHub Actions: Alojamento estático e fluxos manuais de cópia de segurança encriptada armazenados temporariamente como artefactos encriptados.",
+            "Supabase (Auth, PostgreSQL, Cloud Storage): Contas, dados protegidos por RLS, registos técnicos OCR/IA, auditoria administrativa e anexos.",
+            "Cloudflare Worker (`budgetflows`): Valida JWT Supabase, verifica créditos técnicos OCR e limites globais, aplica controlo em memória e encaminha recibos para o Google Gemini sem expor chaves no navegador.",
             "Google Gemini API: Extração estruturada de recibos e consultas IA.",
             "Google Drive API (Opcional): Cópias apenas na pasta oculta `appDataFolder` do seu Google Drive.",
-            "Revolut (Apoio Voluntário Opcional): O apoio financeiro voluntário via Revolut (`revolut.me/vasilvarshilov`) é opcional. Ao abrir a ligação ou ler o código QR, sai do Budget Force 365 para a Revolut, que trata pagamentos segundo as suas próprias políticas; o Budget Force 365 não recolhe nem guarda dados de cartões ou contas bancárias.",
+            "Revolut (Apoio Voluntário Opcional): O apoio via Revolut (`revolut.me/vasilvarshilov`) é opcional e independente do acesso. Ao abrir a ligação ou ler o código QR, sai do Budget Force 365 para a Revolut; o Budget Force 365 não recolhe nem guarda dados de cartões ou contas bancárias.",
           ],
         },
         {
@@ -797,32 +830,39 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "6. Sem Rastreadores Publicitários",
           paragraphs: [
             "O Budget Force 365 não inclui Google Analytics, Meta Pixel, Mixpanel nem SDKs de publicidade.",
-            "`localStorage` e `sessionStorage` destinam-se apenas a cache offline, preferências e sessão.",
+            "`localStorage` e `sessionStorage` destinam-se apenas localmente a cache offline, preferências e sessão até remoção manual ou ao terminar sessão/eliminar conta.",
           ],
         },
         {
           id: "international-transfers",
-          heading: "7. Transferências Internacionais",
+          heading: "7. Região da Base de Dados e Transferências Internacionais",
           paragraphs: [
-            "Processamento na região Supabase [PLACEHOLDER: Região da base de dados], rede Cloudflare e Google APIs ao abrigo de Cláusulas Contratuais-Tipo (SCC) ou decisões de adequação.",
+            "A base de dados principal do Budget Force 365 está alojada através do Supabase na região West EU (Irlanda), União Europeia (AWS `eu-west-1`).",
+            "Esta localização na UE aplica-se apenas à base de dados principal Supabase. Outros serviços — como a rede global Cloudflare (`budgetflows` Worker), Google APIs (Gemini, Google OAuth, Google Drive opcional), GitHub (Pages e artefactos encriptados GitHub Actions) e Revolut (se aberto voluntariamente) — operam globalmente ou podem envolver tratamento fora da Bulgária e do EEE.",
+            "Quaisquer transferências fora do EEE por estes fornecedores regem-se pelos mecanismos de salvaguarda, decisões de adequação e termos contratuais de cada fornecedor.",
           ],
         },
         {
           id: "retention",
-          heading: "8. Conservação e Eliminação",
+          heading: "8. Conservação, Registos Técnicos, Cópias e Eliminação",
           paragraphs: [
-            "Os dados ativos permanecem até à eliminação manual ou da conta em `Definições → Conta e eliminação`.",
-            "Ao eliminar a conta, perfil, dados financeiros, inventário, fotos e contadores são apagados do Supabase; mantêm-se apenas registos anonimizados e um hash SHA-256 irreversível sem dados pessoais.",
-            "Registos técnicos transitórios seguem as políticas operacionais da infraestrutura ([PLACEHOLDER: Prazo exato de retenção de logs se definido]).",
-            "As cópias no seu Google Drive (`appDataFolder`) permanecem sob o seu controlo exclusivo.",
+            "O Budget Force 365 utiliza registos técnicos e de diagnóstico para garantir a segurança, detetar erros e manter o funcionamento normal da aplicação. Os prazos de conservação dependem do tipo de informação, do fornecedor e das definições aplicáveis, conservando-se apenas pelo tempo necessário à finalidade ou ao cumprimento de obrigação legal.",
+            "Os dados ativos permanecem no Supabase até à eliminação manual ou da conta em `Definições → Conta e eliminação`.",
+          ],
+          bullets: [
+            "Registos da plataforma Supabase (Auth, PostgreSQL, API e Edge Functions): Geridos segundo as definições operacionais da Supabase; ao eliminar a conta são apagados o utilizador Auth e os dados da aplicação, enquanto os registos da plataforma seguem a retenção do fornecedor.",
+            "Cloudflare Worker (`budgetflows`): Diagnósticos segundo políticas da Cloudflare; janelas em memória expiram automaticamente após 60 segundos (limites IP/utilizador) e 5 minutos (bloqueio de falhas auth e cache `request_id`).",
+            "Registos OCR e IA: Os registos por utilizador (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) aplicam créditos diários UTC acumuláveis e limites mensais (sem transição entre meses) e são apagados ao eliminar a conta; os contadores globais agregados não pessoais (`ocr_global_usage_counters`) mantêm-se para os limites do serviço.",
+            "Auditoria administrativa e eliminação: `admin_audit_logs` não expira automaticamente, mas anonimiza os dados pessoais ao eliminar a conta. `account_deletion_requests` (incluindo bloqueio de 15 minutos) é apagada na conclusão, e `account_deletion_logs` mantém um hash HMAC-SHA256 irreversível sem dados pessoais.",
+            "Cópias encriptadas no GitHub Actions e cópias descarregadas: Os artefactos encriptados AES-256-GCM no GitHub Actions (`budget-force-365-supabase-backup`) têm expiração automática configurada de 7 dias (`retention-days: 7`). As cópias existentes não são apagadas imediatamente quando uma conta é eliminada; cópias descarregadas localmente ou no Google Drive (`appDataFolder`) permanecem sob o seu controlo.",
           ],
         },
         {
           id: "rights",
-          heading: "9. Os Seus Direitos",
+          heading: "9. Os Seus Direitos e Autoridade de Controlo",
           paragraphs: [
-            "Acesso, retificação, portabilidade (JSON/CSV), limitação, oposição e eliminação definitiva em `Definições → Conta e eliminação` ou via vasil.varshilov@yahoo.com.",
-            "Autoridade de controlo: Comissão de Proteção de Dados Pessoais da Bulgária (CPDP) ou autoridade local ([PLACEHOLDER: Ligação da autoridade de controlo]).",
+            "Acesso, retificação, portabilidade (JSON/CSV), limitação, oposição e eliminação definitiva em `Definições → Conta e eliminação` ou junto de Vasil Varshilov via vasil.varshilov@yahoo.com.",
+            "Tem ainda o direito de apresentar reclamação junto da sua autoridade local da UE/EEE ou da autoridade búlgara: Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), website: https://cpdp.bg/, email: kzld@cpdp.bg, morada: 2 Prof. Tsvetan Lazarov Blvd., 1592 Sófia, Bulgária. Nota: Esta é a morada da autoridade de controlo búlgara e não do programador.",
           ],
         },
         {
@@ -834,30 +874,30 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "security",
           heading: "11. Segurança",
           paragraphs: [
-            "Encriptação HTTPS, políticas RLS PostgreSQL, validação JWT em cada OCR, limites técnicos e reautenticação obrigatória antes de apagar a conta.",
+            "Encriptação HTTPS, políticas RLS PostgreSQL, validação JWT em cada OCR, limites técnicos, encriptação AES-256-GCM nas cópias e reautenticação obrigatória antes de apagar a conta.",
           ],
         },
         {
           id: "changes",
           heading: "12. Alterações",
-          paragraphs: ["As atualizações refletem-se na versão e data apresentadas na aplicação ([PLACEHOLDER: Data oficial de aprovação se republicada])."],
+          paragraphs: ["Esta revisão aprovada tem a data de 18 de dezembro de 2026 (`2026-12-18`). Atualizações futuras refletem-se na versão e data apresentadas na aplicação."],
         },
       ],
     },
     terms: {
       title: "Termos de Serviço",
       subtitle: "Budget Force 365 — Serviço Gratuito e Apoio Voluntário",
-      effectiveLabel: "Data de revisão / publicação",
+      effectiveLabel: "Última atualização",
       versionLabel: "Versão",
       placeholderBanner:
-        "Aviso do operador: O Budget Force 365 é disponibilizado gratuitamente por Vasil Varshilov (pessoa singular, Bulgária, UE). Os campos [PLACEHOLDER: ...] assinalam detalhes formais pendentes (morada postal opcional e cidade do tribunal competente na Bulgária).",
+        "Aviso do operador e serviço: O Budget Force 365 é disponibilizado gratuitamente por Vasil Varshilov (pessoa singular, Plovdiv, Bulgária, União Europeia; sem empresa registada). Contacto: vasil.varshilov@yahoo.com (atualizado em 18 de dezembro de 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Aceitação",
+          heading: "1. Aceitação e Dados do Operador",
           paragraphs: [
             "Ao registar-se, assinalar a caixa de consentimento ou continuar a utilizar o Budget Force 365, aceita estes Termos (Versão 2.0-community) e a Política de Privacidade.",
-            "Operador: Vasil Varshilov (Pessoa Singular), Bulgária, União Europeia. Contacto: vasil.varshilov@yahoo.com. Não existe empresa registada. Morada postal (se aplicável): [PLACEHOLDER: Morada de correspondência, Bulgária, UE].",
+            "Operador: Vasil Varshilov (Pessoa Singular), estabelecido em Plovdiv, Bulgária, União Europeia. Contacto: vasil.varshilov@yahoo.com. Não existe empresa registada nem número de IVA. Nenhuma morada residencial privada é publicada neste website.",
           ],
         },
         {
@@ -881,8 +921,8 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "free-service",
           heading: "5. Serviço Gratuito e Funcionalidades Incluídas",
           paragraphs: [
-            "O Budget Force 365 é atualmente fornecido gratuitamente.",
-            "Todas as funcionalidades estão disponíveis sem pagamento obrigatório, sujeitas a limites técnicos razoáveis de recursos: orçamentos, despesas, receitas, poupanças, calendário/análises, sincronização Supabase, Inventário e IA, Chat IA, importação/exportação, cópia Google Drive (`appDataFolder`) e OCR Gemini.",
+            "O Budget Force 365 é fornecido gratuitamente.",
+            "Todas as funcionalidades atuais estão disponíveis sem pagamento obrigatório, sujeitas a limites técnicos razoáveis de recursos: orçamentos, despesas, receitas, poupanças, calendário/análises, sincronização Supabase, Inventário e IA, Chat IA, importação/exportação, cópia Google Drive (`appDataFolder`) e OCR Gemini.",
           ],
           bullets: [
             "Não existem pagamentos obrigatórios, subscrições pagas, renovações automáticas nem desbloqueios pagos.",
@@ -893,12 +933,12 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "voluntary-support",
           heading: "6. Apoio Financeiro Voluntário (Revolut)",
           paragraphs: [
-            "A janela opcional «Apoie o projeto!» liga à Revolut (`revolut.me/vasilvarshilov`) para quem desejar contribuir voluntariamente.",
+            "A janela opcional «Apoie o projeto!» liga à Revolut (`https://revolut.me/vasilvarshilov`, `@vasilvarshilov`) para quem desejar contribuir voluntariamente.",
           ],
           bullets: [
-            "O apoio é facultativo e não é necessário para utilizar a aplicação.",
+            "O apoio é facultativo, independente do acesso e não é necessário para utilizar a aplicação.",
             "Não é recorrente por omissão e não cria subscrições nem cobranças automáticas.",
-            "Não desbloqueia funcionalidades, não aumenta quotas OCR/IA nem concede acesso prioritário.",
+            "Não compra funcionalidades adicionais, não aumenta quotas OCR/IA nem concede acesso prioritário.",
             "É apoio financeiro voluntário e não um donativo de caridade fiscalmente dedutível.",
             "Não garante funcionalidades futuras nem disponibilidade ininterrupta.",
             "A ligação externa encaminha para a Revolut ao abrigo dos termos da Revolut.",
@@ -908,13 +948,13 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "technical-limits",
           heading: "7. Limites Técnicos de Recursos e OCR",
           paragraphs: [
-            "A leitura de recibos com Gemini (e os limites globais diários/mensais) pode estar sujeita a limites técnicos de utilização.",
+            "A leitura de recibos com Gemini (créditos diários UTC acumuláveis com limite mensal e limites globais) está sujeita a limites técnicos de utilização.",
             "Estes limites protegem a disponibilidade do serviço e previnem consumo excessivo de API; não são restrições comerciais de subscrição.",
           ],
         },
         {
           id: "ocr-limits",
-          heading: "8. Limitações de OCR e IA",
+          heading: "8. Limites de OCR e IA",
           paragraphs: ["Confirme sempre os valores extraídos antes de guardar."],
         },
         {
@@ -935,7 +975,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "termination-user",
           heading: "12. Eliminação pelo Utilizador",
-          paragraphs: ["Eliminação irreversível em `Definições → Conta e eliminação` após reautenticação. O histórico anterior de consentimento é preservado salvo eliminação da conta."],
+          paragraphs: ["Eliminação irreversível em `Definições → Conta e eliminação` após reautenticação. Perfil, dados financeiros, inventário, ficheiros e registos de utilização Supabase são apagados; cópias no Google Drive ou locais permanecem sob o seu controlo e os artefactos GitHub Actions expiram em 7 dias."],
         },
         {
           id: "termination-operator",
@@ -959,18 +999,22 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         },
         {
           id: "governing-law",
-          heading: "17. Lei Aplicável",
-          paragraphs: ["Leis da República da Bulgária e da União Europeia, sem prejuízo de direitos imperativos do consumidor; foro: [PLACEHOLDER: Cidade / Tribunal na Bulgária]."],
+          heading: "17. Lei Aplicável e Jurisdição",
+          paragraphs: [
+            "Estes Termos de Serviço são regidos pelas leis da República da Bulgária.",
+            "O operador do Budget Force 365 está estabelecido em Plovdiv, Bulgária.",
+            "Quaisquer litígios serão resolvidos pelos tribunais competentes de acordo com a legislação aplicável, sem limitar quaisquer direitos imperativos do consumidor.",
+          ],
         },
         {
           id: "modifications",
           heading: "18. Alterações",
-          paragraphs: ["Atualizações refletidas por nova versão (`2.0-community` ou posterior) sem sobrescrever consentimentos anteriores."],
+          paragraphs: ["Atualizações refletidas por nova versão (`2.0-community` ou posterior) sem sobrescrever consentimentos anteriores. Revisão datada de 18 de dezembro de 2026 (`2026-12-18`)."],
         },
         {
           id: "contact",
           heading: "19. Contacto Legal",
-          paragraphs: ["Contacte Vasil Varshilov em vasil.varshilov@yahoo.com (Bulgária, UE; morada postal se aplicável: [PLACEHOLDER: Morada postal])."],
+          paragraphs: ["Para avisos legais, suporte e questões: Vasil Varshilov, Plovdiv, Bulgária, email: vasil.varshilov@yahoo.com."],
         },
       ],
     },

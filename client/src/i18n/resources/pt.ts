@@ -148,6 +148,7 @@ export const pt: TranslationShape<TranslationSchema> = {
     label: "Idioma",
     switchLanguageAria: "Selecionar idioma da interface",
     menuTitle: "Idioma da interface",
+    settingsDesc: "Escolha o idioma preferido da interface. As alterações são aplicadas de imediato.",
     bg: "Български",
     en: "English",
     es: "Español",
@@ -184,6 +185,96 @@ export const pt: TranslationShape<TranslationSchema> = {
     },
     aboutDescription:
       "Esta aplicação foi criada para simplificar a gestão das finanças pessoais e familiares, o registo de despesas e o planeamento de poupanças.",
+    aboutFeaturesBtn: "Funcionalidades principais da aplicação",
+    aboutFeaturesBackBtn: "Voltar",
+    featuresList: {
+      subtitle: "Explore as principais ferramentas para gerir as suas finanças pessoais e familiares no Budget Force 365.",
+      categories: {
+        planning: "Orçamento, metas e relatórios",
+        ai: "Digitalização e ferramentas de IA",
+        inventory: "Inventário e compras",
+        sync: "Cópias, importação e sincronização",
+        alerts: "Notificações e lembretes",
+      },
+      items: {
+        incomeExpenses: {
+          title: "Receitas e despesas",
+          description: "Acompanhe despesas diárias e receitas mensais por categoria e mês com resumos claros.",
+        },
+        budgets: {
+          title: "Orçamentos",
+          description: "Defina limites mensais por categoria e acompanhe o cumprimento do orçamento em tempo real.",
+        },
+        savingsGoals: {
+          title: "Poupanças e objetivos de poupança",
+          description: "Planeie as suas poupanças e acompanhe o progresso em cada objetivo pessoal ou familiar.",
+        },
+        emergencyFund: {
+          title: "Fundo de emergência",
+          description: "Construa e acompanhe uma reserva financeira dedicada para despesas imprevistas.",
+        },
+        financialCalendar: {
+          title: "Calendário financeiro",
+          description: "Consulte despesas, receitas e pagamentos recorrentes dia a dia numa vista de calendário.",
+        },
+        reportsStatistics: {
+          title: "Relatórios e estatísticas",
+          description: "Analise os seus hábitos de consumo com gráficos, comparações mensais e distribuição por categorias.",
+        },
+        receiptOcr: {
+          title: "Digitalização OCR de recibos",
+          description: "Digitalize recibos pela câmara ou galeria para reconhecer comerciante, valor e artigos.",
+        },
+        aiChat: {
+          title: "Chat com IA",
+          description: "Coloque questões sobre as suas finanças pessoais e receba orientação baseada nos seus dados.",
+        },
+        aiAnalysis: {
+          title: "Análises com IA",
+          description: "Obtenha análises estruturadas de despesas, padrões e oportunidades de otimização.",
+        },
+        monthlyAiReview: {
+          title: "Revisão mensal com IA",
+          description: "Consulte uma avaliação mensal resumida das suas receitas, despesas e evolução financeira.",
+        },
+        homeInventory: {
+          title: "Inventário doméstico",
+          description: "Organize artigos disponíveis, mantimentos e consumíveis da casa num único local.",
+        },
+        inventoryAnalytics: {
+          title: "Análises do inventário",
+          description: "Acompanhe a frequência de compra, quantidades disponíveis e custos por artigo do inventário.",
+        },
+        addInventoryFromExpenses: {
+          title: "Adicionar ao inventário a partir das despesas",
+          description: "Transfira artigos comprados diretamente de uma despesa registada para o inventário doméstico.",
+        },
+        shoppingChecklist: {
+          title: "Lista de compras",
+          description: "Crie listas de compras e transforme os itens concluídos diretamente em despesas.",
+        },
+        googleDriveBackup: {
+          title: "Cópia de segurança e restauro no Google Drive",
+          description: "Guarde e restaure cópias de segurança dos seus dados no seu Google Drive pessoal.",
+        },
+        dataImportExport: {
+          title: "Importação e exportação de dados",
+          description: "Exporte e importe os seus registos financeiros em formatos práticos para arquivo e transferência.",
+        },
+        supabaseCloudSync: {
+          title: "Sincronização na nuvem com Supabase",
+          description: "Sincronize em segurança as suas finanças e definições na nuvem entre sessões.",
+        },
+        multiDeviceAccess: {
+          title: "Acesso em múltiplos dispositivos",
+          description: "Aceda às suas finanças atualizadas no telemóvel, tablet ou computador após iniciar sessão.",
+        },
+        notifications: {
+          title: "Notificações",
+          description: "Receba avisos úteis e lembretes sobre orçamentos, contas e pagamentos futuros.",
+        },
+      },
+    },
     feedbackTitle: "Reportar erros e sugestões",
     feedbackLine1:
       "Encontrou algum erro ou tem uma ideia para uma nova funcionalidade?",
@@ -1990,6 +2081,21 @@ export const pt: TranslationShape<TranslationSchema> = {
     refreshBtn: "Atualizar análise",
     monthlyReviewBtn: "✨ Resumo mensal",
     monthlyReviewPrompt: "Gerar o meu resumo financeiro mensal",
+    credits: {
+      availableLabel: "Créditos de IA disponíveis",
+      usedTodayUtcLabel: "IA usada hoje (UTC)",
+      usedThisMonthSummary: "Pedidos de IA usados este mês: {used} de {earned} (máximo mensal {max})",
+      accumulatingHint: "Ganha {daily} créditos de IA por dia de calendário UTC. Os créditos não utilizados acumulam-se durante o mês atual (até {max}) e expiram no início do novo mês UTC.",
+      sharedPoolHint: "Partilhado entre Chat IA, Análise Financeira, Resumo Mensal e IA de Inventário.",
+      globalCapacityHint: "A capacidade partilhada de IA atingiu o limite de proteção para o período UTC atual. Tente novamente mais tarde.",
+      noCreditsRemainingErr: "Utilizou todos os pedidos de IA disponíveis. Os seus próximos créditos estarão disponíveis amanhã.",
+      noCreditsRemainingOnDateErr: "Utilizou todos os pedidos de IA disponíveis. Os seus próximos créditos estarão disponíveis em {date}.",
+      globalLimitReachedErr: "A capacidade do serviço de IA foi temporariamente atingida para este período. Tente novamente mais tarde.",
+      globalDailyLimitReachedErr: "A capacidade diária do serviço de IA foi temporariamente atingida. Tente novamente amanhã (UTC).",
+      globalMonthlyLimitReachedErr: "A capacidade mensal do serviço de IA foi temporariamente atingida. Tente novamente no próximo mês (UTC).",
+      serviceTemporarilyDisabledErr: "As funcionalidades de IA estão temporariamente pausadas para manutenção.",
+      serviceTemporarilyDisabledShort: "IA em pausa",
+    },
     applyBudgetBtn: "Aplicar aos Orçamentos",
     savingsRateTitle: "Taxa de Poupança",
     ofIncomeLabel: "dos rendimentos",
@@ -2639,9 +2745,10 @@ export const pt: TranslationShape<TranslationSchema> = {
     trialLimitReachedErr: "O seu limite de digitalização de recibos da avaliação foi atingido.",
     monthlyLimitReachedErr: "O limite mensal de digitalização de recibos foi atingido.",
     workerUnavailableErr: "O serviço de digitalização de recibos está temporariamente indisponível. Tente novamente.",
-    freeLimitReachedErr: "Utilizou todas as suas digitalizações de recibos disponíveis. A sua próxima digitalização gratuita ficará disponível amanhã.",
-    dailyLimitReachedErr: "Utilizou todas as suas digitalizações de recibos disponíveis. A sua próxima digitalização gratuita ficará disponível amanhã.",
-    noCreditsRemainingErr: "Utilizou todas as suas digitalizações de recibos disponíveis. A sua próxima digitalização gratuita ficará disponível amanhã.",
+    freeLimitReachedErr: "Utilizou todas as suas digitalizações de recibos disponíveis. A sua próxima digitalização ficará disponível amanhã.",
+    dailyLimitReachedErr: "Utilizou todas as suas digitalizações de recibos disponíveis. A sua próxima digitalização ficará disponível amanhã.",
+    noCreditsRemainingErr: "Utilizou todas as suas digitalizações de recibos disponíveis. A sua próxima digitalização ficará disponível amanhã.",
+    noCreditsRemainingOnDateErr: "Utilizou todas as suas digitalizações de recibos disponíveis. A sua próxima digitalização ficará disponível em {date}.",
     serviceTemporarilyDisabledErr: "A digitalização OCR está temporariamente pausada para manutenção.",
     globalLimitReachedErr: "A digitalização de recibos está temporariamente indisponível devido à elevada procura.",
     globalDailyLimitReachedErr: "A digitalização de recibos está temporariamente indisponível devido à elevada procura.",
@@ -3306,6 +3413,8 @@ export const pt: TranslationShape<TranslationSchema> = {
     creditsEarnedThisMonth: "Créditos ganhos este mês",
     creditsUsedThisMonth: "Créditos utilizados este mês",
     creditsAvailableNow: "Créditos disponíveis agora",
+    scansAvailableLabel: "Digitalizações disponíveis",
+    scansUsedThisMonthSummary: "Digitalizações utilizadas este mês: {used} de {earned} (máx. {max}/mês)",
     creditScheduleTitle: "Calendário de créditos",
     nextCreditAvailability: "Próximo crédito disponível",
     monthlyResetDate: "Data de reinício mensal",

@@ -66,6 +66,11 @@ export interface AdminUserRecord {
   communityOcrEarnedCredits?: number;
   communityOcrAvailableCredits?: number;
   communityOcrMonthlyMaxCredits?: number;
+  communityAiDailyUsed?: number;
+  communityAiMonthlyUsed?: number;
+  communityAiEarnedCredits?: number;
+  communityAiAvailableCredits?: number;
+  communityAiMonthlyMaxCredits?: number;
   usageResetDate: string | null;
   lastFeatureActivityAt: string | null;
   currentDeviceCount: number;
@@ -193,6 +198,25 @@ export interface AdminRuntimeModeMonitoring {
   blockedMonthlyCount: number;
   blockedDailyByReason: Record<string, number>;
   blockedMonthlyByReason: Record<string, number>;
+  // AI runtime protection monitoring fields
+  aiCreditModel?: string;
+  aiDailyCreditRate?: number;
+  communityAiDailyLimit?: number | null;
+  communityAiMonthlyLimit?: number | null;
+  aiMonthlyMaxCredits?: number | null;
+  aiNextCreditAt?: string | null;
+  aiMonthlyResetAt?: string | null;
+  communityAiGlobalDailyLimit?: number | null;
+  communityAiGlobalMonthlyLimit?: number | null;
+  aiEmergencyStop?: boolean;
+  globalDailyAiUsed?: number;
+  globalMonthlyAiUsed?: number;
+  globalDailyAiRemaining?: number | null;
+  globalMonthlyAiRemaining?: number | null;
+  aiBlockedDailyCount?: number;
+  aiBlockedMonthlyCount?: number;
+  aiBlockedDailyByReason?: Record<string, number>;
+  aiBlockedMonthlyByReason?: Record<string, number>;
   utcDayKey: string;
   utcMonthKey: string;
   updatedAt: string | null;

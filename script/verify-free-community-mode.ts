@@ -794,7 +794,10 @@ async function run() {
     assert.match(gateUi, /no_credits_remaining/);
     assert.match(gateUi, /snapshot\.freeCommunityMode/);
     assert.doesNotMatch(gateUi, /freeCommunityEdition/);
-    assert.match(gateUi, /ocr\.noCreditsRemainingErr/);
+    assert.match(gateUi, /resolveOcrNextAvailabilityMessage/);
+    const ocrMsgUtil = readRepoFile("client/src/utils/ocrAvailabilityMessage.ts");
+    assert.match(ocrMsgUtil, /ocr\.noCreditsRemainingErr/);
+    assert.match(ocrMsgUtil, /ocr\.noCreditsRemainingOnDateErr/);
     assert.match(gateUi, /ocr\.globalLimitReachedErr/);
     assert.match(gateUi, /subscription\.accumulatingOcrCreditsHint/);
     assert.match(gateUi, /subscription\.globalOcrCapacityHint/);
@@ -821,7 +824,7 @@ async function run() {
 
     assert.equal(
       en.ocr.noCreditsRemainingErr,
-      "You have used all your available receipt scans. Your next free scan will become available tomorrow."
+      "You have used all your available receipt scans. Your next scan will become available tomorrow."
     );
     assert.equal(
       en.ocr.globalLimitReachedErr,

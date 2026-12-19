@@ -1,9 +1,13 @@
 import React, { useState } from "react";
 import { AlertCircle, ArrowUpRight, Check, Loader2, Lock, Sparkles } from "lucide-react";
 import { FeatureAccessCheckResult } from "@/types/subscription";
-import { useI18n } from "@/i18n";
+import { useI18n, getIntlLocale } from "@/i18n";
 import { useSubscription } from "@/utils/subscriptionContext";
 import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
+import {
+  resolveOcrNextAvailabilityMessage,
+  resolveAiNextAvailabilityMessage,
+} from "@/utils/ocrAvailabilityMessage";
 
 interface FeatureGateNoticeProps {
   check: FeatureAccessCheckResult;
@@ -22,7 +26,8 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
   compact = false,
   className = "",
 }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const locale = getIntlLocale(language);
   const { snapshot, startLocalTrial, refreshSubscription } = useSubscription();
   const {
     user: supabaseUser,
@@ -78,6 +83,12 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
   const isServiceUnavailable = check.reason === "service_unavailable";
   const isLimitReached = check.reason === "limit_reached";
 
+  const isAiContext =
+    check.denialCode === "ai_emergency_stop" ||
+    check.denialCode === "ai_config_unavailable" ||
+    Boolean(check.messageKey && check.messageKey.startsWith("ai.")) ||
+    check.messageKey === "subscription.errors.aiRequiresPlus";
+
   if (isServiceUnavailable) {
     return (
       <div
@@ -88,7 +99,9 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
           <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
           <div className="min-w-0 text-left">
             <p className="text-xs sm:text-sm font-bold">
-              {t("ocr.serviceTemporarilyDisabledErr")}
+              {isAiContext
+                ? t("ai.credits.serviceTemporarilyDisabledErr")
+                : t("ocr.serviceTemporarilyDisabledErr")}
             </p>
           </div>
         </div>
@@ -127,7 +140,10 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
       check.denialCode === "global_monthly_limit_reached" ||
       check.messageKey === "ocr.globalLimitReachedErr" ||
       check.messageKey === "ocr.globalDailyLimitReachedErr" ||
-      check.messageKey === "ocr.globalMonthlyLimitReachedErr");
+      check.messageKey === "ocr.globalMonthlyLimitReachedErr" ||
+      check.messageKey === "ai.credits.globalLimitReachedErr" ||
+      check.messageKey === "ai.credits.globalDailyLimitReachedErr" ||
+      check.messageKey === "ai.credits.globalMonthlyLimitReachedErr");
 
   const isNoCreditsDenied =
     isLimitReached &&
@@ -139,14 +155,36 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
 
   const message =
     isGlobalLimitDenied
-      ? t("ocr.globalLimitReachedErr")
+      ? isAiContext
+        ? t("ai.credits.globalLimitReachedErr")
+        : t("ocr.globalLimitReachedErr")
       : isNoCreditsDenied
-      ? t("ocr.noCreditsRemainingErr")
+      ? isAiContext
+        ? resolveAiNextAvailabilityMessage({
+            nextCreditAt: check.nextCreditAt,
+            monthlyResetAt: check.monthlyResetAt,
+            usedCredits: check.usedCredits ?? check.used,
+            monthlyMaxCredits: check.monthlyMaxCredits,
+            locale,
+            t,
+          })
+        : resolveOcrNextAvailabilityMessage({
+            nextCreditAt: check.nextCreditAt,
+            monthlyResetAt: check.monthlyResetAt,
+            usedCredits: check.usedCredits ?? check.used,
+            monthlyMaxCredits: check.monthlyMaxCredits,
+            locale,
+            t,
+          })
       : check.messageKey
       ? t(check.messageKey)
       : isLimitReached
       ? t("subscription.errors.monthlyLimitReached")
       : t("subscription.errors.aiRequiresPlus");
+
+  const availableLabel = isAiContext
+    ? t("ai.credits.availableLabel")
+    : t("subscription.scansAvailableLabel");
 
   const checklistItems = isPremiumOnlyInventory
     ? [
@@ -230,11 +268,10 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
               <p className="text-[11px] opacity-80 mt-0.5 tabular-nums">
                 {isCommunity ? (
                   <>
-                    {t("subscription.creditsAvailableNow")}:{" "}
+                    {availableLabel}:{" "}
                     <span className="font-semibold">
                       {check.availableCredits ?? 0}
-                    </span>{" "}
-                    ({check.used} / {check.earnedCredits ?? check.limit})
+                    </span>
                   </>
                 ) : (
                   <>
@@ -330,8 +367,7 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
             {isCommunity ? (
               <span>
-                {t("subscription.creditsAvailableNow")}: {check.availableCredits ?? 0} ({check.used} /{" "}
-                {check.earnedCredits ?? check.limit})
+                {availableLabel}: {check.availableCredits ?? 0}
               </span>
             ) : (
               <>
@@ -357,14 +393,36 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
             ? t("subscription.trialPrompt.title")
             : message}
         </h3>
+        {isNoCreditsDenied && typeof check.earnedCredits === "number" && check.earnedCredits > 0 && (
+          <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+            {isAiContext
+              ? t("ai.credits.usedThisMonthSummary", {
+                  used: check.usedCredits ?? check.used,
+                  earned: check.earnedCredits,
+                  max: check.monthlyMaxCredits ?? check.daysInMonth ?? check.earnedCredits,
+                })
+              : t("subscription.scansUsedThisMonthSummary", {
+                  used: check.usedCredits ?? check.used,
+                  earned: check.earnedCredits,
+                  max: check.monthlyMaxCredits ?? check.daysInMonth ?? check.earnedCredits,
+                })}
+          </p>
+        )}
         <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
           {isGlobalLimitDenied
-            ? t("subscription.globalOcrCapacityHint")
+            ? isAiContext
+              ? t("ai.credits.globalCapacityHint")
+              : t("subscription.globalOcrCapacityHint")
             : isNoCreditsDenied
-            ? t("subscription.accumulatingOcrCreditsHint", {
-                daily: 1,
-                max: check.monthlyMaxCredits ?? check.daysInMonth ?? 30,
-              })
+            ? isAiContext
+              ? t("ai.credits.accumulatingHint", {
+                  daily: check.dailyCreditRate ?? snapshot.communityAiDailyLimit ?? 2,
+                  max: check.monthlyMaxCredits ?? check.daysInMonth ?? 60,
+                })
+              : t("subscription.accumulatingOcrCreditsHint", {
+                  daily: check.dailyCreditRate ?? snapshot.communityOcrDailyLimit ?? 1,
+                  max: check.monthlyMaxCredits ?? check.daysInMonth ?? 30,
+                })
             : isLimitReached
             ? t("subscription.errors.limitReachedHint")
             : isPremiumOnlyInventory
@@ -449,7 +507,9 @@ export const FeatureGateNotice: React.FC<FeatureGateNoticeProps> = ({
             onClick={onDismiss}
             className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
           >
-            {t("subscription.trialPrompt.notNowBtn")}
+            {isCommunity || isLimitReached
+              ? t("common.close")
+              : t("subscription.trialPrompt.notNowBtn")}
           </button>
         )}
       </div>

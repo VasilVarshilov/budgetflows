@@ -26,6 +26,7 @@ import {
   recoverAdminUserProfile,
   resetAdminUserUsage,
   updateAdminRuntimeOcrConfig,
+  updateAdminRuntimeAiConfig,
   updateAdminUserPlan,
   updateAdminUserRole,
 } from "@/utils/adminApi";
@@ -84,6 +85,18 @@ export const AdminPortalTab: React.FC = () => {
     text: string;
   } | null>(null);
 
+  const [draftAiEmergencyStop, setDraftAiEmergencyStop] = useState(false);
+  const [draftAiDailyLimit, setDraftAiDailyLimit] = useState("2");
+  const [draftAiMonthlyLimit, setDraftAiMonthlyLimit] = useState("60");
+  const [draftAiGlobalDailyLimit, setDraftAiGlobalDailyLimit] = useState("200");
+  const [draftAiGlobalMonthlyLimit, setDraftAiGlobalMonthlyLimit] = useState("4000");
+  const [draftAiRuntimeNote, setDraftAiRuntimeNote] = useState("");
+  const [isSavingAiRuntimeConfig, setIsSavingAiRuntimeConfig] = useState(false);
+  const [aiRuntimeConfigFeedback, setAiRuntimeConfigFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
   const loadOverview = useCallback(
     async (opts?: { silent?: boolean }) => {
       if (!isAuthorizedAdmin || !user?.id) {
@@ -129,6 +142,33 @@ export const AdminPortalTab: React.FC = () => {
     }
     if (monitoring.communityOcrGlobalMonthlyLimit !== null) {
       setDraftGlobalMonthlyLimit(String(monitoring.communityOcrGlobalMonthlyLimit));
+    }
+    if (typeof monitoring.aiEmergencyStop === "boolean") {
+      setDraftAiEmergencyStop(monitoring.aiEmergencyStop);
+    }
+    if (
+      monitoring.communityAiDailyLimit !== null &&
+      monitoring.communityAiDailyLimit !== undefined
+    ) {
+      setDraftAiDailyLimit(String(monitoring.communityAiDailyLimit));
+    }
+    if (
+      monitoring.communityAiMonthlyLimit !== null &&
+      monitoring.communityAiMonthlyLimit !== undefined
+    ) {
+      setDraftAiMonthlyLimit(String(monitoring.communityAiMonthlyLimit));
+    }
+    if (
+      monitoring.communityAiGlobalDailyLimit !== null &&
+      monitoring.communityAiGlobalDailyLimit !== undefined
+    ) {
+      setDraftAiGlobalDailyLimit(String(monitoring.communityAiGlobalDailyLimit));
+    }
+    if (
+      monitoring.communityAiGlobalMonthlyLimit !== null &&
+      monitoring.communityAiGlobalMonthlyLimit !== undefined
+    ) {
+      setDraftAiGlobalMonthlyLimit(String(monitoring.communityAiGlobalMonthlyLimit));
     }
   }, [overview?.runtimeMode]);
 
@@ -182,6 +222,59 @@ export const AdminPortalTab: React.FC = () => {
       });
     } finally {
       setIsSavingRuntimeConfig(false);
+    }
+  };
+
+  const handleSaveAiRuntimeConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAiRuntimeConfigFeedback(null);
+
+    const dailyLimit = Math.trunc(Number(draftAiDailyLimit));
+    const monthlyLimit = Math.trunc(Number(draftAiMonthlyLimit));
+    const globalDailyLimit = Math.trunc(Number(draftAiGlobalDailyLimit));
+    const globalMonthlyLimit = Math.trunc(Number(draftAiGlobalMonthlyLimit));
+
+    if (
+      !Number.isFinite(dailyLimit) ||
+      dailyLimit < 1 ||
+      !Number.isFinite(monthlyLimit) ||
+      monthlyLimit < 1 ||
+      !Number.isFinite(globalDailyLimit) ||
+      globalDailyLimit < 1 ||
+      !Number.isFinite(globalMonthlyLimit) ||
+      globalMonthlyLimit < 1
+    ) {
+      setAiRuntimeConfigFeedback({
+        type: "error",
+        text: "All daily and monthly AI limits must be positive integers (>= 1).",
+      });
+      return;
+    }
+
+    setIsSavingAiRuntimeConfig(true);
+    try {
+      await updateAdminRuntimeAiConfig({
+        freeCommunityMode: draftFreeCommunityMode,
+        aiEmergencyStop: draftAiEmergencyStop,
+        communityAiDailyLimit: dailyLimit,
+        communityAiMonthlyLimit: monthlyLimit,
+        communityAiGlobalDailyLimit: globalDailyLimit,
+        communityAiGlobalMonthlyLimit: globalMonthlyLimit,
+        note: draftAiRuntimeNote.trim() || undefined,
+      });
+      setDraftAiRuntimeNote("");
+      await Promise.all([loadOverview({ silent: true }), refreshAccountState()]);
+      setAiRuntimeConfigFeedback({
+        type: "success",
+        text: "Runtime AI configuration updated and logged in Audit History.",
+      });
+    } catch (err: any) {
+      setAiRuntimeConfigFeedback({
+        type: "error",
+        text: err?.message || "Failed updating runtime AI configuration.",
+      });
+    } finally {
+      setIsSavingAiRuntimeConfig(false);
     }
   };
 
@@ -354,6 +447,12 @@ export const AdminPortalTab: React.FC = () => {
         const emergencyStopActive = monitoring
           ? monitoring.ocrEmergencyStop
           : runtimeConfig.ocrEmergencyStop;
+        const aiEmergencyStopActive = Boolean(
+          monitoring ? monitoring.aiEmergencyStop : runtimeConfig.aiEmergencyStop
+        );
+        const aiDailyCap = monitoring?.communityAiDailyLimit ?? runtimeConfig.communityAiDailyLimit;
+        const aiMonthlyCap =
+          monitoring?.communityAiMonthlyLimit ?? runtimeConfig.communityAiMonthlyLimit;
         const configAvailable = monitoring
           ? monitoring.runtimeConfigAvailable
           : runtimeConfig.runtimeConfigAvailable;
@@ -363,11 +462,16 @@ export const AdminPortalTab: React.FC = () => {
               .filter(([, count]) => count > 0)
               .sort((a, b) => b[1] - a[1])
           : [];
+        const topAiBlockedReasons = monitoring
+          ? Object.entries(monitoring.aiBlockedMonthlyByReason || {})
+              .filter(([, count]) => count > 0)
+              .sort((a, b) => b[1] - a[1])
+          : [];
 
         return (
           <div
             className={`rounded-2xl border p-4 space-y-4 ${
-              telemetryUnavailable || emergencyStopActive || !configAvailable
+              telemetryUnavailable || emergencyStopActive || aiEmergencyStopActive || !configAvailable
                 ? "bg-rose-50/90 dark:bg-rose-950/35 border-rose-200 dark:border-rose-800/80 text-rose-950 dark:text-rose-100"
                 : isCommunityActive
                 ? "bg-emerald-50/90 dark:bg-emerald-950/35 border-emerald-200 dark:border-emerald-800/80 text-emerald-950 dark:text-emerald-100"
@@ -376,7 +480,7 @@ export const AdminPortalTab: React.FC = () => {
           >
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
               <div className="flex items-start gap-3 min-w-0">
-                {telemetryUnavailable || emergencyStopActive || !configAvailable ? (
+                {telemetryUnavailable || emergencyStopActive || aiEmergencyStopActive || !configAvailable ? (
                   <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
                 ) : (
                   <ShieldCheck
@@ -391,7 +495,7 @@ export const AdminPortalTab: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs sm:text-sm font-extrabold tracking-wide uppercase">
                       {telemetryUnavailable
-                        ? "OCR TELEMETRY UNAVAILABLE"
+                        ? "OCR / AI TELEMETRY UNAVAILABLE"
                         : isCommunityActive
                         ? "COMMUNITY MODE ACTIVE"
                         : "COMMERCIAL MODE ACTIVE"}
@@ -406,6 +510,11 @@ export const AdminPortalTab: React.FC = () => {
                         OCR EMERGENCY STOP
                       </span>
                     )}
+                    {aiEmergencyStopActive && (
+                      <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-600 text-white">
+                        AI EMERGENCY STOP
+                      </span>
+                    )}
                     {!configAvailable && !telemetryUnavailable && (
                       <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-rose-600 text-white">
                         CONFIG UNAVAILABLE (FAIL-CLOSED)
@@ -415,9 +524,9 @@ export const AdminPortalTab: React.FC = () => {
                   <p className="text-xs opacity-90">
                     {telemetryUnavailable
                       ? monitoring?.errorMessage ||
-                        "Runtime OCR monitoring RPC is unavailable. OCR requests fail closed until configuration telemetry recovers."
+                        "Runtime OCR/AI monitoring RPC is unavailable. Requests fail closed until configuration telemetry recovers."
                       : isCommunityActive
-                      ? "All application features are free with accumulating daily OCR credits (1 credit/UTC day, resets on the 1st UTC) and global capacity guardrails."
+                      ? "All application features are free with accumulating daily OCR (1/UTC day) and AI (2/UTC day) credits, monthly UTC reset, and global capacity guardrails."
                       : "Standard commercial subscription plans (BASIC / PLUS / PREMIUM / TRIAL) are currently enforced."}
                   </p>
                 </div>
@@ -503,6 +612,79 @@ export const AdminPortalTab: React.FC = () => {
                   {topBlockedReasons.length > 0 && (
                     <span className="block text-[10px] opacity-75 truncate mt-0.5">
                       {topBlockedReasons
+                        .slice(0, 2)
+                        .map(([reason, cnt]) => `${reason}: ${cnt}`)
+                        .join(" · ")}
+                    </span>
+                  )}
+                </div>
+
+                {/* AI Resource Protection Monitoring Row */}
+                <div className="px-3 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900/75 border border-indigo-200/70 dark:border-indigo-800/70">
+                  <span className="block text-[11px] opacity-75">User AI Credit Model</span>
+                  <span className="font-bold tabular-nums">
+                    {aiDailyCap === null ||
+                    aiDailyCap === undefined ||
+                    aiDailyCap < 1 ||
+                    aiMonthlyCap === null ||
+                    aiMonthlyCap === undefined ||
+                    aiMonthlyCap < 1
+                      ? "Blocked (Fail-Closed)"
+                      : `+${aiDailyCap} credits / UTC day · Max ${monitoring?.aiMonthlyMaxCredits ?? aiMonthlyCap}/mo`}
+                  </span>
+                  <span className="block text-[10px] opacity-70 mt-0.5">
+                    Shared AI pool · Resets 1st UTC
+                  </span>
+                </div>
+
+                <div className="px-3 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900/75 border border-indigo-200/70 dark:border-indigo-800/70">
+                  <span className="block text-[11px] opacity-75">
+                    Global AI Today ({monitoring?.utcDayKey || "UTC"})
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    {monitoring
+                      ? `${monitoring.globalDailyAiUsed ?? 0} / ${
+                          monitoring.communityAiGlobalDailyLimit ?? "Unavailable"
+                        }${
+                          monitoring.globalDailyAiRemaining !== null &&
+                          monitoring.globalDailyAiRemaining !== undefined
+                            ? ` (${monitoring.globalDailyAiRemaining} left)`
+                            : ""
+                        }`
+                      : "Unavailable"}
+                  </span>
+                </div>
+
+                <div className="px-3 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900/75 border border-indigo-200/70 dark:border-indigo-800/70">
+                  <span className="block text-[11px] opacity-75">
+                    Global AI Month ({monitoring?.utcMonthKey || "UTC"})
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    {monitoring
+                      ? `${monitoring.globalMonthlyAiUsed ?? 0} / ${
+                          monitoring.communityAiGlobalMonthlyLimit ?? "Unavailable"
+                        }${
+                          monitoring.globalMonthlyAiRemaining !== null &&
+                          monitoring.globalMonthlyAiRemaining !== undefined
+                            ? ` (${monitoring.globalMonthlyAiRemaining} left)`
+                            : ""
+                        }`
+                      : "Unavailable"}
+                  </span>
+                </div>
+
+                <div className="px-3 py-2.5 rounded-xl bg-white/85 dark:bg-slate-900/75 border border-indigo-200/70 dark:border-indigo-800/70">
+                  <span className="block text-[11px] opacity-75">
+                    AI Blocked (Today / Month)
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    {monitoring
+                      ? `${monitoring.aiBlockedDailyCount ?? 0} / ${monitoring.aiBlockedMonthlyCount ?? 0}`
+                      : "Unavailable"}
+                  </span>
+                  {topAiBlockedReasons.length > 0 && (
+                    <span className="block text-[10px] opacity-75 truncate mt-0.5">
+                      {topAiBlockedReasons
                         .slice(0, 2)
                         .map(([reason, cnt]) => `${reason}: ${cnt}`)
                         .join(" · ")}
@@ -648,6 +830,135 @@ export const AdminPortalTab: React.FC = () => {
                       <Save className="w-3.5 h-3.5" />
                     )}
                     <span>Save Runtime Config</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {showRuntimeControls && (
+              <form
+                onSubmit={handleSaveAiRuntimeConfig}
+                className="p-4 rounded-xl bg-white/95 dark:bg-slate-900/95 border border-indigo-200 dark:border-indigo-800/80 text-slate-900 dark:text-slate-100 space-y-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs sm:text-sm font-bold">
+                    Runtime AI Credits & Global Protection Configuration
+                  </h3>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Policy default: +2 / UTC day · 200/day global · 4000/mo global
+                  </span>
+                </div>
+
+                {aiRuntimeConfigFeedback && (
+                  <div
+                    className={`p-2.5 rounded-lg border text-xs flex items-center gap-2 ${
+                      aiRuntimeConfigFeedback.type === "success"
+                        ? "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200"
+                        : "border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-200"
+                    }`}
+                  >
+                    {aiRuntimeConfigFeedback.type === "success" ? (
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{aiRuntimeConfigFeedback.text}</span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={draftAiEmergencyStop}
+                      onChange={(e) => setDraftAiEmergencyStop(e.target.checked)}
+                      className="rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+                    />
+                    <span className="font-semibold text-rose-800 dark:text-rose-200">
+                      AI Emergency Stop
+                    </span>
+                  </label>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      AI Credits / UTC Day
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000}
+                      required
+                      value={draftAiDailyLimit}
+                      onChange={(e) => setDraftAiDailyLimit(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      AI Monthly Cap Hint
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100000}
+                      required
+                      value={draftAiMonthlyLimit}
+                      onChange={(e) => setDraftAiMonthlyLimit(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      AI Global Daily Limit
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={1000000}
+                      required
+                      value={draftAiGlobalDailyLimit}
+                      onChange={(e) => setDraftAiGlobalDailyLimit(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                      AI Global Monthly Limit
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={10000000}
+                      required
+                      value={draftAiGlobalMonthlyLimit}
+                      onChange={(e) => setDraftAiGlobalMonthlyLimit(e.target.value)}
+                      className="w-full min-h-[36px] px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={draftAiRuntimeNote}
+                    onChange={(e) => setDraftAiRuntimeNote(e.target.value)}
+                    placeholder="Audit note (optional, e.g. Adjusted global AI protection cap)"
+                    className="flex-1 min-h-[38px] px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSavingAiRuntimeConfig}
+                    className="min-h-[38px] px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+                  >
+                    {isSavingAiRuntimeConfig ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Save className="w-3.5 h-3.5" />
+                    )}
+                    <span>Save AI Config</span>
                   </button>
                 </div>
               </form>

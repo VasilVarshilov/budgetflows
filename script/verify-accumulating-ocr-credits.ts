@@ -488,7 +488,7 @@ async function run() {
     );
     assert.equal(
       en.ocr.noCreditsRemainingErr,
-      "You have used all your available receipt scans. Your next free scan will become available tomorrow."
+      "You have used all your available receipt scans. Your next scan will become available tomorrow."
     );
     const workerSrc = readRepoFile("cloudflare-worker/src/index.ts");
     assert.match(workerSrc, /Receipt scanning is temporarily unavailable due to high demand\./);

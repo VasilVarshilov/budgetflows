@@ -75,6 +75,8 @@ export type FeatureDenialCode =
   | "global_monthly_limit_reached"
   | "ocr_emergency_stop"
   | "ocr_config_unavailable"
+  | "ai_emergency_stop"
+  | "ai_config_unavailable"
   | "plan_restricted"
   | "limit_reached";
 
@@ -103,6 +105,7 @@ export interface FeatureAccessCheckResult {
   availableCredits?: number | null;
   monthlyMaxCredits?: number | null;
   daysInMonth?: number | null;
+  dailyCreditRate?: number | null;
   nextCreditAt?: string | null;
   monthlyResetAt?: string | null;
 }
@@ -205,6 +208,23 @@ export interface SubscriptionSnapshot {
   communityOcrUtcDayKey: string;
   communityOcrUtcMonthKey: string;
   ocrEmergencyStop: boolean;
+  communityAiDailyLimit: number | null;
+  communityAiLimit: number | null;
+  communityAiDailyUsed: number;
+  communityAiMonthlyUsed: number;
+  communityAiDailyRemaining: number | null;
+  communityAiMonthlyRemaining: number | null;
+  communityAiEarnedCredits: number | null;
+  communityAiUsedCredits: number;
+  communityAiAvailableCredits: number | null;
+  communityAiMonthlyMaxCredits: number | null;
+  communityAiDaysInMonth: number;
+  communityAiNextCreditAt: string;
+  communityAiMonthlyResetAt: string;
+  communityAiUtcDayKey: string;
+  communityAiUtcMonthKey: string;
+  aiEmergencyStop: boolean;
+  aiRuntimeConfigError: string | null;
   isSimulated: boolean;
   simulatedPlan: UserPlan | null;
   isEntitlementLoading: boolean;

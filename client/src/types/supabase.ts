@@ -8,7 +8,8 @@ export type FeatureUsageName =
   | "AI_CHAT"
   | "AI_MONTHLY_REVIEW"
   | "AI_ANALYSIS"
-  | "INVENTORY_AI";
+  | "INVENTORY_AI"
+  | "FUTURE_AI";
 
 export interface SupabaseProfileRow {
   id: string;
@@ -103,6 +104,12 @@ export interface AppRuntimeConfig {
   monthlyResetAt?: string | null;
   ocrEmergencyStop: boolean;
   runtimeConfigAvailable: boolean;
+  aiCreditModel?: string;
+  communityAiDailyLimit?: number | null;
+  communityAiMonthlyLimit?: number | null;
+  aiMonthlyMaxCredits?: number | null;
+  aiEmergencyStop?: boolean;
+  aiRuntimeConfigAvailable?: boolean;
   updatedAt?: string | null;
 }
 
@@ -126,5 +133,20 @@ export interface CommunityOcrUsageSnapshot {
   monthlyResetAt?: string | null;
   utcDayKey: string;
   utcMonthKey: string;
+  // Shared Community AI Pool Snapshot
+  aiCreditModel?: string;
+  aiDailyRate?: number | null;
+  aiDailyUsed?: number;
+  aiDailyLimit?: number | null;
+  aiDailyRemaining?: number | null;
+  aiMonthlyUsed?: number;
+  aiMonthlyLimit?: number | null;
+  aiMonthlyRemaining?: number | null;
+  aiEarnedCredits?: number | null;
+  aiUsedCredits?: number;
+  aiAvailableCredits?: number | null;
+  aiMonthlyMaxCredits?: number | null;
+  aiNextCreditAt?: string | null;
+  aiMonthlyResetAt?: string | null;
 }
 

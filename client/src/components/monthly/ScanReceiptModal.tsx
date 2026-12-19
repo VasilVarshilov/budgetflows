@@ -68,7 +68,8 @@ import {
   formatSignedCurrency,
 } from "@/utils/expenseFormatter";
 import { loadBudgets, findMatchingBudgetCategoryId } from "@/utils/budgetStorage";
-import { useI18n } from "@/i18n";
+import { useI18n, getIntlLocale } from "@/i18n";
+import { resolveOcrNextAvailabilityMessage } from "@/utils/ocrAvailabilityMessage";
 import { translateBudgetName, translateCategoryName } from "@/i18n/helpers";
 import {
   GEMINI_RECEIPT_MODELS,
@@ -1227,11 +1228,19 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
       } else if (ocrAccess.reason === "plan_restricted") {
         friendlyDeniedMsg = t("ocr.planRestrictedErr");
       } else if (ocrAccess.reason === "limit_reached") {
+        const locale = getIntlLocale(language);
         friendlyDeniedMsg =
-          ocrAccess.denialCode === "daily_limit_reached"
-            ? t("ocr.dailyLimitReachedErr")
-            : ocrAccess.freeCommunityMode
-            ? t("ocr.freeLimitReachedErr")
+          ocrAccess.denialCode === "no_credits_remaining" ||
+          ocrAccess.denialCode === "daily_limit_reached" ||
+          ocrAccess.freeCommunityMode
+            ? resolveOcrNextAvailabilityMessage({
+                nextCreditAt: ocrAccess.nextCreditAt,
+                monthlyResetAt: ocrAccess.monthlyResetAt,
+                usedCredits: ocrAccess.usedCredits ?? ocrAccess.used,
+                monthlyMaxCredits: ocrAccess.monthlyMaxCredits,
+                locale,
+                t,
+              })
             : ocrAccess.effectiveEntitlement === "TRIAL" || ocrAccess.plan === "TRIAL"
             ? t("ocr.trialLimitReachedErr")
             : t("ocr.monthlyLimitReachedErr");
@@ -2221,13 +2230,36 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({
                     serverErrorCode === "MONTHLY_LIMIT_REACHED" ||
                     serverErrorCode === "LIMIT_REACHED"))
               ) {
-                setErrorMessage(t("ocr.noCreditsRemainingErr"));
+                setErrorMessage(
+                  resolveOcrNextAvailabilityMessage({
+                    nextCreditAt: json.usage?.next_credit_at ?? ocrAccess.nextCreditAt,
+                    monthlyResetAt:
+                      json.usage?.monthly_reset_at ?? ocrAccess.monthlyResetAt,
+                    usedCredits: json.usage?.used_credits ?? ocrAccess.usedCredits,
+                    monthlyMaxCredits:
+                      json.usage?.monthly_max_credits ?? ocrAccess.monthlyMaxCredits,
+                    locale: getIntlLocale(language),
+                    t,
+                  })
+                );
               } else if (serverErrorCode === "RATE_LIMIT_EXCEEDED") {
                 setErrorMessage(t("ocr.workerUnavailableErr"));
               } else {
                 setErrorMessage(
                   isCommunityResponse
-                    ? t("ocr.noCreditsRemainingErr")
+                    ? resolveOcrNextAvailabilityMessage({
+                        nextCreditAt:
+                          json.usage?.next_credit_at ?? ocrAccess.nextCreditAt,
+                        monthlyResetAt:
+                          json.usage?.monthly_reset_at ?? ocrAccess.monthlyResetAt,
+                        usedCredits:
+                          json.usage?.used_credits ?? ocrAccess.usedCredits,
+                        monthlyMaxCredits:
+                          json.usage?.monthly_max_credits ??
+                          ocrAccess.monthlyMaxCredits,
+                        locale: getIntlLocale(language),
+                        t,
+                      })
                     : isTrialPlan
                     ? t("ocr.trialLimitReachedErr")
                     : t("ocr.monthlyLimitReachedErr")

@@ -512,10 +512,13 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
     snapshot,
     canUse,
     checkAi,
-    consumeAi,
+    consumeAiAuthoritative,
+    refundAi,
     isEntitlementLoading,
     entitlementError,
   } = useSubscription();
+  const [isSubmittingAi, setIsSubmittingAi] = useState(false);
+  const inFlightAiRef = useRef(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -718,13 +721,13 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
   };
 
-  const executeChatPrompt = (
+  const executeChatPrompt = async (
     rawText: string,
     feature: AiFeatureCategory = "ai_chat",
     clearInputOnRun = false
   ) => {
     const q = rawText.trim();
-    if (!q) return;
+    if (!q || inFlightAiRef.current) return;
 
     const access = checkAi(feature);
     if (!access.allowed) {
@@ -743,28 +746,43 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
       return;
     }
 
-    const consumed = consumeAi(feature);
-    if (!consumed.allowed || !consumed.consumed) {
-      setAiGateNotice(consumed);
-      return;
-    }
-
-    setAiGateNotice(null);
-    const { response, titleOverride } = runChatQuerySafely(
-      q,
-      monthlyData,
-      globalSavings,
-      language,
-      currentMonth
-    );
-
-    appendConversationTurn(q, response, titleOverride);
-
-    if (clearInputOnRun) {
-      setInput("");
-      if (textareaRef.current) {
-        textareaRef.current.style.height = "auto";
+    inFlightAiRef.current = true;
+    setIsSubmittingAi(true);
+    let reservedRequestId: string | undefined;
+    try {
+      const consumed = await consumeAiAuthoritative(feature, {
+        source: "ai_chat_section",
+      });
+      if (!consumed.allowed || !consumed.consumed) {
+        setAiGateNotice(consumed);
+        return;
       }
+      reservedRequestId = consumed.requestId;
+      setAiGateNotice(null);
+      const { response, titleOverride } = runChatQuerySafely(
+        q,
+        monthlyData,
+        globalSavings,
+        language,
+        currentMonth
+      );
+
+      appendConversationTurn(q, response, titleOverride);
+
+      if (clearInputOnRun) {
+        setInput("");
+        if (textareaRef.current) {
+          textareaRef.current.style.height = "auto";
+        }
+      }
+    } catch (err) {
+      if (reservedRequestId) {
+        await refundAi(reservedRequestId, feature, "execution_failed");
+      }
+      console.warn("[AiChatSection] Execution failed:", err);
+    } finally {
+      inFlightAiRef.current = false;
+      setIsSubmittingAi(false);
     }
   };
 
@@ -773,7 +791,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
     feature: AiFeatureCategory = "ai_chat"
   ) => {
     const q = (overrideText ?? input).trim();
-    if (!q) return;
+    if (!q || inFlightAiRef.current) return;
     const resolvedFeature: AiFeatureCategory =
       feature === "ai_chat" &&
       /(?:склад|инвентар|inventory|pantry|stock|expir|запаси|provisions|vorrat|scorte|estoque)/i.test(
@@ -781,7 +799,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
       )
         ? "inventory_ai"
         : feature;
-    executeChatPrompt(q, resolvedFeature, !overrideText);
+    void executeChatPrompt(q, resolvedFeature, !overrideText);
   };
 
   useEffect(() => {
@@ -791,14 +809,15 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
 
     const q = externalPromptRequest.text.trim();
     if (q) {
-      executeChatPrompt(q, "monthly_review", false);
+      void executeChatPrompt(q, "monthly_review", false);
       sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
     onConsumeExternalPrompt?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalPromptRequest?.nonce]);
 
-  const handleCompareWithLastMonth = (sourceMsg: ChatMessage) => {
+  const handleCompareWithLastMonth = async (sourceMsg: ChatMessage) => {
+    if (inFlightAiRef.current) return;
     const access = checkAi("ai_chat");
     if (!access.allowed) {
       setAiGateNotice(access);
@@ -822,12 +841,19 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
       );
 
     if (isSpecificSubject) {
-      const consumed = consumeAi("ai_chat");
-      if (!consumed.allowed || !consumed.consumed) {
-        setAiGateNotice(consumed);
-        return;
-      }
-      setAiGateNotice(null);
+      inFlightAiRef.current = true;
+      setIsSubmittingAi(true);
+      let reservedRequestId: string | undefined;
+      try {
+        const consumed = await consumeAiAuthoritative("ai_chat", {
+          source: "ai_chat_compare",
+        });
+        if (!consumed.allowed || !consumed.consumed) {
+          setAiGateNotice(consumed);
+          return;
+        }
+        reservedRequestId = consumed.requestId;
+        setAiGateNotice(null);
       // Query the exact same subject in current vs previous month cleanly
       const cleanedSubject = baseQuestion
         .replace(
@@ -920,14 +946,24 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
       const titlePrefix = sourceMsg.title
         ? t("ai.chat.compareTitleSuffix", { title: sourceMsg.title })
         : t("ai.chat.compareTitleDefault");
-      appendConversationTurn(
-        t("ai.chat.compareSamePrompt", {
-          subject: sourceMsg.title || baseQuestion,
-        }),
-        comparisonResponse,
-        titlePrefix
-      );
-      return;
+        appendConversationTurn(
+          t("ai.chat.compareSamePrompt", {
+            subject: sourceMsg.title || baseQuestion,
+          }),
+          comparisonResponse,
+          titlePrefix
+        );
+        return;
+      } catch (err) {
+        if (reservedRequestId) {
+          await refundAi(reservedRequestId, "ai_chat", "execution_failed");
+        }
+        console.warn("[AiChatSection] Compare failed:", err);
+        return;
+      } finally {
+        inFlightAiRef.current = false;
+        setIsSubmittingAi(false);
+      }
     }
 
     // Otherwise run the full MoM category comparison
@@ -1544,7 +1580,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
               ref={textareaRef}
               rows={1}
               value={input}
-              disabled={!currentChatAccess.allowed}
+              disabled={!currentChatAccess.allowed || isSubmittingAi}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1555,8 +1591,10 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
               placeholder={
                 isChatPlanBlocked
                   ? t("subscription.errors.aiRequiresPlus")
+                  : currentChatAccess.reason === "service_unavailable"
+                  ? t("ai.credits.serviceTemporarilyDisabledErr")
                   : !currentChatAccess.allowed
-                  ? t("subscription.errors.monthlyLimitReached")
+                  ? t("ai.credits.noCreditsRemainingErr")
                   : t("ai.chat.inputPlaceholder")
               }
               aria-label={t("ai.chat.inputPlaceholder")}
@@ -1564,7 +1602,10 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
             />
             <button
               type="submit"
-              disabled={!isChatPlanBlocked && (!input.trim() || !currentChatAccess.allowed)}
+              disabled={
+                isSubmittingAi ||
+                (!isChatPlanBlocked && (!input.trim() || !currentChatAccess.allowed))
+              }
               onClick={(e) => {
                 if (isChatPlanBlocked) {
                   e.preventDefault();
@@ -1580,13 +1621,25 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
           </div>
           <div className="hidden sm:flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500 mt-1.5 px-2">
             <span>{t("ai.chat.enterHint")}</span>
-            {snapshot.isAdminUnrestricted ? (
+            {snapshot.aiEmergencyStop ? (
+              <span className="font-semibold text-rose-600 dark:text-rose-400">
+                {t("ai.credits.serviceTemporarilyDisabledShort")}
+              </span>
+            ) : snapshot.isAdminUnrestricted ? (
               <span className="tabular-nums font-medium text-violet-600 dark:text-violet-400">
                 {t("subscription.aiRequestsLabel")}: {t("subscription.unlimitedAccess")}
               </span>
             ) : snapshot.freeCommunityMode && !snapshot.isSimulated ? (
-              <span className="tabular-nums font-medium text-emerald-600 dark:text-emerald-400">
-                {t("subscription.aiRequestsLabel")}: {t("subscription.unlimitedAccess")}
+              <span
+                className={`tabular-nums font-medium ${
+                  (snapshot.communityAiAvailableCredits ?? 0) > 0
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-amber-600 dark:text-amber-400"
+                }`}
+              >
+                {t("ai.credits.availableLabel")}:{" "}
+                {snapshot.communityAiAvailableCredits ?? 0} /{" "}
+                {snapshot.communityAiEarnedCredits ?? 0}
               </span>
             ) : snapshot.aiLimit > 0 && Number.isFinite(snapshot.aiLimit) && (
               <span className="tabular-nums">
