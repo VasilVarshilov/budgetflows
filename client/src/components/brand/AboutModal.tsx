@@ -402,6 +402,12 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                 {t("common.close")}
               </button>
             </div>
+
+            <p className="text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              © 2026 Vasil Varshilov.
+              <br />
+              {t("brand.copyrightAllRightsReserved")}
+            </p>
           </div>
         )}
       </div>

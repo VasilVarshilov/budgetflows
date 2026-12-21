@@ -185,6 +185,7 @@ export const it: TranslationShape<TranslationSchema> = {
     aboutDescription:
       "Questa app è stata creata per rendere più semplice la gestione delle finanze personali e familiari, il monitoraggio delle spese e la pianificazione dei risparmi.",
     aboutFeaturesBtn: "Funzionalità principali dell'app",
+    copyrightAllRightsReserved: "Tutti i diritti riservati.",
     aboutFeaturesBackBtn: "Indietro",
     featuresList: {
       subtitle: "Esplora gli strumenti principali di Budget Force 365 per gestire le finanze personali e familiari.",
@@ -295,8 +296,6 @@ export const it: TranslationShape<TranslationSchema> = {
       body3:
         "Se trovi utile l'app e desideri sostenere il suo sviluppo futuro, puoi offrirmi un caffè tramite Revolut. ☕",
       appreciation: "Il supporto è del tutto volontario.",
-      voluntaryNotice:
-        "Tutte le funzionalità restano accessibili, indipendentemente dalla scelta di sostenere o meno il progetto.",
       revolutTitle: "Offri un caffè a Vasil qui:",
       revolutHandle: "@vasilvarshilov",
       revolutBtn: "Supporta tramite Revolut",
@@ -3499,7 +3498,6 @@ export const it: TranslationShape<TranslationSchema> = {
   legal: {
     privacyPolicy: "Informativa sulla Privacy",
     termsOfService: "Termini di Servizio",
-    operatorNoticeTitle: "Avviso sui segnaposto legali del titolare",
     sectionsDirectoryLabel: "Indice delle sezioni",
     openStandaloneLink: "Apri collegamento legale diretto",
     welcomeNotice: "Continuando, accetti i",

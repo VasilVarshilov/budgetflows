@@ -68,7 +68,7 @@ check(1, "Existing Support Me modal opens via existing triggers without duplicat
   assert.match(supportModal, /brand\.support\.body2/);
   assert.match(supportModal, /brand\.support\.body3/);
   assert.match(supportModal, /brand\.support\.appreciation/);
-  assert.match(supportModal, /brand\.support\.voluntaryNotice/);
+  assert.doesNotMatch(supportModal, /brand\.support\.voluntaryNotice/);
 });
 
 check(2, "Revolut support button URL & handle remain unchanged (@vasilvarshilov)", () => {
@@ -112,10 +112,6 @@ check(5, "Exact Bulgarian voluntary support text preserved verbatim", () => {
     "Ако приложението ти е полезно и искаш да подкрепиш бъдещото му развитие, можеш да ме почерпиш чрез Revolut. ☕"
   );
   assert.equal(s.appreciation, "Подкрепата е напълно доброволна.");
-  assert.equal(
-    s.voluntaryNotice,
-    "Всички функционалности остават достъпни, независимо дали решиш да подкрепиш проекта."
-  );
   assert.equal(s.revolutBtn, "Подкрепи чрез Revolut");
 });
 
@@ -150,7 +146,8 @@ check(7, "All 7 languages updated cleanly with 100% leaf key parity", () => {
     const keys = collectLeafKeys(BUNDLES[lang]);
     assert.deepEqual(keys, canonical, `${lang} differs from bg i18n keys`);
     assert.ok(BUNDLES[lang].brand.support.body3.includes("☕"));
-    assert.ok(BUNDLES[lang].brand.support.voluntaryNotice.length > 10);
+    assert.ok(BUNDLES[lang].brand.support.appreciation.length > 10);
+    assert.equal("voluntaryNotice" in BUNDLES[lang].brand.support, false);
   }
 });
 
@@ -165,7 +162,7 @@ check(8, "Privacy Policy & Terms accessible via AboutModal, LegalDocumentModal, 
   assert.match(appTsx, /<LegalDocumentModal/);
   assert.match(appTsx, /new URLSearchParams\(window\.location\.search\)\.get\("legal"\)/);
   assert.match(modal, /\?legal=\$\{doc\}/);
-  assert.equal(LEGAL_LAST_UPDATED_DATE, "2026-12-18");
+  assert.equal(LEGAL_LAST_UPDATED_DATE, "2026-12-20");
 
   // Legal links moved into AboutModal
   assert.match(aboutModal, /onOpenLegal\("privacy"\)/);

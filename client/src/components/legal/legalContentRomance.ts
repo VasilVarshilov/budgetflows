@@ -7,14 +7,12 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
       subtitle: "Budget Force 365 — Finanzas personales gratuitas, inventario del hogar y sincronización",
       effectiveLabel: "Última actualización",
       versionLabel: "Versión",
-      placeholderBanner:
-        "Aviso del operador y del servicio: Budget Force 365 es desarrollado y operado por una persona física (Vasil Varshilov, Plovdiv, Bulgaria, Unión Europea; no existe empresa registrada). Todas las funciones actuales son gratuitas, sujetas a límites técnicos de recursos. Contacto: vasil.varshilov@yahoo.com (actualizado el 18 de diciembre de 2026).",
       sections: [
         {
           id: "controller",
           heading: "1. Responsable del Tratamiento y Contacto",
           paragraphs: [
-            "Budget Force 365 es desarrollado y operado por Vasil Varshilov como Persona Física / Operador Individual establecido en Plovdiv, Bulgaria, Unión Europea. No existe sociedad mercantil, número de registro empresarial ni número de IVA.",
+            "Budget Force 365 es desarrollado y prestado por Vasil Varshilov, persona física establecida en Plovdiv, Bulgaria, Unión Europea, quien actúa como Responsable del tratamiento de los datos personales tratados a través de la aplicación.",
             "Contacto de correspondencia y privacidad: Vasil Varshilov, Plovdiv, Bulgaria — Correo: vasil.varshilov@yahoo.com. Al tratarse de una persona física, no se publica una dirección residencial privada en el sitio web. Este correo atiende consultas de privacidad, derechos RGPD, eliminación de cuentas, soporte, sugerencias y avisos legales. DPD: No aplicable.",
           ],
         },
@@ -117,7 +115,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "changes",
           heading: "12. Cambios en la Política",
           paragraphs: [
-            "Esta revisión aprobada tiene fecha del 18 de diciembre de 2026 (`2026-12-18`). Cualquier actualización futura actualizará la versión y la fecha mostradas en la aplicación.",
+            "Esta revisión aprobada tiene fecha del 20 de diciembre de 2026 (`2026-12-20`). Cualquier actualización futura actualizará la versión y la fecha mostradas en la aplicación.",
           ],
         },
       ],
@@ -127,15 +125,13 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
       subtitle: "Budget Force 365 — Servicio Gratuito y Apoyo Voluntario",
       effectiveLabel: "Última actualización",
       versionLabel: "Versión",
-      placeholderBanner:
-        "Aviso del operador y del servicio: Budget Force 365 se ofrece actualmente de forma gratuita por Vasil Varshilov (persona física, Plovdiv, Bulgaria, Unión Europea; sin empresa registrada). Contacto: vasil.varshilov@yahoo.com (actualizado el 18 de diciembre de 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Aceptación y Datos del Operador",
+          heading: "1. Aceptación y Datos del Desarrollador y Proveedor del Servicio",
           paragraphs: [
             "Al crear una cuenta, marcar la casilla de aceptación o continuar usando Budget Force 365, acepta estos Términos (Versión 2.0-community) y reconoce la Política de Privacidad.",
-            "Operador: Vasil Varshilov (Persona Física / Individual), con sede en Plovdiv, Bulgaria, Unión Europea. Correo: vasil.varshilov@yahoo.com. No existe empresa registrada ni número de IVA. Al operar como persona física, no se publica una dirección residencial privada en el sitio web.",
+            "Desarrollador y proveedor del servicio: Vasil Varshilov. Budget Force 365 es desarrollado y prestado por Vasil Varshilov, persona física establecida en Plovdiv, Bulgaria, Unión Europea. Correo: vasil.varshilov@yahoo.com. Al tratarse de una persona física, no se publica una dirección residencial privada en el sitio web.",
           ],
         },
         {
@@ -233,21 +229,21 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "liability",
           heading: "16. Limitación de Responsabilidad",
-          paragraphs: ["Sin responsabilidad del operador individual por pérdidas indirectas, salvo derechos imperativos bajo la ley búlgara y de la UE."],
+          paragraphs: ["Sin responsabilidad del desarrollador y proveedor del servicio por pérdidas indirectas, salvo derechos imperativos bajo la ley búlgara y de la UE."],
         },
         {
           id: "governing-law",
           heading: "17. Ley Aplicable y Jurisdicción",
           paragraphs: [
             "Estos Términos de Servicio se rigen por las leyes de la República de Bulgaria.",
-            "El operador de Budget Force 365 está establecido en Plovdiv, Bulgaria.",
+            "El desarrollador y proveedor del servicio de Budget Force 365 está establecido en Plovdiv, Bulgaria.",
             "Cualquier controversia será resuelta por los tribunales competentes de conformidad con la legislación aplicable, sin limitar ningún derecho imperativo del consumidor.",
           ],
         },
         {
           id: "modifications",
           heading: "18. Modificaciones",
-          paragraphs: ["Las actualizaciones usan una nueva versión (`2.0-community` o posterior) sin sobrescribir consentimientos anteriores. Revisión vigente desde el 18 de diciembre de 2026 (`2026-12-18`)."],
+          paragraphs: ["Las actualizaciones usan una nueva versión (`2.0-community` o posterior) sin sobrescribir consentimientos anteriores. Revisión vigente desde el 20 de diciembre de 2026 (`2026-12-20`)."],
         },
         {
           id: "contact",
@@ -263,15 +259,13 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
       subtitle: "Budget Force 365 — Finances personnelles gratuites, inventaire et synchro cloud",
       effectiveLabel: "Dernière mise à jour",
       versionLabel: "Version",
-      placeholderBanner:
-        "Mention Opérateur et Service : Budget Force 365 est développé et exploité par une personne physique (Vasil Varshilov, Plovdiv, Bulgarie, Union européenne ; aucune société enregistrée). Toutes les fonctionnalités actuelles sont gratuites dans le respect de limites techniques. Contact : vasil.varshilov@yahoo.com (mis à jour le 18 décembre 2026).",
       sections: [
         {
           id: "controller",
-          heading: "1. Responsable de Traitement et Contact",
+          heading: "1. Responsable du traitement et Contact",
           paragraphs: [
-            "Budget Force 365 est développé et exploité par Vasil Varshilov, Personne Physique / Opérateur Individuel établi à Plovdiv, Bulgarie, Union européenne. Aucune société commerciale ni numéro de TVA n'existe.",
-            "Contact confidentialité et correspondance : Vasil Varshilov, Plovdiv, Bulgarie — E-mail : vasil.varshilov@yahoo.com. L'opérateur étant une personne physique, aucune adresse résidentielle privée n'est publiée sur le site. Cette adresse reçoit les demandes RGPD, demandes de suppression de compte, retours et notifications légales. DPO : Non applicable.",
+            "Budget Force 365 est développé et fourni par Vasil Varshilov, personne physique établie à Plovdiv, Bulgarie, Union européenne, qui agit en qualité de responsable du traitement pour les données personnelles traitées via l'application.",
+            "Contact confidentialité et correspondance : Vasil Varshilov, Plovdiv, Bulgarie — E-mail : vasil.varshilov@yahoo.com. Le responsable du traitement étant une personne physique, aucune adresse résidentielle privée n'est publiée sur le site. Cette adresse reçoit les demandes RGPD, demandes de suppression de compte, retours et notifications légales. DPO : Non applicable.",
           ],
         },
         {
@@ -372,7 +366,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "changes",
           heading: "12. Modifications",
-          paragraphs: ["Cette révision approuvée est datée du 18 décembre 2026 (`2026-12-18`). Toute révision future met à jour la version et la date affichées dans l'application."],
+          paragraphs: ["Cette révision approuvée est datée du 20 décembre 2026 (`2026-12-20`). Toute révision future met à jour la version et la date affichées dans l'application."],
         },
       ],
     },
@@ -381,15 +375,13 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
       subtitle: "Budget Force 365 — Service Gratuit et Soutien Volontaire",
       effectiveLabel: "Dernière mise à jour",
       versionLabel: "Version",
-      placeholderBanner:
-        "Avis opérateur et service : Budget Force 365 est fourni gratuitement par Vasil Varshilov (personne physique, Plovdiv, Bulgarie, Union européenne ; aucune société enregistrée). Contact : vasil.varshilov@yahoo.com (mis à jour le 18 décembre 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Acceptation et Informations Opérateur",
+          heading: "1. Acceptation et Informations sur le Développeur et Prestataire du Service",
           paragraphs: [
             "En créant un compte, en cochant la case d'acceptation ou en utilisant Budget Force 365, vous acceptez ces Conditions (Version 2.0-community) et la Politique de Confidentialité.",
-            "Opérateur : Vasil Varshilov (Personne Physique), établi à Plovdiv, Bulgarie, Union européenne. Contact : vasil.varshilov@yahoo.com. Aucune société enregistrée ni numéro de TVA. Aucune adresse résidentielle privée n'est publiée sur ce site.",
+            "Développeur et prestataire du service : Vasil Varshilov. Budget Force 365 est développé et fourni par Vasil Varshilov, personne physique établie à Plovdiv, Bulgarie, Union européenne. Contact : vasil.varshilov@yahoo.com. Aucune adresse résidentielle privée n'est publiée sur ce site.",
           ],
         },
         {
@@ -487,21 +479,21 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "liability",
           heading: "16. Responsabilité",
-          paragraphs: ["Aucune responsabilité de l'opérateur individuel pour pertes indirectes, sous réserve des lois impératives bulgares et européennes."],
+          paragraphs: ["Aucune responsabilité du développeur et prestataire du service pour pertes indirectes, sous réserve des lois impératives bulgares et européennes."],
         },
         {
           id: "governing-law",
           heading: "17. Droit Applicable et Juridiction",
           paragraphs: [
             "Les présentes Conditions d'Utilisation sont régies par le droit de la République de Bulgarie.",
-            "L'opérateur de Budget Force 365 est établi à Plovdiv, Bulgarie.",
+            "Le développeur et prestataire du service de Budget Force 365 est établi à Plovdiv, Bulgarie.",
             "Tout litige sera tranché par les juridictions compétentes conformément au droit applicable, sans limiter les droits impératifs des consommateurs.",
           ],
         },
         {
           id: "modifications",
           heading: "18. Révisions",
-          paragraphs: ["Toute révision met à jour la version (`2.0-community` ou ultérieure) sans écraser l'historique existant. Révision datée du 18 décembre 2026 (`2026-12-18`)."],
+          paragraphs: ["Toute révision met à jour la version (`2.0-community` ou ultérieure) sans écraser l'historique existant. Révision datée du 20 décembre 2026 (`2026-12-20`)."],
         },
         {
           id: "contact",
@@ -517,15 +509,13 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
       subtitle: "Budget Force 365 — Finanze personali gratuite, inventario e sincronizzazione cloud",
       effectiveLabel: "Ultimo aggiornamento",
       versionLabel: "Versione",
-      placeholderBanner:
-        "Avviso Operatore e Servizio: Budget Force 365 è sviluppato e gestito da una persona fisica (Vasil Varshilov, Plovdiv, Bulgaria, Unione Europea; nessuna società registrata). Tutte le funzionalità attuali sono gratuite nei limiti tecnici delle risorse. Contatto: vasil.varshilov@yahoo.com (aggiornato il 18 dicembre 2026).",
       sections: [
         {
           id: "controller",
           heading: "1. Titolare del Trattamento e Contatti",
           paragraphs: [
-            "Budget Force 365 è sviluppato e gestito da Vasil Varshilov come Persona Fisica / Operatore Individuale stabilito a Plovdiv, Bulgaria, Unione Europea. Non esiste alcuna società registrata né partita IVA.",
-            "Contatto per corrispondenza e privacy: Vasil Varshilov, Plovdiv, Bulgaria — Email: vasil.varshilov@yahoo.com. Poiché l'operatore è una persona fisica, nessun indirizzo di residenza privato è pubblicato sul sito web. Questa email gestisce richieste privacy, diritti GDPR, supporto per eliminazione account, feedback e comunicazioni legali. DPO: Non applicabile.",
+            "Budget Force 365 è sviluppato e fornito da Vasil Varshilov, persona fisica stabilita a Plovdiv, Bulgaria, Unione Europea, che agisce in qualità di Titolare del trattamento per i dati personali trattati tramite l'applicazione.",
+            "Contatto per corrispondenza e privacy: Vasil Varshilov, Plovdiv, Bulgaria — Email: vasil.varshilov@yahoo.com. Poiché il Titolare del trattamento è una persona fisica, nessun indirizzo di residenza privato è pubblicato sul sito web. Questa email gestisce richieste privacy, diritti GDPR, supporto per eliminazione account, feedback e comunicazioni legali. DPO: Non applicabile.",
           ],
         },
         {
@@ -608,7 +598,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           heading: "9. Diritti dell'Interessato e Autorità di Controllo",
           paragraphs: [
             "Accesso, rettifica, esportazione (JSON/CSV), limitazione, opposizione ed eliminazione permanente in `Impostazioni → Account ed eliminazione` o scrivendo a Vasil Varshilov a vasil.varshilov@yahoo.com.",
-            "Hai inoltre diritto di reclamo alla tua autorità locale UE/SEE o all'autorità bulgara: Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), sito web: https://cpdp.bg/, email: kzld@cpdp.bg, indirizzo: 2 Prof. Tsvetan Lazarov Blvd., 1592 Sofia, Bulgaria. Nota: Questo è l'indirizzo dell'autorità di controllo bulgara, non dell'operatore.",
+            "Hai inoltre diritto di reclamo alla tua autorità locale UE/SEE o all'autorità bulgara: Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), sito web: https://cpdp.bg/, email: kzld@cpdp.bg, indirizzo: 2 Prof. Tsvetan Lazarov Blvd., 1592 Sofia, Bulgaria. Nota: Questo è l'indirizzo dell'autorità di controllo bulgara, non dello sviluppatore.",
           ],
         },
         {
@@ -626,7 +616,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "changes",
           heading: "12. Aggiornamenti",
-          paragraphs: ["Questa revisione approvata è datata 18 dicembre 2026 (`2026-12-18`). Eventuali modifiche future aggiornano versione e data nell'app."],
+          paragraphs: ["Questa revisione approvata è datata 20 dicembre 2026 (`2026-12-20`). Eventuali modifiche future aggiornano versione e data nell'app."],
         },
       ],
     },
@@ -635,15 +625,13 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
       subtitle: "Budget Force 365 — Servizio Gratuito e Supporto Volontario",
       effectiveLabel: "Ultimo aggiornamento",
       versionLabel: "Versione",
-      placeholderBanner:
-        "Avviso operatore e servizio: Budget Force 365 è offerto gratuitamente da Vasil Varshilov (persona fisica, Plovdiv, Bulgaria, Unione Europea; nessuna società registrata). Contatto: vasil.varshilov@yahoo.com (aggiornato il 18 dicembre 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Accettazione e Dati dell'Operatore",
+          heading: "1. Accettazione e Dati dello Sviluppatore e Fornitore del Servizio",
           paragraphs: [
             "Registrandoti, selezionando la casella di consenso o continuando a usare Budget Force 365 accetti questi Termini (Versione 2.0-community) e l'Informativa Privacy.",
-            "Operatore: Vasil Varshilov (Persona Fisica), con sede a Plovdiv, Bulgaria, Unione Europea. Email: vasil.varshilov@yahoo.com. Nessuna società registrata né partita IVA. Nessun indirizzo di residenza privato è pubblicato sul sito web.",
+            "Sviluppatore e fornitore del servizio: Vasil Varshilov. Budget Force 365 è sviluppato e fornito da Vasil Varshilov, persona fisica stabilita a Plovdiv, Bulgaria, Unione Europea. Email: vasil.varshilov@yahoo.com. Nessun indirizzo di residenza privato è pubblicato sul sito web.",
           ],
         },
         {
@@ -741,21 +729,21 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "liability",
           heading: "16. Limitazione di Responsabilità",
-          paragraphs: ["Nessuna responsabilità dell'operatore individuale per danni indiretti salvo norme inderogabili bulgare ed europee."],
+          paragraphs: ["Nessuna responsabilità dello sviluppatore e fornitore del servizio per danni indiretti salvo norme inderogabili bulgare ed europee."],
         },
         {
           id: "governing-law",
           heading: "17. Legge Applicabile e Giurisdizione",
           paragraphs: [
             "I presenti Termini di Servizio sono regolati dalle leggi della Repubblica di Bulgaria.",
-            "L'operatore di Budget Force 365 ha sede a Plovdiv, Bulgaria.",
+            "Lo sviluppatore e fornitore del servizio di Budget Force 365 ha sede a Plovdiv, Bulgaria.",
             "Eventuali controversie saranno risolte dai tribunali competenti secondo la legge applicabile, senza limitare i diritti inderogabili dei consumatori.",
           ],
         },
         {
           id: "modifications",
           heading: "18. Modifiche",
-          paragraphs: ["Aggiornamenti tramite nuova versione (`2.0-community` o successiva) senza sovrascrivere i consensi precedenti. Revisione datata 18 dicembre 2026 (`2026-12-18`)."],
+          paragraphs: ["Aggiornamenti tramite nuova versione (`2.0-community` o successiva) senza sovrascrivere i consensi precedenti. Revisione datata 20 dicembre 2026 (`2026-12-20`)."],
         },
         {
           id: "contact",
@@ -771,14 +759,12 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
       subtitle: "Budget Force 365 — Finanças pessoais gratuitas, inventário e sincronização na nuvem",
       effectiveLabel: "Última atualização",
       versionLabel: "Versão",
-      placeholderBanner:
-        "Aviso do Operador e Serviço: O Budget Force 365 é desenvolvido e operado por uma pessoa singular (Vasil Varshilov, Plovdiv, Bulgária, União Europeia; não existe empresa registada). Todas as funcionalidades atuais são gratuitas, sujeitas a limites técnicos de recursos. Contacto: vasil.varshilov@yahoo.com (atualizado em 18 de dezembro de 2026).",
       sections: [
         {
           id: "controller",
           heading: "1. Responsável pelo Tratamento e Contacto",
           paragraphs: [
-            "O Budget Force 365 é desenvolvido e operado por Vasil Varshilov enquanto Pessoa Singular / Operador Individual estabelecido em Plovdiv, Bulgária, União Europeia. Não existe sociedade comercial nem número de IVA.",
+            "O Budget Force 365 é desenvolvido e disponibilizado por Vasil Varshilov, pessoa singular estabelecida em Plovdiv, Bulgária, União Europeia, que atua como Responsável pelo tratamento dos dados pessoais tratados através da aplicação.",
             "Contacto de correspondência e privacidade: Vasil Varshilov, Plovdiv, Bulgária — Email: vasil.varshilov@yahoo.com. Por se tratar de pessoa singular, não é publicada morada residencial privada no site. Este email recebe pedidos de privacidade, direitos RGPD, eliminação de conta, apoio, sugestões e comunicações legais. EPD/DPO: Não aplicável.",
           ],
         },
@@ -880,7 +866,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "changes",
           heading: "12. Alterações",
-          paragraphs: ["Esta revisão aprovada tem a data de 18 de dezembro de 2026 (`2026-12-18`). Atualizações futuras refletem-se na versão e data apresentadas na aplicação."],
+          paragraphs: ["Esta revisão aprovada tem a data de 20 de dezembro de 2026 (`2026-12-20`). Atualizações futuras refletem-se na versão e data apresentadas na aplicação."],
         },
       ],
     },
@@ -889,15 +875,13 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
       subtitle: "Budget Force 365 — Serviço Gratuito e Apoio Voluntário",
       effectiveLabel: "Última atualização",
       versionLabel: "Versão",
-      placeholderBanner:
-        "Aviso do operador e serviço: O Budget Force 365 é disponibilizado gratuitamente por Vasil Varshilov (pessoa singular, Plovdiv, Bulgária, União Europeia; sem empresa registada). Contacto: vasil.varshilov@yahoo.com (atualizado em 18 de dezembro de 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Aceitação e Dados do Operador",
+          heading: "1. Aceitação e Dados do Programador e Prestador do Serviço",
           paragraphs: [
             "Ao registar-se, assinalar a caixa de consentimento ou continuar a utilizar o Budget Force 365, aceita estes Termos (Versão 2.0-community) e a Política de Privacidade.",
-            "Operador: Vasil Varshilov (Pessoa Singular), estabelecido em Plovdiv, Bulgária, União Europeia. Contacto: vasil.varshilov@yahoo.com. Não existe empresa registada nem número de IVA. Nenhuma morada residencial privada é publicada neste website.",
+            "Programador e prestador do serviço: Vasil Varshilov. O Budget Force 365 é desenvolvido e disponibilizado por Vasil Varshilov, pessoa singular estabelecida em Plovdiv, Bulgária, União Europeia. Contacto: vasil.varshilov@yahoo.com. Nenhuma morada residencial privada é publicada neste website.",
           ],
         },
         {
@@ -995,21 +979,21 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "liability",
           heading: "16. Limitação de Responsabilidade",
-          paragraphs: ["Sem responsabilidade do operador individual por perdas indiretas, sujeito às leis imperativas da Bulgária e da UE."],
+          paragraphs: ["Sem responsabilidade do programador e prestador do serviço por perdas indiretas, sujeito às leis imperativas da Bulgária e da UE."],
         },
         {
           id: "governing-law",
           heading: "17. Lei Aplicável e Jurisdição",
           paragraphs: [
             "Estes Termos de Serviço são regidos pelas leis da República da Bulgária.",
-            "O operador do Budget Force 365 está estabelecido em Plovdiv, Bulgária.",
+            "O programador e prestador do serviço do Budget Force 365 está estabelecido em Plovdiv, Bulgária.",
             "Quaisquer litígios serão resolvidos pelos tribunais competentes de acordo com a legislação aplicável, sem limitar quaisquer direitos imperativos do consumidor.",
           ],
         },
         {
           id: "modifications",
           heading: "18. Alterações",
-          paragraphs: ["Atualizações refletidas por nova versão (`2.0-community` ou posterior) sem sobrescrever consentimentos anteriores. Revisão datada de 18 de dezembro de 2026 (`2026-12-18`)."],
+          paragraphs: ["Atualizações refletidas por nova versão (`2.0-community` ou posterior) sem sobrescrever consentimentos anteriores. Revisão datada de 20 de dezembro de 2026 (`2026-12-20`)."],
         },
         {
           id: "contact",

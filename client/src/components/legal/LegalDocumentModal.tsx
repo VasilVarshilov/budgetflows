@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from "react";
-import { X, Shield, FileText, AlertTriangle, ExternalLink } from "lucide-react";
+import React, { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { X, Shield, FileText, ExternalLink } from "lucide-react";
 import { useI18n } from "../../i18n";
 import {
   CURRENT_TERMS_VERSION,
@@ -21,6 +21,13 @@ export const LegalDocumentModal: React.FC<LegalDocumentModalProps> = ({
 }) => {
   const { t, language } = useI18n();
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (doc && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [doc]);
 
   const content = useMemo(() => {
     if (!doc) return null;
@@ -97,7 +104,10 @@ export const LegalDocumentModal: React.FC<LegalDocumentModalProps> = ({
             >
               <button
                 type="button"
-                onClick={() => onSwitchDoc("privacy")}
+                onClick={() => {
+                  if (doc !== "privacy") setActiveSectionId(null);
+                  onSwitchDoc("privacy");
+                }}
                 className="px-3 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer"
                 style={{
                   backgroundColor:
@@ -109,7 +119,10 @@ export const LegalDocumentModal: React.FC<LegalDocumentModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onSwitchDoc("terms")}
+                onClick={() => {
+                  if (doc !== "terms") setActiveSectionId(null);
+                  onSwitchDoc("terms");
+                }}
                 className="px-3 py-1.5 rounded-md text-xs font-semibold transition-all cursor-pointer"
                 style={{
                   backgroundColor:
@@ -148,7 +161,7 @@ export const LegalDocumentModal: React.FC<LegalDocumentModalProps> = ({
           </div>
         </div>
 
-        {/* Metadata + Placeholder Banner */}
+        {/* Metadata */}
         <div
           className="px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 text-xs"
           style={{
@@ -169,23 +182,10 @@ export const LegalDocumentModal: React.FC<LegalDocumentModalProps> = ({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
-          {/* Explicit Operator Placeholder Banner */}
-          <div
-            className="rounded-xl p-3.5 flex items-start gap-3 text-xs leading-relaxed"
-            style={{
-              backgroundColor: "rgba(245, 158, 11, 0.1)",
-              border: "1px solid rgba(245, 158, 11, 0.35)",
-              color: "#fcd34d",
-            }}
-          >
-            <AlertTriangle size={16} className="shrink-0 mt-0.5" />
-            <div>
-              <div className="font-semibold mb-0.5">{t("legal.operatorNoticeTitle")}</div>
-              <p className="opacity-90">{content.placeholderBanner}</p>
-            </div>
-          </div>
-
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5"
+        >
           {/* Quick Section Jump Directory */}
           <div
             className="rounded-xl p-3"

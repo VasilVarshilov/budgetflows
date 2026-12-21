@@ -1,7 +1,7 @@
 export type LegalDocKind = "privacy" | "terms";
 
 export const CURRENT_TERMS_VERSION = "2.0-community";
-export const LEGAL_LAST_UPDATED_DATE = "2026-12-18";
+export const LEGAL_LAST_UPDATED_DATE = "2026-12-20";
 
 export interface LegalSection {
   id: string;
@@ -15,7 +15,6 @@ export interface LegalDocumentContent {
   subtitle: string;
   effectiveLabel: string;
   versionLabel: string;
-  placeholderBanner: string;
   sections: LegalSection[];
 }
 

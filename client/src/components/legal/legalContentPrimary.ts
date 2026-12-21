@@ -7,15 +7,13 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
       subtitle: "Budget Force 365 — Free Personal Finance, Household Inventory & Cloud Sync",
       effectiveLabel: "Last Updated",
       versionLabel: "Version",
-      placeholderBanner:
-        "Operator & Service Notice: Budget Force 365 is developed and operated by an individual (Vasil Varshilov, Plovdiv, Bulgaria, European Union; no registered company). All core features are provided free of charge subject to technical resource limits. Contact: vasil.varshilov@yahoo.com (last updated December 18, 2026).",
       sections: [
         {
           id: "controller",
           heading: "1. Data Controller & Contact Details",
           paragraphs: [
-            "Budget Force 365 is developed and operated by Vasil Varshilov, an Individual / Natural Person based in Plovdiv, Bulgaria, European Union. There is no registered commercial company, company registration number, or VAT registration.",
-            "Correspondence & Privacy Contact: Vasil Varshilov, Plovdiv, Bulgaria — Email: vasil.varshilov@yahoo.com. Because the operator is a natural person, a private residential address is not published on this website. This email address serves as the contact channel for privacy inquiries, GDPR requests, account deletion support, feedback, and legal notices. Data Protection Officer (DPO): Not applicable (no statutory DPO is appointed).",
+            "Budget Force 365 is developed and provided by Vasil Varshilov, an individual based in Plovdiv, Bulgaria, European Union, who acts as the Data Controller for personal data processed through the application.",
+            "Correspondence & Privacy Contact: Vasil Varshilov, Plovdiv, Bulgaria — Email: vasil.varshilov@yahoo.com. Because the Data Controller is a natural person, a private residential address is not published on this website. This email address serves as the contact channel for privacy inquiries, GDPR requests, account deletion support, feedback, and legal notices. Data Protection Officer (DPO): Not applicable (no statutory DPO is appointed).",
           ],
         },
         {
@@ -59,7 +57,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
             "Budget Force 365 does not sell your personal data. Technical processing relies on the following infrastructure providers:",
           ],
           bullets: [
-            "GitHub Pages & GitHub Actions: Serves static web assets and, when manually triggered by the operator, runs encrypted database backup workflows stored as temporary encrypted GitHub Actions artifacts.",
+            "GitHub Pages & GitHub Actions: Serves static web assets and, when manually triggered by the Data Controller, runs encrypted database backup workflows stored as temporary encrypted GitHub Actions artifacts.",
             "Supabase (Authentication, PostgreSQL & Cloud Storage): Hosts user authentication, Row-Level Security (RLS) protected financial/inventory data, technical OCR/AI usage records, administrative audit logs, and uploaded receipt/inventory storage objects.",
             "Cloudflare Worker (`budgetflows`): Verifies Supabase JWT tokens, checks server-side technical OCR credits and global safety caps, applies transient rate limiting, and proxies receipt payloads securely to Google Gemini without exposing API keys in the browser.",
             "Google Gemini API: Processes user-submitted receipt images, AI financial queries, and inventory prompts strictly to return structured results under Google's API terms.",
@@ -96,7 +94,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
             "Cloudflare Worker (`budgetflows`) Logs & Transient Security Controls: Edge execution diagnostics follow Cloudflare operational retention. In-memory Worker security windows enforce short automatic expiration: 60 seconds for per-IP and per-user request limits, and 5 minutes for authentication-failure throttling and `request_id` replay protection (cleared automatically on expiry or isolate eviction).",
             "OCR & AI Usage Records: Per-user technical usage rows (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) remain stored while your account is active to enforce accumulating daily UTC OCR credits, monthly calendar limits, and idempotency; unused daily OCR credits expire at the end of each UTC calendar month without carryover. All per-user usage rows are permanently deleted upon self-service account deletion, while aggregate non-PII `ocr_global_usage_counters` remain for service-wide daily and monthly limits.",
             "Administrative & Account Deletion Audit Records: `admin_audit_logs` has no automatic time expiration; upon account deletion, user-identifying fields (`target_email`, `previous_value`, `new_value`, `details`, `admin_email`) are anonymized while retaining a non-PII audit entry. Transient deletion workflow state in `account_deletion_requests` (including its 15-minute brute-force reauthentication lockout) is erased upon completion, and `account_deletion_logs` retains a one-way keyed HMAC-SHA256 non-PII cryptographic tombstone (keyed hash, auth method, trial indicator, timestamp) without automatic expiration for security integrity.",
-            "GitHub Actions Encrypted Backups & Downloaded Backups: Manually triggered AES-256-GCM encrypted database dumps uploaded as GitHub Actions backup artifacts (`budget-force-365-supabase-backup`) are configured with automatic expiration after 7 days (`retention-days: 7`). Existing backup copies are not immediately erased when an individual account is deleted; GitHub Actions artifacts expire automatically after 7 days, whereas any encrypted backup or JSON/CSV export downloaded locally by the user or operator remains until manually removed.",
+            "GitHub Actions Encrypted Backups & Downloaded Backups: Manually triggered AES-256-GCM encrypted database dumps uploaded as GitHub Actions backup artifacts (`budget-force-365-supabase-backup`) are configured with automatic expiration after 7 days (`retention-days: 7`). Existing backup copies are not immediately erased when an individual account is deleted; GitHub Actions artifacts expire automatically after 7 days, whereas any encrypted backup or JSON/CSV export downloaded locally by the user or Data Controller remains until manually removed.",
             "Google Drive (`appDataFolder`) & Local Browser Storage: Optional personal backups saved inside your private Google Drive `appDataFolder` remain under your exclusive control and are not automatically deleted when you delete your Budget Force 365 account. Browser `localStorage` and `sessionStorage` data remains on your device until cleared on sign-out/deletion or via your browser controls.",
             "Account Deletion Flow & Legal Exceptions: Self-service deletion permanently erases your Supabase Auth account, profile, financial records, inventory items, storage objects, and per-user usage logs after mandatory reauthentication, subject only to the non-PII anonymized audit/tombstone records, temporary encrypted backup retention windows, and any mandatory legal retention obligations.",
           ],
@@ -127,7 +125,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "changes",
           heading: "12. Changes to This Privacy Policy",
           paragraphs: [
-            "We may update this Privacy Policy to reflect operational, technical, or legal updates. This approved revision is dated December 18, 2026 (`2026-12-18`). Material future updates will update the effective revision date inside the application.",
+            "We may update this Privacy Policy to reflect operational, technical, or legal updates. This approved revision is dated December 20, 2026 (`2026-12-20`). Material future updates will update the effective revision date inside the application.",
           ],
         },
       ],
@@ -137,15 +135,13 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
       subtitle: "Budget Force 365 — Free Service Terms & Voluntary Support",
       effectiveLabel: "Last Updated",
       versionLabel: "Version",
-      placeholderBanner:
-        "Operator & Service Notice: Budget Force 365 is currently offered free of charge by individual operator Vasil Varshilov (Plovdiv, Bulgaria, European Union; no registered company). Contact: vasil.varshilov@yahoo.com (last updated December 18, 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Acceptance of Terms & Operator Details",
+          heading: "1. Acceptance of Terms & Developer and Service Provider Details",
           paragraphs: [
             "By creating an account, checking the consent box during registration, or continuing to use Budget Force 365, you agree to these Terms of Service (Version 2.0-community) and acknowledge our Privacy Policy.",
-            "Operator: Vasil Varshilov (Individual / Natural Person), based in Plovdiv, Bulgaria, European Union. Contact email: vasil.varshilov@yahoo.com. No registered commercial company, registration number, or VAT entity exists. Because the operator is an individual, no private residential postal address is published on this website.",
+            "Developer and Service Provider: Vasil Varshilov. Budget Force 365 is developed and provided by Vasil Varshilov, an individual based in Plovdiv, Bulgaria, European Union. Contact email: vasil.varshilov@yahoo.com. Because the Developer and Service Provider is an individual, no private residential postal address is published on this website.",
           ],
         },
         {
@@ -216,7 +212,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "user-data",
           heading: "9. Ownership of Your Data",
           paragraphs: [
-            "You retain full ownership of all financial entries, receipt photos, backups, and inventory data you store in Budget Force 365. You grant the operator only the limited technical permission needed to host, sync, back up, and process OCR/AI requests initiated by you.",
+            "You retain full ownership of all financial entries, receipt photos, backups, and inventory data you store in Budget Force 365. You grant the Developer and Service Provider only the limited technical permission needed to host, sync, back up, and process OCR/AI requests initiated by you.",
           ],
         },
         {
@@ -265,7 +261,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "liability",
           heading: "16. Limitation of Liability",
           paragraphs: [
-            "To the fullest extent permitted by applicable law, the individual operator shall not be liable for indirect, incidental, or consequential financial losses arising from budgeting errors, OCR inaccuracies, or third-party cloud outages, without limiting mandatory consumer rights under Bulgarian and EU law.",
+            "To the fullest extent permitted by applicable law, the Developer and Service Provider shall not be liable for indirect, incidental, or consequential financial losses arising from budgeting errors, OCR inaccuracies, or third-party cloud outages, without limiting mandatory consumer rights under Bulgarian and EU law.",
           ],
         },
         {
@@ -273,7 +269,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "17. Governing Law & Dispute Resolution",
           paragraphs: [
             "These Terms of Service are governed by the laws of the Republic of Bulgaria.",
-            "The operator of Budget Force 365 is based in Plovdiv, Bulgaria.",
+            "The Developer and Service Provider of Budget Force 365 is based in Plovdiv, Bulgaria.",
             "Any disputes shall be resolved by the competent courts in accordance with applicable law, without limiting any mandatory consumer rights.",
           ],
         },
@@ -281,7 +277,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "modifications",
           heading: "18. Updates to These Terms",
           paragraphs: [
-            "We may update these Terms periodically with a new Version identifier (`2.0-community` or newer). This revision is dated December 18, 2026 (`2026-12-18`). Existing prior Terms acceptance timestamps remain preserved in audit/profile history unless you explicitly accept an updated version.",
+            "We may update these Terms periodically with a new Version identifier (`2.0-community` or newer). This revision is dated December 20, 2026 (`2026-12-20`). Existing prior Terms acceptance timestamps remain preserved in audit/profile history unless you explicitly accept an updated version.",
           ],
         },
         {
@@ -300,15 +296,13 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
       subtitle: "Budget Force 365 — Безплатни лични финанси, домашен инвентар и облачна синхронизация",
       effectiveLabel: "Последна актуализация",
       versionLabel: "Версия",
-      placeholderBanner:
-        "Информация за оператора и услугата: Budget Force 365 се разработва и управлява от физическо лице (Васил Вършилов, Пловдив, България, Европейски съюз; няма регистрирано търговско дружество). Всички налични функционалности са безплатни при технически ограничения на ресурсите. Контакт: vasil.varshilov@yahoo.com (актуализирано на 18 декември 2026 г.).",
       sections: [
         {
           id: "controller",
           heading: "1. Администратор на лични данни и контакти",
           paragraphs: [
-            "Budget Force 365 се разработва и управлява от Васил Вършилов като Физическо лице (индивидуален оператор), установено в Пловдив, България, Европейски съюз. Няма регистрирано търговско дружество, ЕИК или ДДС регистрация.",
-            "Контакт за кореспонденция и поверителност: Васил Вършилов, Пловдив, България — имейл: vasil.varshilov@yahoo.com. Тъй като операторът е физическо лице, частен домашен адрес не се публикува на уебсайта. Посоченият имейл адрес служи за въпроси относно поверителността, искания по GDPR, съдействие при изтриване на акаунт, обратна връзка и правни уведомления. Длъжностно лице по защита на данните (ДЛЗД): Неприложимо (няма назначено ДЛЗД).",
+            "Budget Force 365 се разработва и предоставя от Васил Вършилов, физическо лице, установено в Пловдив, България, Европейски съюз, който действа като Администратор на лични данни за личните данни, обработвани чрез приложението.",
+            "Контакт за кореспонденция и поверителност: Васил Вършилов, Пловдив, България — имейл: vasil.varshilov@yahoo.com. Тъй като Администраторът на лични данни е физическо лице, частен домашен адрес не се публикува на уебсайта. Посоченият имейл адрес служи за въпроси относно поверителността, искания по GDPR, съдействие при изтриване на акаунт, обратна връзка и правни уведомления. Длъжностно лице по защита на данните (ДЛЗД): Неприложимо (няма назначено ДЛЗД).",
           ],
         },
         {
@@ -352,7 +346,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
             "Budget Force 365 не продава лични данни. Техническата обработка разчита на следните доставчици:",
           ],
           bullets: [
-            "GitHub Pages и GitHub Actions: Хостинг на статичното уеб приложение и, при ръчно стартиране от оператора, изготвяне на криптирани архиви на базата данни като временни артефакти в GitHub Actions.",
+            "GitHub Pages и GitHub Actions: Хостинг на статичното уеб приложение и, при ръчно стартиране от Администратора на лични данни, изготвяне на криптирани архиви на базата данни като временни артефакти в GitHub Actions.",
             "Supabase (Auth, PostgreSQL, Cloud Storage): Потребителски акаунти, защитени с Row-Level Security финансови и инвентарни данни, технически отчети за OCR/AI употреба, административни одит логове и съхранени файлове.",
             "Cloudflare Worker (`budgetflows`): Проверява Supabase JWT токени, следи сървърните технически OCR кредити и глобални защити, прилага краткосрочни ограничители на честотата и препраща сигурно заявките към Google Gemini без да разкрива API ключове в браузъра.",
             "Google Gemini API: Обработва изпратени от вас снимки на касови бележки и AI заявки единствено за връщане на структуриран отговор съгласно условията на Google API.",
@@ -391,7 +385,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
             "Логове и защити в Cloudflare Worker (`budgetflows`): Стандартната диагностика на Worker се управлява от Cloudflare според неговите оперативни политики. Вградените защити в паметта на Worker имат кратко автоматично изтичане: 60 секунди за ограничителите на заявки по IP и потребител и 5 минути за защитата при неуспешно удостоверяване и кеша за идемпотентност на `request_id` (изчистват се автоматично при изтичане или освобождаване на работния процес).",
             "Записи за OCR и AI употреба: Индивидуалните технически записи (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) се съхраняват, докато профилът е активен, за отчитане на натрупващите се дневни UTC кредити за OCR, месечните календарни лимити и идемпотентността; неизползваните дневни OCR кредити изтичат в края на съответния UTC календарен месец без прехвърляне. При изтриване на акаунта всички индивидуални записи за употреба се изтриват окончателно, докато обобщените неперсонализирани броячи `ocr_global_usage_counters` остават за глобалните защити на услугата.",
             "Административни одит логове и записи за изтриване на акаунт: Таблицата `admin_audit_logs` няма автоматичен срок за изтриване по време; при изтриване на акаунт личните данни в нея (`target_email`, `previous_value`, `new_value`, `details`, `admin_email`) се анонимизират, като остава анонимизиран запис за одитна цялост. Работното състояние в `account_deletion_requests` (включително 15-минутното блокиране при неуспешни опити за парола) се изтрива при приключване на процеса, а `account_deletion_logs` пази еднопосочен HMAC-SHA256 криптографски маркер без лични данни (ключов хеш, метод на вход, индикатор за пробен период, времеви печат) без автоматично изтичане с цел сигурност и одитна цялост.",
-            "Криптирани архиви в GitHub Actions и изтеглени резервни копия: Ръчно задействаните AES-256-GCM криптирани архиви на базата данни в GitHub Actions (`budget-force-365-supabase-backup`) имат конфигуриран автоматичен срок за съхранение от 7 дни (`retention-days: 7`). Съществуващите архивни копия не се изтриват незабавно при изтриване на отделен акаунт; артефактите в GitHub Actions изтичат автоматично след 7 дни, а изтеглени локално от потребителя или оператора файлове (JSON/CSV/криптирани архиви) остават до ръчното им изтриване.",
+            "Криптирани архиви в GitHub Actions и изтеглени резервни копия: Ръчно задействаните AES-256-GCM криптирани архиви на базата данни в GitHub Actions (`budget-force-365-supabase-backup`) имат конфигуриран автоматичен срок за съхранение от 7 дни (`retention-days: 7`). Съществуващите архивни копия не се изтриват незабавно при изтриване на отделен акаунт; артефактите в GitHub Actions изтичат автоматично след 7 дни, а изтеглени локално от потребителя или Администратора на лични данни файлове (JSON/CSV/криптирани архиви) остават до ръчното им изтриване.",
             "Google Drive (`appDataFolder`) и локално съхранение в браузъра: Опционалните резервни копия в личния ви Google Drive (`appDataFolder`) остават под ваш изключителен контрол и не се изтриват автоматично при изтриване на акаунта в Budget Force 365. Данните в `localStorage` и `sessionStorage` остават на вашето устройство до изчистване при изход/изтриване или от настройките на браузъра.",
             "Ефект от изтриването на акаунта: Самообслужващото изтриване премахва окончателно профила в Supabase Auth, потребителския профил, финансовите записи, инвентара, файловете в Cloud Storage и индивидуалните записи за употреба след задължително повторно удостоверяване, при спазване на горепосочените анонимизирани одитни маркери, срокове за временни криптирани архиви и приложими законови изисквания.",
           ],
@@ -422,7 +416,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "changes",
           heading: "12. Промени в Политиката за поверителност",
           paragraphs: [
-            "Можем да актуализираме тази Политика за поверителност при технически, оперативни или правни промени. Настоящата одобрена редакция е от 18 декември 2026 г. (`2026-12-18`). При последващи промени актуализираме датата на ревизия в приложението.",
+            "Можем да актуализираме тази Политика за поверителност при технически, оперативни или правни промени. Настоящата одобрена редакция е от 20 декември 2026 г. (`2026-12-20`). При последващи промени актуализираме датата на ревизия в приложението.",
           ],
         },
       ],
@@ -432,15 +426,13 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
       subtitle: "Budget Force 365 — Условия за безплатната услуга и доброволна подкрепа",
       effectiveLabel: "Последна актуализация",
       versionLabel: "Версия",
-      placeholderBanner:
-        "Информация за оператора и услугата: Budget Force 365 се предоставя безплатно от индивидуалния оператор Васил Вършилов (Пловдив, България, Европейски съюз; няма регистрирано дружество). Контакт: vasil.varshilov@yahoo.com (актуализирано на 18 декември 2026 г.).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Приемане на условията и данни за оператора",
+          heading: "1. Приемане на условията и данни за разработчика и доставчика на услугата",
           paragraphs: [
             "С регистрацията си, отметката за съгласие или продължаващото използване на Budget Force 365 приемате тези Условия за ползване (версия 2.0-community) и се запознавате с Политиката за поверителност.",
-            "Оператор: Васил Вършилов (Физическо лице / Индивидуален оператор), установен в Пловдив, България, Европейски съюз. Имейл за кореспонденция, запитвания и правни уведомления: vasil.varshilov@yahoo.com. Няма регистрирано търговско дружество, ЕИК или ДДС регистрация. Поради статута на физическо лице на уебсайта не се публикува частен домашен адрес.",
+            "Разработчик и доставчик на услугата: Васил Вършилов. Budget Force 365 се разработва и предоставя от Васил Вършилов, физическо лице, установено в Пловдив, България, Европейски съюз. Имейл за кореспонденция, запитвания и правни уведомления: vasil.varshilov@yahoo.com. Поради статута на физическо лице на уебсайта не се публикува частен домашен адрес.",
           ],
         },
         {
@@ -560,7 +552,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "liability",
           heading: "16. Ограничение на отговорността",
           paragraphs: [
-            "Индивидуалният оператор не носи отговорност за косвени финансови щети от грешки при бюджетиране или OCR разпознаване, при запазване на задължителните права на потребителите по българското и европейското право.",
+            "Разработчикът и доставчикът на услугата не носи отговорност за косвени финансови щети от грешки при бюджетиране или OCR разпознаване, при запазване на задължителните права на потребителите по българското и европейското право.",
           ],
         },
         {
@@ -568,7 +560,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "17. Приложимо право и спорове",
           paragraphs: [
             "Настоящите Условия за ползване се уреждат от законодателството на Република България.",
-            "Операторът на Budget Force 365 е установен в Пловдив, България.",
+            "Разработчикът и доставчикът на услугата на Budget Force 365 е установен в Пловдив, България.",
             "Възникналите спорове се разрешават от компетентните съдилища съгласно приложимото законодателство, като се запазват всички задължителни права на потребителите.",
           ],
         },
@@ -576,7 +568,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "modifications",
           heading: "18. Промени в условията",
           paragraphs: [
-            "Можем да актуализираме тези Условия с нова версия (`2.0-community` или по-нова), без да презаписваме предходната история на дадено съгласие. Настоящата редакция е от 18 декември 2026 г. (`2026-12-18`).",
+            "Можем да актуализираме тези Условия с нова версия (`2.0-community` или по-нова), без да презаписваме предходната история на дадено съгласие. Настоящата редакция е от 20 декември 2026 г. (`2026-12-20`).",
           ],
         },
         {
@@ -595,15 +587,13 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
       subtitle: "Budget Force 365 — Kostenlose Privatfinanzen, Hausinventar & Cloud-Sync",
       effectiveLabel: "Zuletzt aktualisiert",
       versionLabel: "Version",
-      placeholderBanner:
-        "Betreiber- und Diensthinweis: Budget Force 365 wird von einer Einzelperson betrieben (Vasil Varshilov, Plovdiv, Bulgarien, Europäische Union; kein eingetragenes Unternehmen). Alle bestehenden Funktionen sind kostenlos im Rahmen technischer Ressourcenlimits verfügbar. Kontakt: vasil.varshilov@yahoo.com (Stand: 18. Dezember 2026).",
       sections: [
         {
           id: "controller",
           heading: "1. Verantwortlicher und Kontaktdaten",
           paragraphs: [
-            "Budget Force 365 wird betrieben von Vasil Varshilov als Einzelperson / natürliche Person mit Sitz in Plovdiv, Bulgarien, Europäische Union. Derzeit bestehen kein eingetragenes Unternehmen, keine Handelsregister- und keine USt-IdNr.",
-            "Korrespondenz- und Datenschutzkontakt: Vasil Varshilov, Plovdiv, Bulgarien — E-Mail: vasil.varshilov@yahoo.com. Da der Betreiber eine Privatperson ist, wird auf dieser Website keine private Wohnanschrift veröffentlicht. Diese E-Mail-Adresse dient für Datenschutzanfragen, DSGVO-Ersuchen, Kontolöschungs-Support, Feedback und rechtliche Mitteilungen. Datenschutzbeauftragter (DSB): Nicht anwendbar (kein gesetzlich bestellter DSB).",
+            "Budget Force 365 wird von Vasil Varshilov, einer natürlichen Person mit Sitz in Plovdiv, Bulgarien, Europäische Union, entwickelt und bereitgestellt; er handelt als Verantwortlicher für die über die Anwendung verarbeiteten personenbezogenen Daten.",
+            "Korrespondenz- und Datenschutzkontakt: Vasil Varshilov, Plovdiv, Bulgarien — E-Mail: vasil.varshilov@yahoo.com. Da der Verantwortliche eine natürliche Person ist, wird auf dieser Website keine private Wohnanschrift veröffentlicht. Diese E-Mail-Adresse dient für Datenschutzanfragen, DSGVO-Ersuchen, Kontolöschungs-Support, Feedback und rechtliche Mitteilungen. Datenschutzbeauftragter (DSB): Nicht anwendbar (kein gesetzlich bestellter DSB).",
           ],
         },
         {
@@ -647,7 +637,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
             "Budget Force 365 verkauft keine Daten. Zum Einsatz kommen folgende Dienstleister:",
           ],
           bullets: [
-            "GitHub Pages & GitHub Actions: Statisches Web-Hosting sowie manuell durch den Betreiber gestartete, verschlüsselte Datenbank-Backup-Workflows mit zeitlich begrenzten verschlüsselten Artefakten.",
+            "GitHub Pages & GitHub Actions: Statisches Web-Hosting sowie manuell durch den Verantwortlichen gestartete, verschlüsselte Datenbank-Backup-Workflows mit zeitlich begrenzten verschlüsselten Artefakten.",
             "Supabase (Auth, PostgreSQL, Cloud Storage): Konten, RLS-geschützte Finanz-/Inventardaten, technische Nutzungszähler, Admin-Prüfprotokolle und Anhänge.",
             "Cloudflare Worker (`budgetflows`): Prüft Supabase-JWTs, technische OCR-Guthaben/Limits und Rate-Limits und leitet Anfragen geschützt an Google Gemini weiter, ohne API-Schlüssel im Browser preiszugeben.",
             "Google Gemini API: Verarbeitet übermittelte Belegbilder und KI-Anfragen ausschließlich zur strukturierten Ausgabe gemäß den API-Bedingungen von Google.",
@@ -684,7 +674,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
             "Cloudflare Worker (`budgetflows`) & flüchtige Schutzspeicher: Ausführungsdiagnosen folgen den Cloudflare-Betriebsfristen. In-Memory-Schutzfenster laufen automatisch kurzfristig ab: 60 Sekunden für IP-/Nutzer-Limits sowie 5 Minuten für Auth-Fehler-Drosselung und `request_id`-Idempotenzcache.",
             "OCR- & KI-Nutzungsdaten: Nutzerbezogene Nutzungsdatensätze (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) dienen der Berechnung täglicher UTC-OCR-Guthaben, Monatslimits und Idempotenz (ungenutzte Guthaben verfallen zum Monatsende ohne Übertrag). Bei Kontolöschung werden alle nutzerbezogenen Datensätze gelöscht; aggregierte Zähler ohne Personenbezug (`ocr_global_usage_counters`) bleiben für globale Limits erhalten.",
             "Admin- & Lösch-Auditprotokolle: `admin_audit_logs` hat keine zeitliche Ablaufautomatik; bei Kontolöschung werden personenbezogene Felder anonymisiert. Flüchtige Statusdaten in `account_deletion_requests` (inkl. 15-minütiger Reauth-Sperre) werden nach Abschluss gelöscht, während `account_deletion_logs` einen nicht umkehrbaren HMAC-SHA256-Tombstone ohne Personenbezug unbefristet zur Sicherheitsintegrität speichert.",
-            "GitHub-Actions-Backups & heruntergeladene Sicherungen: Manuell ausgelöste AES-256-GCM-verschlüsselte Datenbank-Backups als GitHub-Actions-Artefakt (`budget-force-365-supabase-backup`) sind mit automatischer Löschung nach 7 Tagen (`retention-days: 7`) konfiguriert. Bestehende Backups werden bei Kontolöschung nicht sofort gelöscht; GitHub-Artefakte verfallen nach 7 Tagen, während lokal von Nutzer oder Betreiber heruntergeladene Exporte/Backups bis zur manuellen Entfernung bestehen bleiben.",
+            "GitHub-Actions-Backups & heruntergeladene Sicherungen: Manuell ausgelöste AES-256-GCM-verschlüsselte Datenbank-Backups als GitHub-Actions-Artefakt (`budget-force-365-supabase-backup`) sind mit automatischer Löschung nach 7 Tagen (`retention-days: 7`) konfiguriert. Bestehende Backups werden bei Kontolöschung nicht sofort gelöscht; GitHub-Artefakte verfallen nach 7 Tagen, während lokal von Nutzer oder Verantwortlichem heruntergeladene Exporte/Backups bis zur manuellen Entfernung bestehen bleiben.",
             "Google Drive (`appDataFolder`) & Browser-Speicher: Backups in Ihrem Google Drive (`appDataFolder`) bleiben unter Ihrer Kontrolle und werden bei Kontolöschung nicht automatisch gelöscht. Lokale Browserdaten bleiben bis zur Bereinigung erhalten.",
           ],
         },
@@ -714,7 +704,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "changes",
           heading: "12. Änderungen dieser Datenschutzerklärung",
           paragraphs: [
-            "Diese geprüfte Fassung trägt das Datum 18. Dezember 2026 (`2026-12-18`). Künftige Änderungen aktualisieren die Versionskennung und das Revisionsdatum in der App.",
+            "Diese geprüfte Fassung trägt das Datum 20. Dezember 2026 (`2026-12-20`). Künftige Änderungen aktualisieren die Versionskennung und das Revisionsdatum in der App.",
           ],
         },
       ],
@@ -724,15 +714,13 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
       subtitle: "Budget Force 365 — Kostenlose Nutzung & freiwillige Unterstützung",
       effectiveLabel: "Zuletzt aktualisiert",
       versionLabel: "Version",
-      placeholderBanner:
-        "Betreiber- und Diensthinweis: Budget Force 365 wird kostenlos von der Einzelperson Vasil Varshilov (Plovdiv, Bulgarien, Europäische Union; kein eingetragenes Unternehmen) bereitgestellt. Kontakt: vasil.varshilov@yahoo.com (Stand: 18. Dezember 2026).",
       sections: [
         {
           id: "acceptance",
-          heading: "1. Zustimmung zu den Bedingungen & Betreiberangaben",
+          heading: "1. Zustimmung zu den Bedingungen & Angaben zum Entwickler und Dienstanbieter",
           paragraphs: [
             "Mit Registrierung, Aktivierung der Zustimmungs-Checkbox oder weiterer Nutzung akzeptieren Sie diese Nutzungsbedingungen (Version 2.0-community) und nehmen die Datenschutzerklärung zur Kenntnis.",
-            "Betreiber: Vasil Varshilov (Einzelperson / natürliche Person), mit Sitz in Plovdiv, Bulgarien, Europäische Union. Kontakt: vasil.varshilov@yahoo.com. Kein eingetragenes Unternehmen. Da der Betreiber eine Privatperson ist, wird keine private Wohnanschrift veröffentlicht.",
+            "Entwickler und Dienstanbieter: Vasil Varshilov. Budget Force 365 wird von Vasil Varshilov, einer natürlichen Person mit Sitz in Plovdiv, Bulgarien, Europäische Union, entwickelt und bereitgestellt. Kontakt: vasil.varshilov@yahoo.com. Da der Entwickler und Dienstanbieter eine natürliche Person ist, wird keine private Wohnanschrift veröffentlicht.",
           ],
         },
         {
@@ -851,7 +839,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "liability",
           heading: "16. Haftungsbeschränkung",
           paragraphs: [
-            "Keine Haftung des Einzelbetreibers für mittelbare finanzielle Schäden aus Budgetierungs- oder OCR-Abweichungen, vorbehaltlich zwingender Verbraucherschutzrechte nach bulgarischem und EU-Recht.",
+            "Keine Haftung des Entwicklers und Dienstanbieters für mittelbare finanzielle Schäden aus Budgetierungs- oder OCR-Abweichungen, vorbehaltlich zwingender Verbraucherschutzrechte nach bulgarischem und EU-Recht.",
           ],
         },
         {
@@ -859,7 +847,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           heading: "17. Anwendbares Recht & Streitbeilegung",
           paragraphs: [
             "Diese Nutzungsbedingungen unterliegen den Gesetzen der Republik Bulgarien.",
-            "Der Betreiber von Budget Force 365 hat seinen Sitz in Plovdiv, Bulgarien.",
+            "Der Entwickler und Dienstanbieter von Budget Force 365 hat seinen Sitz in Plovdiv, Bulgarien.",
             "Etwaige Streitigkeiten werden von den zuständigen Gerichten nach dem anwendbaren Recht entschieden, ohne zwingende Verbraucherrechte einzuschränken.",
           ],
         },
@@ -867,7 +855,7 @@ export const LEGAL_BUNDLES_PRIMARY: Record<"en" | "bg" | "de", LocaleLegalBundle
           id: "modifications",
           heading: "18. Änderungen der Bedingungen",
           paragraphs: [
-            "Aktualisierungen erfolgen über eine neue Versionskennung (`2.0-community` oder neuer), ohne frühere Einwilligungsdaten zu überschreiben. Stand dieser Fassung: 18. Dezember 2026 (`2026-12-18`).",
+            "Aktualisierungen erfolgen über eine neue Versionskennung (`2.0-community` oder neuer), ohne frühere Einwilligungsdaten zu überschreiben. Stand dieser Fassung: 20. Dezember 2026 (`2026-12-20`).",
           ],
         },
         {

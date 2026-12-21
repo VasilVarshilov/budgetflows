@@ -181,6 +181,7 @@ export const bg = {
     aboutDescription:
       "Това приложение е създадено с цел да помага за по-лесното управление на личните и семейните финанси, контрол на разходите и планиране на спестяванията.",
     aboutFeaturesBtn: "Основни функционалности на приложението",
+    copyrightAllRightsReserved: "Всички права запазени.",
     aboutFeaturesBackBtn: "Назад",
     featuresList: {
       subtitle: "Разгледайте основните инструменти за управление на личните и семейните финанси в Budget Force 365.",
@@ -291,8 +292,6 @@ export const bg = {
       body3:
         "Ако приложението ти е полезно и искаш да подкрепиш бъдещото му развитие, можеш да ме почерпиш чрез Revolut. ☕",
       appreciation: "Подкрепата е напълно доброволна.",
-      voluntaryNotice:
-        "Всички функционалности остават достъпни, независимо дали решиш да подкрепиш проекта.",
       revolutTitle: "Почерпете Васил от тук:",
       revolutHandle: "@vasilvarshilov",
       revolutBtn: "Подкрепи чрез Revolut",
@@ -3377,7 +3376,6 @@ export const bg = {
   legal: {
     privacyPolicy: "Политика за поверителност",
     termsOfService: "Условия за ползване",
-    operatorNoticeTitle: "Бележка относно правните данни на оператора",
     sectionsDirectoryLabel: "Бърза навигация по раздели",
     openStandaloneLink: "Отвори директен URL линк",
     welcomeNotice: "Продължавайки, вие потвърждавате",

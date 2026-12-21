@@ -54,7 +54,7 @@ const RESOURCES: Record<SupportedLanguage, Record<string, unknown>> = {
 
 check("Legal constants and 7-language bundles exist cleanly", () => {
   assert.equal(CURRENT_TERMS_VERSION, "2.0-community");
-  assert.equal(LEGAL_LAST_UPDATED_DATE, "2026-12-18");
+  assert.equal(LEGAL_LAST_UPDATED_DATE, "2026-12-20");
   for (const lang of LANGUAGES) {
     assert.ok(LEGAL_BUNDLES[lang], `Missing bundle for ${lang}`);
     const privacy = getLegalDocument(lang, "privacy");
