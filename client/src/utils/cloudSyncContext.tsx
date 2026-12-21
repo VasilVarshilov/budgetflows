@@ -21,6 +21,8 @@ import {
   formatFirebaseAuthError,
   toUserProfile,
   emailsMatch,
+  getUnifiedUidMapping,
+  isStorageUidMarkedDeleted,
   saveUnifiedUidMapping,
   resolveUnifiedStorageUid,
   StoredUserProfile,
@@ -1267,7 +1269,12 @@ export const CloudSyncProvider: React.FC<{
   useEffect(() => {
     const unsubscribe = initGoogleAuth(
       (currentFirebaseUser) => {
-        if (currentFirebaseUser?.email && currentFirebaseUser?.uid) {
+        if (
+          currentFirebaseUser?.email &&
+          currentFirebaseUser?.uid &&
+          !getUnifiedUidMapping(currentFirebaseUser.email) &&
+          !isStorageUidMarkedDeleted(currentFirebaseUser.uid)
+        ) {
           saveUnifiedUidMapping(currentFirebaseUser.email, currentFirebaseUser.uid);
         }
         setFirebaseUser(currentFirebaseUser);
@@ -1283,6 +1290,43 @@ export const CloudSyncProvider: React.FC<{
       clearPendingAutoSync();
       clearRefreshTimer();
       unsubscribe();
+    };
+  }, [clearPendingAutoSync, clearRefreshTimer]);
+
+  // Immediately cancel pending sync timers/operations and reset transient sync state on logout or account deletion.
+  // Never touches Google Drive backups stored in appDataFolder.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleSupabaseLoggedOut = (event: Event) => {
+      const reason = (event as CustomEvent<{ reason?: string }>)?.detail?.reason;
+      clearPendingAutoSync();
+      clearRefreshTimer();
+      isCloudSyncAvailableRef.current = false;
+      isSupabaseCloudActiveRef.current = false;
+      supabaseUserIdRef.current = null;
+      primaryEmailRef.current = null;
+      checkedRestoreOfferForUidRef.current = null;
+      verifiedDriveBindingKeyRef.current = null;
+      setCloudBackupInfo(null);
+      setPendingRestoreOffer(null);
+      setSyncConflict(null);
+      setDriveBindingError(null);
+      setLastSyncError(null);
+      setHasPendingSupabaseSync(false);
+      setSupabaseSyncStatus("idle");
+      setSupabaseSyncError(null);
+      setSyncStatus("idle");
+      if (reason === "account_deleted") {
+        clearStoredOAuthToken();
+        userStorage.setActiveUid(null);
+        setActiveUid("guest");
+        setUser(null);
+        void signOutGoogle();
+      }
+    };
+    window.addEventListener("budgetflows:supabase-logged-out", handleSupabaseLoggedOut);
+    return () => {
+      window.removeEventListener("budgetflows:supabase-logged-out", handleSupabaseLoggedOut);
     };
   }, [clearPendingAutoSync, clearRefreshTimer]);
 

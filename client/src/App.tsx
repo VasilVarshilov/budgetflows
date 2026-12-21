@@ -747,6 +747,25 @@ const AppContent: React.FC = () => {
     loadAccountWorkspaceData(activeUid);
   }, [activeUid, isSupabaseLoading, isAuthLoading, isSwitchingAccount, supabaseUser, loadAccountWorkspaceData]);
 
+  // Immediately clear active in-memory account state when logout or account deletion dispatches.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleLoggedOut = () => {
+      monthlyDataRef.current = {};
+      setMonthlyData({});
+      globalSavingsRef.current = [];
+      setGlobalSavings([]);
+      const emptyNotifs = createEmptyNotificationsState();
+      notificationsStoreRef.current = emptyNotifs;
+      setNotificationsStore(emptyNotifs);
+      setWorkspaceRevision((prev) => prev + 1);
+    };
+    window.addEventListener("budgetflows:supabase-logged-out", handleLoggedOut);
+    return () => {
+      window.removeEventListener("budgetflows:supabase-logged-out", handleLoggedOut);
+    };
+  }, []);
+
   // Automatically roll over Expenses & Income month selection if a new calendar month begins
   // while the app was left open/backgrounded, without disturbing manual selections within the active month.
   useEffect(() => {

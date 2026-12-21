@@ -22,6 +22,118 @@ import { t } from "@/i18n/helpers";
 
 const DRIVE_APPDATA_SCOPE = "https://www.googleapis.com/auth/drive.appdata";
 const UNIFIED_UID_MAP_KEY = "budgetflows_unified_email_uid_map";
+const UNIFIED_EMAIL_SUPABASE_BINDING_KEY = "budgetflows_unified_email_supabase_map";
+const DELETED_STORAGE_UIDS_KEY = "budgetflows_deleted_storage_uids";
+const MAX_DELETED_STORAGE_UIDS = 25;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuidString(value: string): boolean {
+  return UUID_PATTERN.test(value.trim());
+}
+
+function readJsonRecord(key: string): Record<string, string> {
+  if (typeof window === "undefined" || !window.localStorage) return {};
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function removeEmailKeyFromMap(key: string, normalizedEmail: string): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    const map = readJsonRecord(key);
+    if (!(normalizedEmail in map)) return;
+    delete map[normalizedEmail];
+    if (Object.keys(map).length === 0) {
+      window.localStorage.removeItem(key);
+    } else {
+      window.localStorage.setItem(key, JSON.stringify(map));
+    }
+  } catch {
+    // ignore storage limits or access errors
+  }
+}
+
+export function getDeletedStorageUids(): string[] {
+  if (typeof window === "undefined" || !window.localStorage) return [];
+  try {
+    const raw = window.localStorage.getItem(DELETED_STORAGE_UIDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((v): v is string => typeof v === "string" && v.trim().length > 0 && v !== "guest");
+  } catch {
+    return [];
+  }
+}
+
+export function isStorageUidMarkedDeleted(uid?: string | null): boolean {
+  if (!uid || uid === "guest") return false;
+  const trimmed = uid.trim();
+  if (!trimmed) return false;
+  return getDeletedStorageUids().includes(trimmed);
+}
+
+/**
+ * Records an opaque deleted storage UID (never emails or PII) so partial cleanup
+ * failures or stale multi-tab callbacks cannot silently resurrect deleted local data.
+ */
+export function markStorageUidDeleted(uid?: string | null): void {
+  if (!uid || uid === "guest" || typeof window === "undefined" || !window.localStorage) return;
+  const trimmed = uid.trim();
+  if (!trimmed) return;
+  try {
+    const existing = getDeletedStorageUids().filter((id) => id !== trimmed);
+    existing.push(trimmed);
+    const bounded = existing.slice(-MAX_DELETED_STORAGE_UIDS);
+    window.localStorage.setItem(DELETED_STORAGE_UIDS_KEY, JSON.stringify(bounded));
+  } catch {
+    // ignore storage limits or access errors
+  }
+}
+
+export function getEmailSupabaseBinding(email?: string | null): string | null {
+  if (!email || typeof window === "undefined" || !window.localStorage) return null;
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+  const map = readJsonRecord(UNIFIED_EMAIL_SUPABASE_BINDING_KEY);
+  const bound = map[normalized];
+  return typeof bound === "string" && bound.trim() && bound !== "guest" ? bound.trim() : null;
+}
+
+export function saveEmailSupabaseBinding(
+  email?: string | null,
+  supabaseUid?: string | null
+): void {
+  if (
+    !email ||
+    !supabaseUid ||
+    supabaseUid === "guest" ||
+    typeof window === "undefined" ||
+    !window.localStorage
+  ) {
+    return;
+  }
+  const normalized = email.trim().toLowerCase();
+  const trimmedUid = supabaseUid.trim();
+  if (!normalized || !trimmedUid || isStorageUidMarkedDeleted(trimmedUid)) return;
+  try {
+    const map = readJsonRecord(UNIFIED_EMAIL_SUPABASE_BINDING_KEY);
+    if (map[normalized] !== trimmedUid) {
+      map[normalized] = trimmedUid;
+      window.localStorage.setItem(UNIFIED_EMAIL_SUPABASE_BINDING_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // ignore storage limits
+  }
+}
 
 export function emailsMatch(
   emailA?: string | null,
@@ -35,15 +147,9 @@ export function getUnifiedUidMapping(email?: string | null): string | null {
   if (!email || typeof window === "undefined" || !window.localStorage) return null;
   const normalized = email.trim().toLowerCase();
   if (!normalized) return null;
-  try {
-    const raw = window.localStorage.getItem(UNIFIED_UID_MAP_KEY);
-    if (!raw) return null;
-    const map = JSON.parse(raw) as Record<string, string>;
-    const mapped = map?.[normalized];
-    return typeof mapped === "string" && mapped.trim() ? mapped.trim() : null;
-  } catch {
-    return null;
-  }
+  const map = readJsonRecord(UNIFIED_UID_MAP_KEY);
+  const mapped = map[normalized];
+  return typeof mapped === "string" && mapped.trim() ? mapped.trim() : null;
 }
 
 export function saveUnifiedUidMapping(
@@ -54,12 +160,12 @@ export function saveUnifiedUidMapping(
     return;
   }
   const normalized = email.trim().toLowerCase();
-  if (!normalized) return;
+  const trimmedUid = uid.trim();
+  if (!normalized || !trimmedUid || isStorageUidMarkedDeleted(trimmedUid)) return;
   try {
-    const raw = window.localStorage.getItem(UNIFIED_UID_MAP_KEY);
-    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
-    if (map[normalized] !== uid) {
-      map[normalized] = uid;
+    const map = readJsonRecord(UNIFIED_UID_MAP_KEY);
+    if (map[normalized] !== trimmedUid) {
+      map[normalized] = trimmedUid;
       window.localStorage.setItem(UNIFIED_UID_MAP_KEY, JSON.stringify(map));
     }
   } catch {
@@ -68,25 +174,91 @@ export function saveUnifiedUidMapping(
 }
 
 /**
+ * Removes ONLY the specified email's identity mapping entries while preserving
+ * all other users' mappings on this device.
+ */
+export function removeUnifiedUidMapping(email?: string | null): void {
+  if (!email || typeof window === "undefined" || !window.localStorage) return;
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return;
+  removeEmailKeyFromMap(UNIFIED_UID_MAP_KEY, normalized);
+  removeEmailKeyFromMap(UNIFIED_EMAIL_SUPABASE_BINDING_KEY, normalized);
+}
+
+/**
  * Resolves a stable, backward-compatible storage UID for a unified Google identity.
- * Preserves any existing Firebase UID namespace (`budgetflows_user_<firebaseUid>_*`)
- * when an email has prior Firebase Drive history on this device.
+ * Preserves legitimate existing Firebase UID namespaces (`budgetflows_user_<firebaseUid>_*`)
+ * when an email has prior Firebase Drive history on this device, while preventing a
+ * deleted or newly created Supabase account from inheriting a previous account's local storage.
  */
 export function resolveUnifiedStorageUid(params: {
   email?: string | null;
   firebaseUid?: string | null;
   supabaseUid?: string | null;
 }): string {
+  const validSupabaseUid =
+    params.supabaseUid &&
+    params.supabaseUid !== "guest" &&
+    !isStorageUidMarkedDeleted(params.supabaseUid)
+      ? params.supabaseUid.trim()
+      : null;
+  const validFirebaseUid =
+    params.firebaseUid &&
+    params.firebaseUid !== "guest" &&
+    !isStorageUidMarkedDeleted(params.firebaseUid)
+      ? params.firebaseUid.trim()
+      : null;
+
   const mapped = getUnifiedUidMapping(params.email);
-  if (mapped) return mapped;
-  if (params.firebaseUid && params.firebaseUid !== "guest") {
-    saveUnifiedUidMapping(params.email, params.firebaseUid);
-    return params.firebaseUid;
+  const boundSupabaseUid = getEmailSupabaseBinding(params.email);
+
+  if (mapped) {
+    const mappedIsDeleted = isStorageUidMarkedDeleted(mapped);
+    const supabaseAccountChanged = Boolean(
+      validSupabaseUid &&
+        boundSupabaseUid &&
+        boundSupabaseUid !== validSupabaseUid
+    );
+    const mappedIsDifferentSupabaseUuid = Boolean(
+      validSupabaseUid &&
+        isUuidString(mapped) &&
+        mapped !== validSupabaseUid
+    );
+
+    if (!mappedIsDeleted && !supabaseAccountChanged && !mappedIsDifferentSupabaseUuid) {
+      if (validSupabaseUid) {
+        saveEmailSupabaseBinding(params.email, validSupabaseUid);
+      }
+      return mapped;
+    }
+
+    // Stale or deleted identity mapping detected: isolate the new account in its own namespace.
+    if (validSupabaseUid) {
+      saveUnifiedUidMapping(params.email, validSupabaseUid);
+      saveEmailSupabaseBinding(params.email, validSupabaseUid);
+      return validSupabaseUid;
+    }
+    if (validFirebaseUid) {
+      saveUnifiedUidMapping(params.email, validFirebaseUid);
+      return validFirebaseUid;
+    }
+    return "guest";
   }
-  if (params.supabaseUid && params.supabaseUid !== "guest") {
-    saveUnifiedUidMapping(params.email, params.supabaseUid);
-    return params.supabaseUid;
+
+  if (validFirebaseUid) {
+    saveUnifiedUidMapping(params.email, validFirebaseUid);
+    if (validSupabaseUid) {
+      saveEmailSupabaseBinding(params.email, validSupabaseUid);
+    }
+    return validFirebaseUid;
   }
+
+  if (validSupabaseUid) {
+    saveUnifiedUidMapping(params.email, validSupabaseUid);
+    saveEmailSupabaseBinding(params.email, validSupabaseUid);
+    return validSupabaseUid;
+  }
+
   return "guest";
 }
 

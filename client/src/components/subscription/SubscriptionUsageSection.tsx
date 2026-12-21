@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CalendarClock,
@@ -69,10 +69,33 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
 }) => {
   const { t, language, setLanguage, options } = useI18n();
   const [activeSection, setActiveSection] = useState<SettingsSubTab>(initialSection);
+  const tablistRef = useRef<HTMLDivElement | null>(null);
+  const tabButtonRefs = useRef<Record<SettingsSubTab, HTMLButtonElement | null>>({
+    subscription: null,
+    account: null,
+    legal: null,
+  });
 
   useEffect(() => {
     setActiveSection(initialSection);
   }, [initialSection]);
+
+  useEffect(() => {
+    const container = tablistRef.current;
+    const activeBtn = tabButtonRefs.current[activeSection];
+    if (!container || !activeBtn || container.scrollWidth <= container.clientWidth) {
+      return;
+    }
+    const btnLeft = activeBtn.offsetLeft;
+    const btnRight = btnLeft + activeBtn.offsetWidth;
+    const viewLeft = container.scrollLeft;
+    const viewRight = viewLeft + container.clientWidth;
+    if (btnLeft < viewLeft) {
+      container.scrollLeft = Math.max(0, btnLeft - 4);
+    } else if (btnRight > viewRight) {
+      container.scrollLeft = btnRight - container.clientWidth + 4;
+    }
+  }, [activeSection]);
 
   const handleSwitchSection = (next: SettingsSubTab) => {
     setActiveSection(next);
@@ -648,16 +671,20 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
 
         {/* Settings Sub-Navigation Tabs */}
         <div
+          ref={tablistRef}
           role="tablist"
           aria-label={t("subscription.screenTitle")}
-          className="mt-4 grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80"
+          className="mt-4 flex items-stretch gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 overflow-x-auto overscroll-x-contain max-w-full sm:grid sm:grid-cols-3"
         >
           <button
+            ref={(el) => {
+              tabButtonRefs.current.subscription = el;
+            }}
             type="button"
             role="tab"
             aria-selected={activeSection === "subscription"}
             onClick={() => handleSwitchSection("subscription")}
-            className={`min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`flex-1 min-w-[108px] sm:min-w-0 min-h-[44px] sm:min-h-[40px] px-2 sm:px-2.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold leading-tight inline-flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center transition-all cursor-pointer ${
               activeSection === "subscription"
                 ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-300 shadow-2xs"
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
@@ -668,37 +695,43 @@ export const SubscriptionUsageSection: React.FC<SubscriptionUsageSectionProps> =
             ) : (
               <Crown className="w-3.5 h-3.5 shrink-0" />
             )}
-            <span className="truncate">{t("subscription.tabSubscription")}</span>
+            <span className="whitespace-normal break-words">{t("subscription.tabSubscription")}</span>
           </button>
 
           <button
+            ref={(el) => {
+              tabButtonRefs.current.account = el;
+            }}
             type="button"
             role="tab"
             aria-selected={activeSection === "account"}
             onClick={() => handleSwitchSection("account")}
-            className={`min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`flex-1 min-w-[108px] sm:min-w-0 min-h-[44px] sm:min-h-[40px] px-2 sm:px-2.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold leading-tight inline-flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center transition-all cursor-pointer ${
               activeSection === "account"
                 ? "bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-300 shadow-2xs"
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
             }`}
           >
             <UserCog className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{t("subscription.tabAccount")}</span>
+            <span className="whitespace-normal break-words">{t("subscription.tabAccount")}</span>
           </button>
 
           <button
+            ref={(el) => {
+              tabButtonRefs.current.legal = el;
+            }}
             type="button"
             role="tab"
             aria-selected={activeSection === "legal"}
             onClick={() => handleSwitchSection("legal")}
-            className={`min-h-[40px] px-2.5 py-2 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`flex-1 min-w-[108px] sm:min-w-0 min-h-[44px] sm:min-h-[40px] px-2 sm:px-2.5 py-2 rounded-xl text-[11px] sm:text-xs font-bold leading-tight inline-flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-center transition-all cursor-pointer ${
               activeSection === "legal"
                 ? "bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-300 shadow-2xs"
                 : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
             }`}
           >
             <Shield className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">{t("subscription.tabLegal")}</span>
+            <span className="whitespace-normal break-words">{t("subscription.tabLegal")}</span>
           </button>
         </div>
       </div>

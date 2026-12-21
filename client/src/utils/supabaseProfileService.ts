@@ -214,16 +214,26 @@ export function resolveDisplayNameFromUser(user: User, preferredDisplayName?: st
   return candidate;
 }
 
-function resolveEnsureProfileEndpoint(): string {
+function resolveEnsureProfileEndpoints(): string[] {
+  const endpoints: string[] = ["/api/auth/ensure-profile"];
   try {
     const rawBase = String((import.meta as any)?.env?.VITE_API_BASE_URL || "").trim();
     if (rawBase) {
-      return `${rawBase.replace(/\/+$/, "")}/api/auth/ensure-profile`;
+      const normalized = rawBase.replace(/\/+$/, "");
+      // Cloudflare Worker only hosts /api/ocr/* endpoints, not /api/auth/ensure-profile.
+      const isWorkerOcrEndpoint = /\.workers\.dev(?:\/|$)/i.test(normalized);
+      const isSameOrigin =
+        typeof window !== "undefined" &&
+        window.location?.origin &&
+        normalized === window.location.origin;
+      if (!isWorkerOcrEndpoint && !isSameOrigin) {
+        endpoints.push(`${normalized}/api/auth/ensure-profile`);
+      }
     }
   } catch {
     // ignore in non-Vite test environments
   }
-  return "/api/auth/ensure-profile";
+  return endpoints;
 }
 
 export function normalizeAccountDeletionStatus(raw: unknown): AccountDeletionStatus {
@@ -260,57 +270,87 @@ export async function loadCurrentUserDeletionStatus(
 async function recoverProfileViaServer(
   accessToken: string | null | undefined,
   displayName: string
-): Promise<{ profile: SupabaseProfileRow | null; deletionLocked?: boolean }> {
-  if (!accessToken || typeof fetch === "undefined") return { profile: null };
-  try {
-    const res = await fetch(resolveEnsureProfileEndpoint(), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        displayName,
-      }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (res.status === 409 || json?.code === "ACCOUNT_DELETION_IN_PROGRESS") {
-      return { profile: null, deletionLocked: true };
-    }
-    if (!res.ok) return { profile: null };
-    if (json?.ok && json?.profile?.id) {
-      return { profile: json.profile as SupabaseProfileRow };
-    }
-  } catch {
-    // Offline or backend unavailable
+): Promise<{ profile: SupabaseProfileRow | null; deletionLocked?: boolean; error?: string | null }> {
+  if (!accessToken || typeof fetch === "undefined") {
+    return { profile: null, error: null };
   }
-  return { profile: null };
+  const endpoints = resolveEnsureProfileEndpoints();
+  let lastError: string | null = null;
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          displayName,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 409 || json?.code === "ACCOUNT_DELETION_IN_PROGRESS") {
+        return { profile: null, deletionLocked: true, error: null };
+      }
+      if (!res.ok) {
+        const msg =
+          typeof json?.message === "string" && json.message.trim()
+            ? json.message.trim()
+            : `HTTP ${res.status}`;
+        lastError = `Server recovery (${endpoint}): ${msg}`;
+        // Static hosting (e.g., GitHub Pages) returns 404/405 for POST /api/auth/ensure-profile
+        if (res.status !== 404 && res.status !== 405) {
+          console.warn("[SupabaseProfile] Server profile recovery failed:", endpoint, res.status, msg);
+        }
+        continue;
+      }
+      if (json?.ok && json?.profile?.id) {
+        return { profile: json.profile as SupabaseProfileRow, error: null };
+      }
+      lastError = `Server recovery (${endpoint}): unexpected empty response`;
+    } catch (err: any) {
+      lastError = err?.message
+        ? `Server recovery (${endpoint}): ${err.message}`
+        : `Server recovery (${endpoint}): network error`;
+    }
+  }
+  return { profile: null, error: lastError };
 }
 
 async function recoverProfileViaRpc(
   client: SupabaseClient,
   displayName: string
-): Promise<{ profile: SupabaseProfileRow | null; deletionLocked?: boolean }> {
+): Promise<{ profile: SupabaseProfileRow | null; deletionLocked?: boolean; error?: string | null }> {
   try {
-    if (typeof (client as any).rpc !== "function") return { profile: null };
+    if (typeof (client as any).rpc !== "function") return { profile: null, error: null };
     const { data, error } = await client.rpc("ensure_current_user_profile", {
       preferred_display_name: displayName,
     });
     if (error) {
       if (/ACCOUNT_DELETION_IN_PROGRESS/i.test(error.message || "")) {
-        return { profile: null, deletionLocked: true };
+        return { profile: null, deletionLocked: true, error: null };
       }
-      return { profile: null };
+      console.warn(
+        "[SupabaseProfile] RPC ensure_current_user_profile failed:",
+        error.code ? `[${error.code}] ${error.message}` : error.message
+      );
+      return {
+        profile: null,
+        error: error.message || "RPC ensure_current_user_profile failed",
+      };
     }
     const row = Array.isArray(data) ? data[0] : data;
     if (row && typeof row === "object" && row.id) {
-      return { profile: row as SupabaseProfileRow };
+      return { profile: row as SupabaseProfileRow, error: null };
     }
-  } catch {
-    // RPC not deployed yet
+    return { profile: null, error: null };
+  } catch (err: any) {
+    const msg = err?.message || "RPC ensure_current_user_profile unavailable";
+    console.warn("[SupabaseProfile] RPC ensure_current_user_profile threw:", msg);
+    return { profile: null, error: msg };
   }
-  return { profile: null };
 }
 
 export async function ensureProfileAndTrialOutcome(
@@ -378,6 +418,7 @@ export async function ensureProfileAndTrialOutcome(
       created_at: createdAt,
     };
 
+    let insertErrorMessage: string | null = null;
     if (!fetchErrorMessage) {
       let { data: inserted, error: insertError } = await client
         .from("profiles")
@@ -394,10 +435,15 @@ export async function ensureProfileAndTrialOutcome(
         };
       }
 
-      // Forward/backward compatibility if SQL migration 009 hasn't added trial_used yet
-      if (insertError && /trial_used/i.test(insertError.message || "")) {
+      // Forward/backward compatibility if SQL migrations 006/009 haven't added role or trial_used yet
+      if (insertError && /role|trial_used/i.test(insertError.message || "")) {
         const legacyPayload: Record<string, unknown> = { ...newProfilePayload };
-        delete legacyPayload.trial_used;
+        if (/role/i.test(insertError.message || "")) {
+          delete legacyPayload.role;
+        }
+        if (/trial_used/i.test(insertError.message || "")) {
+          delete legacyPayload.trial_used;
+        }
         const retryRes = await client
           .from("profiles")
           .insert(legacyPayload)
@@ -411,20 +457,26 @@ export async function ensureProfileAndTrialOutcome(
         existing = inserted as SupabaseProfileRow;
       } else if (insertError?.code === "23505") {
         // Trigger or concurrent auth callback created the row at the same time -> fetch it
-        const { data: refetch } = await client
+        const { data: refetch, error: refetchErr } = await client
           .from("profiles")
           .select("*")
           .eq("id", user.id)
           .maybeSingle();
         if (refetch) {
           existing = refetch as SupabaseProfileRow;
+        } else if (refetchErr) {
+          insertErrorMessage = refetchErr.message;
         }
       } else if (insertError) {
-        console.warn("[SupabaseProfile] Direct profile insert failed, running recovery:", insertError.message);
+        insertErrorMessage = insertError.code
+          ? `[${insertError.code}] ${insertError.message}`
+          : insertError.message;
+        console.warn("[SupabaseProfile] Direct profile insert failed, running recovery:", insertErrorMessage);
       }
     }
 
     // Recovery Path B: PostgreSQL SECURITY DEFINER RPC
+    let rpcErrorMessage: string | null = null;
     if (!existing) {
       const rpcRes = await recoverProfileViaRpc(client, displayName);
       if (rpcRes.deletionLocked) {
@@ -436,9 +488,11 @@ export async function ensureProfileAndTrialOutcome(
         };
       }
       existing = rpcRes.profile;
+      rpcErrorMessage = rpcRes.error ?? null;
     }
 
     // Recovery Path C: Server-authoritative recovery via /api/auth/ensure-profile (uses SUPABASE_SECRET_KEY)
+    let serverErrorMessage: string | null = null;
     if (!existing) {
       const token = await resolveAccessToken();
       const srvRes = await recoverProfileViaServer(token, displayName);
@@ -451,12 +505,20 @@ export async function ensureProfileAndTrialOutcome(
         };
       }
       existing = srvRes.profile;
+      serverErrorMessage = srvRes.error ?? null;
     }
 
     if (!existing) {
+      const diagnosticParts = [
+        fetchErrorMessage,
+        insertErrorMessage ? `insert: ${insertErrorMessage}` : null,
+        rpcErrorMessage ? `rpc: ${rpcErrorMessage}` : null,
+        serverErrorMessage ? `server: ${serverErrorMessage}` : null,
+      ].filter(Boolean);
       const errorMsg =
-        fetchErrorMessage ||
-        "Unable to load or recover profile from public.profiles. Check database connectivity and try again.";
+        diagnosticParts.length > 0
+          ? `Unable to load or recover profile from public.profiles (${diagnosticParts.join(" | ")}).`
+          : "Unable to load or recover profile from public.profiles. Check database connectivity and try again.";
       console.error(
         "[SupabaseProfile] Unable to load/persist profile to public.profiles (never synthesizing BASIC plan):",
         errorMsg

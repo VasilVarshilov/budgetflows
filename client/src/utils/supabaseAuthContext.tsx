@@ -59,6 +59,12 @@ import {
   clearUserStorage,
   purgeLegacySharedKeys,
 } from "./userStorage";
+import {
+  clearStoredOAuthToken,
+  getUnifiedUidMapping,
+  markStorageUidDeleted,
+  removeUnifiedUidMapping,
+} from "./googleAuth";
 import { CURRENT_TERMS_VERSION } from "@/components/legal/legalTypes";
 
 export const FEATURE_USAGE_EVENT = "budgetflows:feature-usage";
@@ -1476,6 +1482,17 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       }
 
+      const deletedUid = activeUser.id;
+      const deletedEmail = activeUser.email?.trim().toLowerCase() || null;
+      const mappedEffectiveUid = getUnifiedUidMapping(deletedEmail);
+      const uidsToClean = Array.from(
+        new Set(
+          [deletedUid, mappedEffectiveUid].filter(
+            (id): id is string => Boolean(id && id !== "guest")
+          )
+        )
+      );
+
       const result = await invokeDeleteAccountEdgeFunction({
         supabaseUrl: config.url,
         publishableKey: config.publishableKey,
@@ -1501,11 +1518,48 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         };
       }
 
-      const deletedUid = activeUser.id;
-      clearUserStorage(deletedUid);
-      clearSupabaseCacheMetadata(deletedUid);
-      purgeLegacySharedKeys();
-      clearAuthenticatedEntitlementSession();
+      // Server deletion confirmed: perform fault-tolerant scoped local cleanup without logging PII.
+      for (const uid of uidsToClean) {
+        try {
+          clearUserStorage(uid);
+        } catch {
+          console.warn("[AccountDeletion] Partial local storage cleanup failure.");
+        }
+        try {
+          clearSupabaseCacheMetadata(uid);
+        } catch {
+          console.warn("[AccountDeletion] Partial sync metadata cleanup failure.");
+        }
+        try {
+          markStorageUidDeleted(uid);
+        } catch {
+          // ignore storage exceptions
+        }
+      }
+
+      try {
+        removeUnifiedUidMapping(deletedEmail);
+      } catch {
+        console.warn("[AccountDeletion] Identity mapping cleanup failure.");
+      }
+
+      try {
+        clearStoredOAuthToken();
+      } catch {
+        // ignore in-memory token cleanup exceptions
+      }
+
+      try {
+        purgeLegacySharedKeys();
+      } catch {
+        // ignore storage exceptions
+      }
+
+      try {
+        clearAuthenticatedEntitlementSession();
+      } catch {
+        // ignore storage exceptions
+      }
 
       if (typeof window !== "undefined") {
         try {
@@ -1535,7 +1589,11 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       setIsAuthModalOpen(false);
       setIsPasswordRecoveryOpen(false);
       if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("budgetflows:supabase-logged-out"));
+        window.dispatchEvent(
+          new CustomEvent("budgetflows:supabase-logged-out", {
+            detail: { reason: "account_deleted" },
+          })
+        );
       }
 
       return { success: true, code: result.code || "ACCOUNT_DELETED" };
