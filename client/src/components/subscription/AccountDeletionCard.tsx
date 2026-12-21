@@ -260,13 +260,36 @@ export const AccountDeletionCard: React.FC<AccountDeletionCardProps> = ({
         } else if (res.code === "INVALID_PASSWORD" || res.code === "PASSWORD_REQUIRED") {
           setErrorMessage(t("accountDeletion.invalidPasswordError"));
         } else if (
+          res.code === "SESSION_EXPIRED" ||
+          res.code === "INVALID_SESSION" ||
+          res.code === "AUTH_REQUIRED" ||
+          res.code === "CONFIG_OR_SESSION_MISSING"
+        ) {
+          setErrorMessage(t("accountDeletion.sessionExpiredError"));
+        } else if (res.code === "DELETION_OUTCOME_UNCERTAIN") {
+          setErrorMessage(t("accountDeletion.uncertainOutcomeError"));
+        } else if (
+          res.code === "NETWORK_ERROR" ||
+          res.code === "OFFLINE_NETWORK_ERROR" ||
+          res.code === "CORS_ORIGIN_FORBIDDEN"
+        ) {
+          setErrorMessage(t("accountDeletion.networkError"));
+        } else if (
           res.code === "STORAGE_DELETION_FAILED" ||
           res.code === "DATA_DELETION_FAILED" ||
           res.code === "AUTH_DELETION_FAILED"
         ) {
           setErrorMessage(t("accountDeletion.storageDeleteFailedError"));
+        } else if (
+          res.code === "SERVER_ERROR" ||
+          res.code === "SERVER_NOT_CONFIGURED" ||
+          res.code === "DELETION_INIT_FAILED" ||
+          res.code === "REAUTH_CHECK_FAILED" ||
+          (typeof res.code === "string" && /^HTTP_5\d\d$/.test(res.code))
+        ) {
+          setErrorMessage(t("accountDeletion.serverError"));
         } else {
-          setErrorMessage(res.error || t("accountDeletion.genericDeleteError"));
+          setErrorMessage(t("accountDeletion.genericDeleteError"));
         }
       }
     } finally {

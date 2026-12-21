@@ -3566,5 +3566,9 @@ export const pt: TranslationShape<TranslationSchema> = {
     reauthOptionPassword: "Palavra-passe",
     rateLimitedError: "Demasiadas tentativas de palavra-passe incorretas. Aguarde {minutes} minuto(s) antes de tentar novamente.",
     storageDeleteFailedError: "Não foi possível remover todos os ficheiros ou registos da conta. A conta permanece bloqueada — tente novamente abaixo para concluir a eliminação.",
+    sessionExpiredError: "A sua sessão expirou. Inicie sessão novamente.",
+    networkError: "Não foi possível ligar ao servidor. Tente novamente.",
+    serverError: "Ocorreu um problema ao eliminar a conta. Tente novamente.",
+    uncertainOutcomeError: "A ligação foi interrompida antes de o servidor confirmar o pedido. Inicie sessão novamente para verificar o estado da sua conta antes de tentar de novo.",
   },
 };

@@ -3568,5 +3568,9 @@ export const de: TranslationShape<TranslationSchema> = {
     reauthOptionPassword: "Passwort",
     rateLimitedError: "Zu viele falsche Passwortversuche. Bitte warten Sie {minutes} Minute(n), bevor Sie es erneut versuchen.",
     storageDeleteFailedError: "Es konnten nicht alle Dateien oder Kontodaten entfernt werden. Ihr Konto bleibt gesperrt — versuchen Sie es erneut, um die Löschung abzuschließen.",
+    sessionExpiredError: "Ihre Sitzung ist abgelaufen. Bitte melden Sie sich erneut an.",
+    networkError: "Verbindung zum Server fehlgeschlagen. Bitte versuchen Sie es erneut.",
+    serverError: "Beim Löschen des Kontos ist ein Problem aufgetreten. Bitte versuchen Sie es erneut.",
+    uncertainOutcomeError: "Die Verbindung wurde unterbrochen, bevor der Server die Anfrage bestätigen konnte. Bitte melden Sie sich erneut an, um Ihren Kontostatus zu prüfen, bevor Sie es wiederholen.",
   },
 };

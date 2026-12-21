@@ -74,6 +74,149 @@ export const POST_REAUTH_TAB_KEY = "budgetflows_post_reauth_tab";
 
 export type SupabaseAuthMethod = "google" | "email" | "guest";
 
+export function decodeJwtPayloadForExpiryCheck(
+  token: string | null | undefined
+): { sub?: string; exp?: number } | null {
+  if (!token || typeof token !== "string") return null;
+  const parts = token.trim().split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const decoded =
+      typeof atob === "function"
+        ? atob(padded)
+        : Buffer.from(padded, "base64").toString("utf8");
+    const parsed = JSON.parse(decoded);
+    if (!parsed || typeof parsed !== "object") return null;
+    return {
+      sub: typeof parsed.sub === "string" ? parsed.sub : undefined,
+      exp: typeof parsed.exp === "number" ? parsed.exp : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function isLikelyNetworkErrorMessage(msg: string): boolean {
+  return /failed to fetch|network|offline|timeout|timed out|load failed|fetch failed|econn|enotfound/i.test(
+    msg
+  );
+}
+
+function isSessionFreshAndOwnedByUser(
+  session: Pick<Session, "access_token" | "expires_at" | "user"> | null | undefined,
+  expectedUserId: string,
+  nowSec: number,
+  minRemainingSec = 60
+): boolean {
+  if (!session?.access_token) return false;
+  if (session.user?.id && session.user.id !== expectedUserId) return false;
+  const claims = decodeJwtPayloadForExpiryCheck(session.access_token);
+  if (!claims) return false;
+  if (claims.sub && claims.sub !== expectedUserId) return false;
+  const expSec =
+    typeof session.expires_at === "number"
+      ? session.expires_at
+      : typeof claims.exp === "number"
+      ? claims.exp
+      : null;
+  if (expSec === null || !Number.isFinite(expSec)) return false;
+  return expSec - nowSec > minRemainingSec;
+}
+
+export async function resolveValidDeleteAccountAccessToken(
+  activeClient: Pick<SupabaseClient, "auth">,
+  expectedUserId: string,
+  nowSecOverride?: number
+): Promise<
+  | { ok: true; accessToken: string; session: Session; refreshed: boolean }
+  | { ok: false; code: "SESSION_EXPIRED" | "NETWORK_ERROR"; error: string }
+> {
+  const nowSec =
+    typeof nowSecOverride === "number"
+      ? nowSecOverride
+      : Math.floor(Date.now() / 1000);
+
+  let currentSession: Session | null = null;
+  try {
+    const { data, error } = await activeClient.auth.getSession();
+    if (error && isLikelyNetworkErrorMessage(error.message || "")) {
+      return {
+        ok: false,
+        code: "NETWORK_ERROR",
+        error: "Unable to verify session due to a network error.",
+      };
+    }
+    currentSession = data?.session ?? null;
+  } catch (err: any) {
+    if (isLikelyNetworkErrorMessage(String(err?.message || ""))) {
+      return {
+        ok: false,
+        code: "NETWORK_ERROR",
+        error: "Unable to verify session due to a network error.",
+      };
+    }
+    return {
+      ok: false,
+      code: "SESSION_EXPIRED",
+      error: "Invalid or expired user session.",
+    };
+  }
+
+  if (isSessionFreshAndOwnedByUser(currentSession, expectedUserId, nowSec)) {
+    return {
+      ok: true,
+      accessToken: currentSession!.access_token,
+      session: currentSession!,
+      refreshed: false,
+    };
+  }
+
+  // Attempt one safe refresh using Supabase's built-in session refresh mechanism.
+  try {
+    const { data: refreshData, error: refreshError } =
+      await activeClient.auth.refreshSession();
+    if (refreshError) {
+      if (isLikelyNetworkErrorMessage(refreshError.message || "")) {
+        return {
+          ok: false,
+          code: "NETWORK_ERROR",
+          error: "Unable to refresh session due to a network error.",
+        };
+      }
+      return {
+        ok: false,
+        code: "SESSION_EXPIRED",
+        error: "Invalid or expired user session.",
+      };
+    }
+    const refreshedSession = refreshData?.session ?? null;
+    if (isSessionFreshAndOwnedByUser(refreshedSession, expectedUserId, nowSec)) {
+      return {
+        ok: true,
+        accessToken: refreshedSession!.access_token,
+        session: refreshedSession!,
+        refreshed: true,
+      };
+    }
+  } catch (err: any) {
+    if (isLikelyNetworkErrorMessage(String(err?.message || ""))) {
+      return {
+        ok: false,
+        code: "NETWORK_ERROR",
+        error: "Unable to refresh session due to a network error.",
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    code: "SESSION_EXPIRED",
+    error: "Invalid or expired user session.",
+  };
+}
+
 export function resolveUserIdentityCapabilities(
   user: Pick<User, "app_metadata" | "identities" | "email"> | null | undefined
 ): { hasGoogleIdentity: boolean; hasEmailIdentity: boolean } {
@@ -285,6 +428,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const clientRef = useRef<SupabaseClient | null>(null);
   const sessionRef = useRef<Session | null>(null);
   const userRef = useRef<User | null>(null);
+  const isDeletingAccountRef = useRef(false);
   const usageStatsRef = useRef<SupabaseUsageStatsRow | null>(null);
   const communityOcrUsageRef = useRef<{
     uid: string;
@@ -570,6 +714,12 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           setIsPasswordRecoveryOpen(true);
         }
 
+        // Prevent server-side global signOut (Step 3 of delete-account) or background auth events
+        // from prematurely wiping session/state while account deletion is awaiting confirmation.
+        if (isDeletingAccountRef.current) {
+          return;
+        }
+
         const nextUser = nextSession?.user ?? null;
         const prevUid = userRef.current?.id ?? null;
         const nextUid = nextUser?.id ?? null;
@@ -650,6 +800,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
     if (typeof window === "undefined") return;
 
     const syncFromPopupOrStorage = async () => {
+      if (isDeletingAccountRef.current) return;
       const activeClient = clientRef.current;
       if (!activeClient) return;
       const {
@@ -1460,26 +1611,60 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       code?: string;
       error?: string;
       retryAfterSeconds?: number;
+      uncertainOutcome?: boolean;
     }> => {
+      if (isDeletingAccountRef.current) {
+        return {
+          success: false,
+          code: "DELETION_IN_PROGRESS",
+          error: "Account deletion is already in progress.",
+        };
+      }
+
       const activeClient = clientRef.current || (await getSupabaseClientAsync());
       const activeUser = userRef.current;
       if (!activeClient || !activeUser) {
-        return { success: false, code: "AUTH_REQUIRED", error: "Authentication required." };
+        return {
+          success: false,
+          code: "SESSION_EXPIRED",
+          error: "Invalid or expired user session.",
+        };
+      }
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        return {
+          success: false,
+          code: "OFFLINE_NETWORK_ERROR",
+          error: "Device is offline.",
+        };
       }
 
       const config = await loadSupabaseConfigAsync();
-      let accessToken = sessionRef.current?.access_token || "";
-      if (!accessToken) {
-        const { data } = await activeClient.auth.getSession();
-        accessToken = data?.session?.access_token || "";
-      }
-
-      if (!config?.url || !config?.publishableKey || !accessToken) {
+      if (!config?.url || !config?.publishableKey) {
         return {
           success: false,
-          code: "CONFIG_OR_SESSION_MISSING",
-          error: "Supabase configuration or active session is missing.",
+          code: "SERVER_NOT_CONFIGURED",
+          error: "Supabase configuration is missing.",
         };
+      }
+
+      // Validate current session, check expiration & ownership, and refresh once if needed.
+      // Never invoke delete-account or clear local data if authentication cannot be verified.
+      const tokenCheck = await resolveValidDeleteAccountAccessToken(
+        activeClient,
+        activeUser.id
+      );
+      if (!tokenCheck.ok) {
+        return {
+          success: false,
+          code: tokenCheck.code,
+          error: tokenCheck.error,
+        };
+      }
+
+      if (tokenCheck.refreshed) {
+        sessionRef.current = tokenCheck.session;
+        setSession(tokenCheck.session);
       }
 
       const deletedUid = activeUser.id;
@@ -1493,110 +1678,166 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
         )
       );
 
-      const result = await invokeDeleteAccountEdgeFunction({
-        supabaseUrl: config.url,
-        publishableKey: config.publishableKey,
-        accessToken,
-        confirmationText: params.confirmationText,
-        acknowledgedIrreversible: params.acknowledgedIrreversible,
-        currentPassword: params.currentPassword,
-        reauthMethod: params.reauthMethod,
-      });
+      isDeletingAccountRef.current = true;
+      let result: Awaited<ReturnType<typeof invokeDeleteAccountEdgeFunction>>;
+      try {
+        result = await invokeDeleteAccountEdgeFunction({
+          supabaseUrl: config.url,
+          publishableKey: config.publishableKey,
+          accessToken: tokenCheck.accessToken,
+          confirmationText: params.confirmationText,
+          acknowledgedIrreversible: params.acknowledgedIrreversible,
+          currentPassword: params.currentPassword,
+          reauthMethod: params.reauthMethod,
+        });
+      } finally {
+        // Keep guard active only if confirmed success is immediately finalizing local cleanup below.
+        // We clear it before returning on all failure paths.
+      }
 
       if (!result.ok) {
-        const latestStatus = await loadCurrentUserDeletionStatus(activeClient);
-        if (userRef.current?.id === activeUser.id && latestStatus !== "ACTIVE") {
-          setDeletionStatus(latestStatus);
-          setProfile(null);
+        try {
+          if (result.uncertainOutcome) {
+            // Lost response or gateway timeout: never blindly retry or delete local data.
+            // Safely check read-only authentication state to distinguish active vs uncertain outcome.
+            let verifiedActive = false;
+            try {
+              const { data: userData, error: userErr } = await activeClient.auth.getUser();
+              if (!userErr && userData?.user?.id === activeUser.id) {
+                const latestStatus = await loadCurrentUserDeletionStatus(activeClient);
+                if (latestStatus !== "ACTIVE") {
+                  setDeletionStatus(latestStatus);
+                  setProfile(null);
+                  clearAuthenticatedEntitlementSession();
+                } else {
+                  verifiedActive = true;
+                }
+              }
+            } catch {
+              verifiedActive = false;
+            }
+
+            if (verifiedActive) {
+              return {
+                success: false,
+                code: "NETWORK_ERROR",
+                error: result.error,
+                uncertainOutcome: false,
+              };
+            }
+
+            return {
+              success: false,
+              code: "DELETION_OUTCOME_UNCERTAIN",
+              error: result.error,
+              uncertainOutcome: true,
+            };
+          }
+
+          if (result.code !== "INVALID_SESSION" && result.code !== "AUTH_REQUIRED") {
+            const latestStatus = await loadCurrentUserDeletionStatus(activeClient);
+            if (userRef.current?.id === activeUser.id && latestStatus !== "ACTIVE") {
+              setDeletionStatus(latestStatus);
+              setProfile(null);
+              clearAuthenticatedEntitlementSession();
+            }
+          }
+
+          return {
+            success: false,
+            code: result.code,
+            error: result.error,
+            retryAfterSeconds: result.retryAfterSeconds,
+            uncertainOutcome: false,
+          };
+        } finally {
+          isDeletingAccountRef.current = false;
+        }
+      }
+
+      try {
+        // Server deletion confirmed: perform fault-tolerant scoped local cleanup without logging PII.
+        for (const uid of uidsToClean) {
+          try {
+            clearUserStorage(uid);
+          } catch {
+            console.warn("[AccountDeletion] Partial local storage cleanup failure.");
+          }
+          try {
+            clearSupabaseCacheMetadata(uid);
+          } catch {
+            console.warn("[AccountDeletion] Partial sync metadata cleanup failure.");
+          }
+          try {
+            markStorageUidDeleted(uid);
+          } catch {
+            // ignore storage exceptions
+          }
+        }
+
+        try {
+          removeUnifiedUidMapping(deletedEmail);
+        } catch {
+          console.warn("[AccountDeletion] Identity mapping cleanup failure.");
+        }
+
+        try {
+          clearStoredOAuthToken();
+        } catch {
+          // ignore in-memory token cleanup exceptions
+        }
+
+        try {
+          purgeLegacySharedKeys();
+        } catch {
+          // ignore storage exceptions
+        }
+
+        try {
           clearAuthenticatedEntitlementSession();
-        }
-        return {
-          success: false,
-          code: result.code,
-          error: result.error,
-          retryAfterSeconds: result.retryAfterSeconds,
-        };
-      }
-
-      // Server deletion confirmed: perform fault-tolerant scoped local cleanup without logging PII.
-      for (const uid of uidsToClean) {
-        try {
-          clearUserStorage(uid);
-        } catch {
-          console.warn("[AccountDeletion] Partial local storage cleanup failure.");
-        }
-        try {
-          clearSupabaseCacheMetadata(uid);
-        } catch {
-          console.warn("[AccountDeletion] Partial sync metadata cleanup failure.");
-        }
-        try {
-          markStorageUidDeleted(uid);
         } catch {
           // ignore storage exceptions
         }
-      }
 
-      try {
-        removeUnifiedUidMapping(deletedEmail);
-      } catch {
-        console.warn("[AccountDeletion] Identity mapping cleanup failure.");
-      }
-
-      try {
-        clearStoredOAuthToken();
-      } catch {
-        // ignore in-memory token cleanup exceptions
-      }
-
-      try {
-        purgeLegacySharedKeys();
-      } catch {
-        // ignore storage exceptions
-      }
-
-      try {
-        clearAuthenticatedEntitlementSession();
-      } catch {
-        // ignore storage exceptions
-      }
-
-      if (typeof window !== "undefined") {
-        try {
-          window.localStorage?.removeItem("budgetflows_supabase_auth");
-          window.localStorage?.removeItem("budgetflows_active_google_drive");
-          window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
-          window.sessionStorage?.removeItem(POST_REAUTH_TAB_KEY);
-        } catch {
-          // ignore storage exceptions
+        if (typeof window !== "undefined") {
+          try {
+            window.localStorage?.removeItem("budgetflows_supabase_auth");
+            window.localStorage?.removeItem("budgetflows_active_google_drive");
+            window.sessionStorage?.removeItem(PENDING_DISPLAY_NAME_KEY);
+            window.sessionStorage?.removeItem(POST_REAUTH_TAB_KEY);
+          } catch {
+            // ignore storage exceptions
+          }
         }
-      }
 
-      try {
-        await activeClient.auth.signOut({ scope: "local" });
-      } catch {
-        // User already deleted on server
-      }
+        try {
+          await activeClient.auth.signOut({ scope: "local" });
+        } catch {
+          // User already deleted on server
+        }
 
-      sessionRef.current = null;
-      userRef.current = null;
-      setSession(null);
-      setUser(null);
-      setProviderToken(null);
-      resetUserScopedState(null);
-      setIsProfileLoading(false);
-      setIsCommunityOcrUsageLoading(false);
-      setIsAuthModalOpen(false);
-      setIsPasswordRecoveryOpen(false);
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("budgetflows:supabase-logged-out", {
-            detail: { reason: "account_deleted" },
-          })
-        );
-      }
+        sessionRef.current = null;
+        userRef.current = null;
+        setSession(null);
+        setUser(null);
+        setProviderToken(null);
+        resetUserScopedState(null);
+        setIsProfileLoading(false);
+        setIsCommunityOcrUsageLoading(false);
+        setIsAuthModalOpen(false);
+        setIsPasswordRecoveryOpen(false);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("budgetflows:supabase-logged-out", {
+              detail: { reason: "account_deleted" },
+            })
+          );
+        }
 
-      return { success: true, code: result.code || "ACCOUNT_DELETED" };
+        return { success: true, code: result.code || "ACCOUNT_DELETED" };
+      } finally {
+        isDeletingAccountRef.current = false;
+      }
     },
     []
   );

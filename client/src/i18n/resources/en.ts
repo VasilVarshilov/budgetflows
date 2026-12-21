@@ -3429,5 +3429,9 @@ export const en: TranslationShape<TranslationSchema> = {
     reauthOptionPassword: "Password",
     rateLimitedError: "Too many incorrect password attempts. Please wait {minutes} minute(s) before trying again.",
     storageDeleteFailedError: "Could not finish removing all storage files or account records. Your account remains locked — please retry below to complete deletion safely.",
+    sessionExpiredError: "Your session has expired. Please sign in again.",
+    networkError: "Unable to connect to the server. Please try again.",
+    serverError: "A problem occurred while deleting your account. Please try again.",
+    uncertainOutcomeError: "The connection dropped before the server confirmed the request. Please sign in again to verify your account status before trying again.",
   },
 };

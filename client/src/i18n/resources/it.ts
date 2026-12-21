@@ -3552,5 +3552,9 @@ export const it: TranslationShape<TranslationSchema> = {
     reauthOptionPassword: "Password",
     rateLimitedError: "Troppi tentativi di password errati. Attendi {minutes} minuto/i prima di riprovare.",
     storageDeleteFailedError: "Impossibile rimuovere tutti i file o i record dell'account. L'account resta bloccato: riprova qui sotto per completare l'eliminazione.",
+    sessionExpiredError: "La tua sessione è scaduta. Accedi nuovamente.",
+    networkError: "Impossibile connettersi al server. Riprova.",
+    serverError: "Si è verificato un problema durante l'eliminazione dell'account. Riprova.",
+    uncertainOutcomeError: "La connessione è caduta prima della conferma del server. Accedi nuovamente per verificare lo stato del tuo account prima di riprovare.",
   },
 };

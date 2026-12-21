@@ -3501,5 +3501,9 @@ export const es: TranslationShape<TranslationSchema> = {
     reauthOptionPassword: "Contraseña",
     rateLimitedError: "Demasiados intentos incorrectos de contraseña. Espera {minutes} minuto(s) antes de volver a intentarlo.",
     storageDeleteFailedError: "No se pudieron eliminar todos los archivos o registros de la cuenta. Tu cuenta sigue bloqueada: vuelve a intentarlo abajo para finalizar la eliminación.",
+    sessionExpiredError: "Tu sesión ha expirado. Inicia sesión de nuevo.",
+    networkError: "No se pudo conectar con el servidor. Inténtalo de nuevo.",
+    serverError: "Ocurrió un problema al eliminar la cuenta. Inténtalo de nuevo.",
+    uncertainOutcomeError: "La conexión se interrumpió antes de recibir confirmación del servidor. Inicia sesión de nuevo para verificar el estado de tu cuenta antes de volver a intentarlo.",
   },
 };

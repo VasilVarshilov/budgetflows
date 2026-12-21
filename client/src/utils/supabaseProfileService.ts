@@ -2184,6 +2184,31 @@ export interface DeleteAccountEdgeResponse {
   error?: string;
   deletedAt?: string;
   retryAfterSeconds?: number;
+  httpStatus?: number;
+  uncertainOutcome?: boolean;
+}
+
+function isValidDeleteAccountEndpointUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "https:") return true;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isLikelyJwtShape(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  const parts = trimmed.split(".");
+  return parts.length === 3 && parts.every((p) => p.length > 0);
 }
 
 export async function invokeDeleteAccountEdgeFunction(params: {
@@ -2195,15 +2220,46 @@ export async function invokeDeleteAccountEdgeFunction(params: {
   currentPassword?: string;
   reauthMethod?: "google" | "password";
 }): Promise<DeleteAccountEdgeResponse> {
-  const endpoint = `${params.supabaseUrl.replace(/\/+$/, "")}/functions/v1/delete-account`;
+  const cleanBaseUrl = String(params.supabaseUrl || "").trim().replace(/\/+$/, "");
+  const cleanPublishableKey = String(params.publishableKey || "").trim();
+  const cleanAccessToken = String(params.accessToken || "").trim();
+
+  if (!cleanBaseUrl || !cleanPublishableKey || !isValidDeleteAccountEndpointUrl(cleanBaseUrl)) {
+    return {
+      ok: false,
+      code: "SERVER_NOT_CONFIGURED",
+      error: "Account deletion endpoint is not configured properly.",
+      uncertainOutcome: false,
+    };
+  }
+
+  if (!isLikelyJwtShape(cleanAccessToken)) {
+    return {
+      ok: false,
+      code: "SESSION_EXPIRED",
+      error: "Invalid or expired user session.",
+      uncertainOutcome: false,
+    };
+  }
+
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return {
+      ok: false,
+      code: "OFFLINE_NETWORK_ERROR",
+      error: "Device is offline.",
+      uncertainOutcome: false,
+    };
+  }
+
+  const endpoint = `${cleanBaseUrl}/functions/v1/delete-account`;
   try {
     const res = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json",
-        Authorization: `Bearer ${params.accessToken}`,
-        apikey: params.publishableKey,
+        Authorization: `Bearer ${cleanAccessToken}`,
+        apikey: cleanPublishableKey,
       },
       body: JSON.stringify({
         confirmationText: params.confirmationText,
@@ -2223,14 +2279,65 @@ export async function invokeDeleteAccountEdgeFunction(params: {
     };
 
     if (!res.ok || !json?.ok) {
+      const serverCode = typeof json?.code === "string" && json.code.trim() ? json.code.trim() : "";
+
+      if (
+        res.status === 401 ||
+        serverCode === "INVALID_SESSION" ||
+        serverCode === "AUTH_REQUIRED"
+      ) {
+        return {
+          ok: false,
+          code: serverCode || "INVALID_SESSION",
+          error: json?.error || json?.message || "Invalid or expired user session.",
+          httpStatus: res.status,
+          uncertainOutcome: false,
+        };
+      }
+
+      if (res.status === 403 && serverCode === "CORS_ORIGIN_FORBIDDEN") {
+        return {
+          ok: false,
+          code: "CORS_ORIGIN_FORBIDDEN",
+          error: json?.error || "Origin not allowed.",
+          httpStatus: res.status,
+          uncertainOutcome: false,
+        };
+      }
+
+      if (
+        !serverCode &&
+        (res.status === 502 || res.status === 504 || res.status === 524)
+      ) {
+        return {
+          ok: false,
+          code: "DELETION_OUTCOME_UNCERTAIN",
+          error: "Gateway response lost before confirmation.",
+          httpStatus: res.status,
+          uncertainOutcome: true,
+        };
+      }
+
+      if (res.status >= 500 && !serverCode) {
+        return {
+          ok: false,
+          code: "SERVER_ERROR",
+          error: json?.error || json?.message || `Account deletion request failed (${res.status}).`,
+          httpStatus: res.status,
+          uncertainOutcome: false,
+        };
+      }
+
       return {
         ok: false,
-        code: json?.code || `HTTP_${res.status}`,
+        code: serverCode || `HTTP_${res.status}`,
         error:
           json?.error ||
           json?.message ||
           `Account deletion request failed (${res.status}).`,
         retryAfterSeconds: json?.retryAfterSeconds,
+        httpStatus: res.status,
+        uncertainOutcome: false,
       };
     }
 
@@ -2238,12 +2345,15 @@ export async function invokeDeleteAccountEdgeFunction(params: {
       ok: true,
       code: json.code || "ACCOUNT_DELETED",
       deletedAt: json.deletedAt,
+      httpStatus: res.status,
+      uncertainOutcome: false,
     };
   } catch (err: any) {
     return {
       ok: false,
       code: "NETWORK_ERROR",
-      error: err?.message || "Unable to reach the account deletion service.",
+      error: err?.name === "AbortError" ? "Request timed out or was cancelled." : (err?.message || "Unable to reach the account deletion service."),
+      uncertainOutcome: true,
     };
   }
 }

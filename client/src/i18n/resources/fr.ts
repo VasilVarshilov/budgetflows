@@ -3569,5 +3569,9 @@ export const fr: TranslationShape<TranslationSchema> = {
     reauthOptionPassword: "Mot de passe",
     rateLimitedError: "Trop de tentatives de mot de passe incorrectes. Veuillez patienter {minutes} minute(s) avant de réessayer.",
     storageDeleteFailedError: "Impossible de supprimer tous les fichiers ou données du compte. Votre compte reste verrouillé — réessayez ci-dessous pour terminer la suppression.",
+    sessionExpiredError: "Votre session a expiré. Veuillez vous reconnecter.",
+    networkError: "Impossible de joindre le serveur. Veuillez réessayer.",
+    serverError: "Un problème est survenu lors de la suppression du compte. Veuillez réessayer.",
+    uncertainOutcomeError: "La connexion a été interrompue avant la confirmation du serveur. Veuillez vous reconnecter pour vérifier l'état de votre compte avant de réessayer.",
   },
 };
