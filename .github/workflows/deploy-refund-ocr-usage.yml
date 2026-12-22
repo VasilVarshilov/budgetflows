@@ -86,15 +86,43 @@ jobs:
         run: |
           set +x
           set -euo pipefail
-          supabase --version
-          help_out="$(supabase functions deploy --help)"
-          for flag in "--project-ref" "--use-api" "--yes" "--no-verify-jwt"; do
-            if ! printf '%s\n' "$help_out" | grep -q -- "$flag"; then
-              echo "::error::Supabase CLI does not support required deploy flag: ${flag}"
+          cli_version="$(supabase --version)"
+          echo "${cli_version}"
+          if ! printf '%s\n' "${cli_version}" | grep -Eq '\b3\.6\.0\b'; then
+            echo "::error::Expected pinned Supabase CLI version 3.6.0, got: ${cli_version}"
+            exit 1
+          fi
+
+          deploy_help="$(supabase functions deploy --help)"
+          global_help="$(supabase --help)"
+
+          # Validate subcommand-specific flags against `supabase functions deploy --help`
+          for flag in "--use-api" "--no-verify-jwt"; do
+            if ! printf '%s\n' "$deploy_help" | grep -qF -- "$flag"; then
+              echo "::error::Supabase CLI does not support required functions deploy flag: ${flag}"
               exit 1
             fi
           done
-          echo "PASS: Supabase CLI supports required flags for targeted refund-ocr-usage deployment."
+
+          # Validate global confirmation flag against subcommand or root CLI help
+          if ! printf '%s\n%s\n' "$deploy_help" "$global_help" | grep -qF -- "--yes"; then
+            echo "::error::Supabase CLI does not support required confirmation flag: --yes"
+            exit 1
+          fi
+
+          # In Supabase CLI v3, `--project-ref` is deprecated and hidden from `--help`
+          # (replaced in help text by `--remote`). Verify a supported target-project flag
+          # is advertised and that CLI 3.6.0 still accepts `--project-ref` when parsing flags.
+          if ! printf '%s\n%s\n' "$deploy_help" "$global_help" | grep -qE -- '(^|[^A-Za-z0-9-])(--project-ref|--remote)([^A-Za-z0-9-]|$)'; then
+            echo "::error::Supabase CLI does not advertise a supported target-project flag (--project-ref or --remote)."
+            exit 1
+          fi
+          if ! supabase functions deploy --project-ref "${EXPECTED_PROJECT_REF}" --help >/dev/null 2>&1; then
+            echo "::error::Supabase CLI rejected --project-ref during deploy flag validation."
+            exit 1
+          fi
+
+          echo "PASS: Supabase CLI 3.6.0 and required deployment flags (--project-ref, --use-api, --yes, --no-verify-jwt) verified."
 
       - name: Validate GitHub Actions Secrets & target project ref
         shell: bash
