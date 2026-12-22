@@ -1,0 +1,525 @@
+name: Deploy Admin Delete User (Supabase)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-admin-delete-user-deploy
+  cancel-in-progress: false
+
+env:
+  EXPECTED_PROJECT_REF: hktgmelzlpzhmlurhzwu
+  FUNCTION_NAME: admin-delete-user
+  EXISTING_FUNCTION_NAME: delete-account
+  EXPECTED_ALLOWED_ORIGIN: https://vasilvarshilov.github.io
+  SUPABASE_EDGE_BASE_URL: https://hktgmelzlpzhmlurhzwu.supabase.co/functions/v1
+
+jobs:
+  deploy-admin-delete-user:
+    name: Validate, Deploy & Verify admin-delete-user Edge Function
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install root dependencies for security regression checks
+        shell: bash
+        run: npm ci
+
+      - name: Run TypeScript validation
+        shell: bash
+        run: npm run lint
+
+      - name: Setup official Supabase CLI (pinned v3.6.0)
+        uses: supabase/setup-cli@v1
+        with:
+          version: "3.6.0"
+
+      - name: Verify Supabase CLI installation
+        shell: bash
+        run: supabase --version
+
+      - name: Validate GitHub Actions Secrets & target project ref
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_ACCESS_TOKEN:-}" ]; then
+            echo "::error::Missing required GitHub Secret: SUPABASE_ACCESS_TOKEN"
+            exit 1
+          fi
+
+          if [ -z "${SUPABASE_PROJECT_REF:-}" ]; then
+            echo "::error::Missing required GitHub Secret: SUPABASE_PROJECT_REF"
+            exit 1
+          fi
+
+          if [ "${SUPABASE_PROJECT_REF}" != "${EXPECTED_PROJECT_REF}" ]; then
+            echo "::error::SUPABASE_PROJECT_REF mismatch. Expected '${EXPECTED_PROJECT_REF}'."
+            exit 1
+          fi
+
+          echo "Verified SUPABASE_ACCESS_TOKEN is present and SUPABASE_PROJECT_REF matches ${EXPECTED_PROJECT_REF}."
+
+      - name: Run pre-deployment integrity & security assertions
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const assert = require("node:assert/strict");
+
+            const fnPath = "supabase/functions/admin-delete-user/index.ts";
+            assert(fs.existsSync(fnPath), `Missing Edge Function file: ${fnPath}`);
+            const fnSource = fs.readFileSync(fnPath, "utf8");
+            assert(fnSource.trim().length > 0, `${fnPath} is empty`);
+
+            // Verify Migration 013 defines all reused service_role deletion RPCs & admin guard
+            const mig013Path = "supabase/migrations/013_legal_terms_and_account_deletion.sql";
+            assert(fs.existsSync(mig013Path), `Missing Migration 013 reference file: ${mig013Path}`);
+            const mig013Source = fs.readFileSync(mig013Path, "utf8");
+
+            const requiredRpcs = [
+              "service_begin_account_deletion",
+              "service_mark_account_deletion_failed",
+              "service_delete_user_account_data",
+              "service_finalize_account_deletion",
+            ];
+
+            for (const rpc of requiredRpcs) {
+              assert(fnSource.includes(rpc), `Edge Function missing expected RPC call: ${rpc}`);
+              assert(
+                mig013Source.includes(`FUNCTION public.${rpc}`),
+                `Migration 013 missing required function definition: public.${rpc}`
+              );
+            }
+
+            assert(
+              mig013Source.includes("ADMIN_ACCOUNT_PROTECTED"),
+              "Migration 013 must preserve ADMIN_ACCOUNT_PROTECTED guard"
+            );
+
+            // Verify Migration 018 exists as prerequisite for hardened profile integrity
+            const mig018Path = "supabase/migrations/018_harden_profile_role_and_email_integrity.sql";
+            assert(fs.existsSync(mig018Path), `Missing Migration 018 reference file: ${mig018Path}`);
+
+            // Verify critical admin-delete-user security invariants are intact
+            const requiredPatterns = [
+              ["JWT session verification via getUser", "adminClient.auth.getUser(accessToken)"],
+              ["Server-side ADMIN authorization guard", "FORBIDDEN_ADMIN_REQUIRED"],
+              ["Verified email confirmation check", "email_confirmed_at"],
+              ["Protected primary admin email", "vasil.varshilov13@gmail.com"],
+              ["Admin self-deletion prevention", "SELF_DELETION_FORBIDDEN"],
+              ["Protected administrator account guard", "ADMIN_ACCOUNT_PROTECTED"],
+              ["Exact target email confirmation check", "CONFIRMATION_EMAIL_MISMATCH"],
+              ["Storage cleanup across all buckets", "purgeUserStorageAcrossAllBuckets"],
+              ["Storage user prefix boundary guard", "userPrefixBoundary"],
+              ["Storage entry segment safety guard", "isSafeEntryName"],
+              ["Storage pagination advance guard", "Storage pagination did not advance."],
+              ["Strict finalization error handling", "FINALIZATION_FAILED"],
+              ["CORS origin rejection", "CORS_ORIGIN_FORBIDDEN"],
+              ["HTTP method guard", "METHOD_NOT_ALLOWED"],
+              ["Auth user deletion", "adminClient.auth.admin.deleteUser"],
+              ["Fail-closed missing env check", "SERVER_NOT_CONFIGURED"],
+            ];
+
+            for (const [label, token] of requiredPatterns) {
+              assert(fnSource.includes(token), `Security check failed: missing ${label} (${token})`);
+            }
+
+            // Ensure no wildcard CORS header is introduced
+            assert(
+              !/["\x27]Access-Control-Allow-Origin["\x27]\s*:\s*["\x27]\*["\x27]/.test(fnSource),
+              "Wildcard CORS header detected in admin-delete-user Edge Function"
+            );
+
+            // Ensure no hardcoded Supabase secret/service_role keys or JWTs exist in function source
+            assert(
+              !/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/.test(fnSource),
+              "Hardcoded JWT detected in admin-delete-user Edge Function"
+            );
+            assert(
+              !/sb_secret_[A-Za-z0-9_-]{10,}/.test(fnSource),
+              "Hardcoded Supabase secret key detected in admin-delete-user Edge Function"
+            );
+
+            // Ensure service-role credentials are never referenced in frontend client code
+            const walkFiles = (dir) => {
+              const out = [];
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) out.push(...walkFiles(full));
+                else if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(entry.name)) out.push(full);
+              }
+              return out;
+            };
+            const forbiddenClientPatterns = [
+              /SUPABASE_SERVICE_ROLE_KEY/,
+              /\bservice_role\b/,
+              /sb_secret_[A-Za-z0-9_-]{10,}/,
+              /eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/,
+            ];
+            for (const file of walkFiles("client/src")) {
+              const content = fs.readFileSync(file, "utf8");
+              for (const pat of forbiddenClientPatterns) {
+                assert(
+                  !pat.test(content),
+                  `Forbidden credential reference (${pat}) detected in frontend file: ${file}`
+                );
+              }
+            }
+
+            // Verify config.toml (if present) does NOT disable verify_jwt for admin-delete-user
+            if (fs.existsSync("supabase/config.toml")) {
+              const cfg = fs.readFileSync("supabase/config.toml", "utf8");
+              const sectionMatch = cfg.match(/\[functions\.admin-delete-user\]([\s\S]*?)(?=\n\[|$)/);
+              if (sectionMatch && /verify_jwt\s*=\s*false/i.test(sectionMatch[1])) {
+                throw new Error("supabase/config.toml disables verify_jwt for admin-delete-user");
+              }
+            }
+
+            // Verify client invokes the exact /functions/v1/admin-delete-user endpoint with Bearer JWT
+            const adminClientSvc = fs.readFileSync("client/src/utils/adminApi.ts", "utf8");
+            assert(
+              adminClientSvc.includes("/functions/v1/admin-delete-user"),
+              "Client adminApi does not target /functions/v1/admin-delete-user"
+            );
+            assert(
+              adminClientSvc.includes("Authorization: `Bearer ${cleanAccessToken}`"),
+              "Client adminApi must send Bearer JWT Authorization header"
+            );
+
+            console.log("PASS: admin-delete-user integrity, Migration 013/018 references, client isolation, and security invariants verified.");
+          '
+
+      - name: Run admin deletion security regression tests
+        shell: bash
+        run: npx tsx script/verify-admin-delete-user.ts
+
+      - name: Run Phase A account deletion security regression tests
+        shell: bash
+        run: npx tsx script/verify-phase-a-security.ts
+
+      - name: Run account deletion auth & network regression tests
+        shell: bash
+        run: npx tsx script/verify-account-deletion-auth-network.ts
+
+      - name: Run account deletion local cleanup regression tests
+        shell: bash
+        run: npx tsx script/verify-account-deletion-local-cleanup.ts
+
+      - name: Run production readiness checks
+        shell: bash
+        run: npx tsx script/verify-production-readiness.ts
+
+      - name: Check remote Edge Function state & secret names (read-only)
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          # Read-only inspection of deployed function metadata (never prints secrets)
+          existing_functions_json="$(supabase functions list --project-ref "${SUPABASE_PROJECT_REF}" --output json 2>/dev/null || echo '[]')"
+          read_meta="$(node -e '
+            const raw = process.argv[1];
+            const targetFn = process.argv[2];
+            const existingFn = process.argv[3];
+            const describe = (list, name) => {
+              const match = list.find((f) => f && (f.slug === name || f.name === name));
+              return match ? String(match.version ?? match.id ?? "present") : "not-yet-deployed";
+            };
+            try {
+              const parsed = JSON.parse(raw);
+              const list = Array.isArray(parsed) ? parsed : [];
+              console.log(`${describe(list, targetFn)}|${describe(list, existingFn)}`);
+            } catch {
+              console.log("unavailable|unavailable");
+            }
+          ' "$existing_functions_json" "$FUNCTION_NAME" "$EXISTING_FUNCTION_NAME")"
+
+          pre_target_version="${read_meta%%|*}"
+          pre_existing_version="${read_meta#*|}"
+          echo "PRE_DEPLOY_FUNCTION_VERSION=${pre_target_version}" >> "$GITHUB_ENV"
+          echo "PRE_DEPLOY_EXISTING_VERSION=${pre_existing_version}" >> "$GITHUB_ENV"
+          echo "Pre-deployment status for '${FUNCTION_NAME}': ${pre_target_version}"
+          echo "Pre-deployment status for existing '${EXISTING_FUNCTION_NAME}': ${pre_existing_version}"
+
+          # Read-only inspection of configured secret NAMES only (never prints digests or values)
+          secret_names_json="$(supabase secrets list --project-ref "${SUPABASE_PROJECT_REF}" --output json 2>/dev/null || echo '[]')"
+          node -e '
+            const raw = process.argv[1];
+            let list = [];
+            try {
+              const parsed = JSON.parse(raw);
+              list = Array.isArray(parsed) ? parsed : [];
+            } catch {
+              console.log("NOTE: Could not parse secret list JSON; Supabase auto-injects SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and SUPABASE_ANON_KEY at runtime.");
+              process.exit(0);
+            }
+            const names = new Set(list.map((s) => s && s.name).filter(Boolean));
+            const reportKey = (label, present, optional = false) => {
+              if (present) {
+                console.log(`PRESENT: ${label}`);
+              } else if (optional) {
+                console.log(`OPTIONAL (unset; built-in default active): ${label}`);
+              } else {
+                console.log(`AUTO-INJECTED / NOT IN CUSTOM LIST: ${label}`);
+              }
+            };
+            reportKey("SUPABASE_URL", names.has("SUPABASE_URL"));
+            reportKey(
+              "SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY)",
+              names.has("SUPABASE_SERVICE_ROLE_KEY") || names.has("SUPABASE_SECRET_KEY")
+            );
+            reportKey(
+              "SUPABASE_ANON_KEY (or SUPABASE_PUBLISHABLE_KEY)",
+              names.has("SUPABASE_ANON_KEY") || names.has("SUPABASE_PUBLISHABLE_KEY")
+            );
+            reportKey("ALLOWED_ORIGIN", names.has("ALLOWED_ORIGIN"), true);
+            reportKey("ADMIN_EMAILS", names.has("ADMIN_EMAILS"), true);
+          ' "$secret_names_json"
+
+      - name: Deploy admin-delete-user Edge Function only (JWT verification enabled)
+        id: deploy_function
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          # Explicitly deploy ONLY admin-delete-user using the Management API bundler.
+          # Gateway JWT verification MUST remain enabled (verify_jwt = true).
+          supabase functions deploy "${FUNCTION_NAME}" \
+            --project-ref "${SUPABASE_PROJECT_REF}" \
+            --use-api \
+            --yes
+
+          echo "Deployed Edge Function '${FUNCTION_NAME}' to project '${SUPABASE_PROJECT_REF}' with JWT verification enabled."
+
+      - name: Run non-destructive post-deployment smoke tests
+        id: smoke_tests
+        if: steps.deploy_function.outcome == 'success'
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          ENDPOINT="${SUPABASE_EDGE_BASE_URL}/${FUNCTION_NAME}"
+          UNAUTHORIZED_ORIGIN="https://unauthorized-origin-check.example.com"
+
+          # 1. Confirm admin-delete-user is deployed with verify_jwt active AND delete-account remains untouched
+          post_functions_json="$(supabase functions list --project-ref "${SUPABASE_PROJECT_REF}" --output json)"
+          post_check="$(node -e '
+            const raw = process.argv[1];
+            const targetFn = process.argv[2];
+            const existingFn = process.argv[3];
+            const preExistingVer = process.argv[4];
+            const parsed = JSON.parse(raw);
+            const list = Array.isArray(parsed) ? parsed : [];
+
+            const target = list.find((f) => f && (f.slug === targetFn || f.name === targetFn));
+            if (!target) {
+              console.error(`Function ${targetFn} not found in deployed functions list.`);
+              process.exit(1);
+            }
+            if (target.verify_jwt === false) {
+              console.error(`SECURITY ERROR: verify_jwt is false on deployed function ${targetFn}.`);
+              process.exit(1);
+            }
+            if (target.status && String(target.status).toUpperCase() !== "ACTIVE") {
+              console.error(`Function ${targetFn} status is ${target.status} (expected ACTIVE).`);
+              process.exit(1);
+            }
+
+            const existing = list.find((f) => f && (f.slug === existingFn || f.name === existingFn));
+            let existingInfo = "not-found";
+            if (!existing) {
+              console.error(`Existing function ${existingFn} is missing after deployment check.`);
+              process.exit(1);
+            }
+            const postExistingVer = String(existing.version ?? existing.id ?? "present");
+            if (existing.verify_jwt === false) {
+              console.error(`SECURITY ERROR: verify_jwt is false on existing function ${existingFn}.`);
+              process.exit(1);
+            }
+            if (existing.status && String(existing.status).toUpperCase() !== "ACTIVE") {
+              console.error(`Existing function ${existingFn} status is ${existing.status} (expected ACTIVE).`);
+              process.exit(1);
+            }
+            if (preExistingVer && preExistingVer !== "unavailable" && preExistingVer !== "not-yet-deployed" && postExistingVer !== preExistingVer) {
+              console.error(`Unexpected version change on existing function ${existingFn}: ${preExistingVer} -> ${postExistingVer}`);
+              process.exit(1);
+            }
+            existingInfo = `version=${postExistingVer}, status=${existing.status ?? "unknown"}, verify_jwt=${existing.verify_jwt ?? "default-true"}`;
+
+            const targetInfo = `version=${target.version ?? "unknown"}, status=${target.status ?? "unknown"}, verify_jwt=${target.verify_jwt ?? "default-true"}`;
+            console.log(`${targetInfo}|${existingInfo}`);
+          ' "$post_functions_json" "$FUNCTION_NAME" "$EXISTING_FUNCTION_NAME" "${PRE_DEPLOY_EXISTING_VERSION:-unavailable}")"
+
+          post_target_info="${post_check%%|*}"
+          post_existing_info="${post_check#*|}"
+          echo "POST_DEPLOY_FUNCTION_INFO=${post_target_info}" >> "$GITHUB_ENV"
+          echo "POST_DEPLOY_EXISTING_INFO=${post_existing_info}" >> "$GITHUB_ENV"
+          echo "PASS: ${FUNCTION_NAME} deployment verified (${post_target_info})."
+          echo "PASS [TEST D]: Existing ${EXISTING_FUNCTION_NAME} remains deployed & unchanged (${post_existing_info})."
+
+          # 2. Reachability check: OPTIONS preflight from allowed production origin
+          preflight_status="000"
+          preflight_headers=""
+          preflight_passed="false"
+          for attempt in 1 2 3 4 5 6; do
+            hdr_tmp="$(mktemp)"
+            preflight_status="$(curl -sS -D "$hdr_tmp" -o /dev/null -w "%{http_code}" \
+              -X OPTIONS "${ENDPOINT}" \
+              -H "Origin: ${EXPECTED_ALLOWED_ORIGIN}" \
+              -H "Access-Control-Request-Method: POST" \
+              -H "Access-Control-Request-Headers: authorization, content-type, apikey" || echo "000")"
+            preflight_headers="$(cat "$hdr_tmp")"
+            rm -f "$hdr_tmp"
+
+            if { [ "$preflight_status" = "204" ] || [ "$preflight_status" = "200" ]; } && \
+               printf '%s\n' "$preflight_headers" | grep -iq "^access-control-allow-origin:[[:space:]]*${EXPECTED_ALLOWED_ORIGIN}"; then
+              preflight_passed="true"
+              break
+            fi
+
+            echo "Allowed-origin OPTIONS attempt ${attempt}/6 returned HTTP ${preflight_status}; waiting 5s..."
+            sleep 5
+          done
+
+          if [ "$preflight_passed" != "true" ]; then
+            echo "::error::Reachability check failed for ${ENDPOINT} (HTTP ${preflight_status})."
+            exit 1
+          fi
+          echo "PASS: Endpoint is reachable and OPTIONS allows ${EXPECTED_ALLOWED_ORIGIN} (HTTP ${preflight_status})."
+
+          # 3. Disallowed Origin check via OPTIONS (non-destructive)
+          cors_hdr_tmp="$(mktemp)"
+          cors_body_tmp="$(mktemp)"
+          cors_status="$(curl -sS -D "$cors_hdr_tmp" -o "$cors_body_tmp" -w "%{http_code}" \
+            -X OPTIONS "${ENDPOINT}" \
+            -H "Origin: ${UNAUTHORIZED_ORIGIN}" \
+            -H "Access-Control-Request-Method: POST" || echo "000")"
+          cors_headers="$(cat "$cors_hdr_tmp")"
+          cors_body="$(cat "$cors_body_tmp")"
+          rm -f "$cors_hdr_tmp" "$cors_body_tmp"
+
+          if printf '%s\n' "$cors_headers" | grep -iq "^access-control-allow-origin:[[:space:]]*\(${UNAUTHORIZED_ORIGIN}\|\*\)"; then
+            echo "::error::SECURITY ERROR: Disallowed origin was reflected or wildcarded in Access-Control-Allow-Origin."
+            exit 1
+          fi
+
+          if [ "$cors_status" != "403" ] || ! node -e '
+            const body = JSON.parse(process.argv[1]);
+            process.exit(body && body.code === "CORS_ORIGIN_FORBIDDEN" && body.ok === false ? 0 : 1);
+          ' "$cors_body" 2>/dev/null; then
+            echo "::error::Disallowed Origin check failed: expected HTTP 403 CORS_ORIGIN_FORBIDDEN, got HTTP ${cors_status}."
+            exit 1
+          fi
+          echo "PASS: Disallowed Origin rejected with HTTP 403 CORS_ORIGIN_FORBIDDEN (origin not reflected)."
+
+          # 4. TEST A: Unauthenticated POST check (non-destructive empty JSON body, no target user ID)
+          missing_auth_tmp="$(mktemp)"
+          missing_auth_status="$(curl -sS -o "$missing_auth_tmp" -w "%{http_code}" \
+            -X POST "${ENDPOINT}" \
+            -H "Origin: ${EXPECTED_ALLOWED_ORIGIN}" \
+            -H "Content-Type: application/json" \
+            --data '{}' || echo "000")"
+          missing_auth_body="$(cat "$missing_auth_tmp")"
+          rm -f "$missing_auth_tmp"
+
+          if [ "$missing_auth_status" != "401" ] || printf '%s' "$missing_auth_body" | grep -qE "USER_DELETED|ACCOUNT_DELETED"; then
+            echo "::error::TEST A failed: expected HTTP 401 for unauthenticated request, got HTTP ${missing_auth_status}."
+            exit 1
+          fi
+          echo "PASS [TEST A]: Unauthenticated POST rejected with HTTP 401."
+
+          # 5. TEST B: Unsupported HTTP method check (GET without auth)
+          method_tmp="$(mktemp)"
+          method_status="$(curl -sS -o "$method_tmp" -w "%{http_code}" \
+            -X GET "${ENDPOINT}" \
+            -H "Origin: ${EXPECTED_ALLOWED_ORIGIN}" || echo "000")"
+          method_body="$(cat "$method_tmp")"
+          rm -f "$method_tmp"
+
+          if [ "$method_status" = "405" ]; then
+            echo "PASS [TEST B]: Unsupported HTTP method GET rejected by function with HTTP 405 Method Not Allowed."
+          elif [ "$method_status" = "401" ]; then
+            echo "PASS [TEST B]: Unsupported HTTP method GET rejected early by gateway JWT verification (HTTP 401 — expected authentication protection)."
+          else
+            echo "::error::TEST B failed: expected HTTP 405 or 401 for unsupported GET method, got HTTP ${method_status}."
+            exit 1
+          fi
+          if printf '%s' "$method_body" | grep -qE "USER_DELETED|ACCOUNT_DELETED"; then
+            echo "::error::TEST B failed: unexpected deletion response."
+            exit 1
+          fi
+
+          # 6. TEST C: Invalid JWT check (non-destructive empty JSON body, synthetic invalid token)
+          invalid_auth_tmp="$(mktemp)"
+          invalid_auth_status="$(curl -sS -o "$invalid_auth_tmp" -w "%{http_code}" \
+            -X POST "${ENDPOINT}" \
+            -H "Origin: ${EXPECTED_ALLOWED_ORIGIN}" \
+            -H "Authorization: Bearer invalid.smoke-test.token" \
+            -H "Content-Type: application/json" \
+            --data '{}' || echo "000")"
+          invalid_auth_body="$(cat "$invalid_auth_tmp")"
+          rm -f "$invalid_auth_tmp"
+
+          if [ "$invalid_auth_status" != "401" ] || printf '%s' "$invalid_auth_body" | grep -qE "USER_DELETED|ACCOUNT_DELETED"; then
+            echo "::error::TEST C failed: expected HTTP 401 for invalid JWT, got HTTP ${invalid_auth_status}."
+            exit 1
+          fi
+          echo "PASS [TEST C]: Invalid JWT rejected with HTTP 401."
+
+          echo "PASS: All non-destructive smoke tests passed; zero accounts were deleted."
+
+      - name: Write deployment summary
+        if: always()
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          {
+            echo "## Supabase Edge Function Deployment Summary (admin-delete-user)"
+            echo ""
+            echo "- **Target Project Ref:** \`${EXPECTED_PROJECT_REF}\`"
+            echo "- **Function Deployed:** \`${FUNCTION_NAME}\` (only)"
+            echo "- **Endpoint:** \`${SUPABASE_EDGE_BASE_URL}/${FUNCTION_NAME}\`"
+            echo "- **JWT Verification:** Enabled (\`verify_jwt = true\` enforced)"
+            echo "- **Pre-Deployment Status (${FUNCTION_NAME}):** \`${PRE_DEPLOY_FUNCTION_VERSION:-unknown}\`"
+            echo "- **Post-Deployment Info (${FUNCTION_NAME}):** \`${POST_DEPLOY_FUNCTION_INFO:-unavailable}\`"
+            echo "- **Pre-Deployment Status (${EXISTING_FUNCTION_NAME}):** \`${PRE_DEPLOY_EXISTING_VERSION:-unknown}\`"
+            echo "- **Post-Deployment Info (${EXISTING_FUNCTION_NAME}):** \`${POST_DEPLOY_EXISTING_INFO:-unavailable}\`"
+            echo "- **Deployment Outcome:** \`${{ steps.deploy_function.outcome }}\`"
+            echo "- **Smoke Tests Outcome:** \`${{ steps.smoke_tests.outcome }}\`"
+            echo "- **Database Migrations Run:** None"
+            echo "- **Cloudflare Worker Deployed:** None"
+            echo "- **Accounts Deleted During Testing:** None (non-destructive checks only)"
+          } >> "$GITHUB_STEP_SUMMARY"
