@@ -12,6 +12,8 @@ export interface Env {
   SUPABASE_PUBLISHABLE_KEY?: string;
   SUPABASE_ANON_KEY?: string;
   ALLOWED_ORIGIN?: string;
+  OCR_REFUND_SHARED_SECRET?: string;
+  OCR_REFUND_ENDPOINT_URL?: string;
   OCR_IP_RATE_LIMITER?: RateLimitBinding;
   OCR_RATE_LIMITER?: RateLimitBinding;
 }
@@ -1095,10 +1097,22 @@ interface RefundRpcOutcome {
 
 async function callRefundOcrQuota(params: {
   config: { supabaseUrl: string; publishableKey: string };
-  token: string;
+  userId: string;
   requestId: string;
+  payloadDigest: string;
   reason: string;
+  refundSecret?: string;
+  refundEndpointUrl?: string;
 }): Promise<RefundRpcOutcome> {
+  const secret = (params.refundSecret || "").trim();
+  if (secret.length < 32) {
+    return { refunded: false };
+  }
+
+  const endpointUrl =
+    (params.refundEndpointUrl || "").trim() ||
+    `${params.config.supabaseUrl}/functions/v1/refund-ocr-usage`;
+
   const safeReason =
     params.reason
       .replace(/[^A-Za-z0-9_.:-]/g, "_")
@@ -1106,19 +1120,19 @@ async function callRefundOcrQuota(params: {
 
   try {
     const res = await fetchWithTimeout(
-      `${params.config.supabaseUrl}/rest/v1/rpc/refund_feature_usage`,
+      endpointUrl,
       {
         method: "POST",
         headers: {
-          apikey: params.config.publishableKey,
-          Authorization: `Bearer ${params.token}`,
+          Authorization: `Bearer ${secret}`,
           "Content-Type": "application/json",
           Accept: "application/json",
         },
         body: JSON.stringify({
-          p_request_id: params.requestId,
-          p_reason: safeReason,
-          p_feature_name: "OCR_SCAN",
+          user_id: params.userId,
+          request_id: params.requestId,
+          reason: safeReason,
+          payload_digest: params.payloadDigest,
         }),
       },
       SUPABASE_FETCH_TIMEOUT_MS
@@ -2167,9 +2181,12 @@ export default {
           if (!env.GEMINI_API_KEY?.trim()) {
             const refundResult = await callRefundOcrQuota({
               config: supabaseConfig,
-              token: verifiedUser.token,
+              userId: verifiedUser.id,
               requestId: payload.requestId,
+              payloadDigest: payload.payloadDigest,
               reason: "service_unconfigured",
+              refundSecret: env.OCR_REFUND_SHARED_SECRET,
+              refundEndpointUrl: env.OCR_REFUND_ENDPOINT_URL,
             });
             const failed = buildSanitizedGeminiFailurePayload({
               geminiBody: { errorCode: "NO_API_KEY", errorCategory: "configuration_error" },
@@ -2218,9 +2235,12 @@ export default {
           ).toLowerCase()}`;
           const refundResult = await callRefundOcrQuota({
             config: supabaseConfig,
-            token: verifiedUser.token,
+            userId: verifiedUser.id,
             requestId: payload.requestId,
+            payloadDigest: payload.payloadDigest,
             reason: safeFailureReason,
+            refundSecret: env.OCR_REFUND_SHARED_SECRET,
+            refundEndpointUrl: env.OCR_REFUND_ENDPOINT_URL,
           });
 
           const sanitizedFailure = buildSanitizedGeminiFailurePayload({
@@ -2237,9 +2257,12 @@ export default {
           if (consumedThisCall && !geminiSucceeded && rpcResult) {
             refundResult = await callRefundOcrQuota({
               config: supabaseConfig,
-              token: verifiedUser.token,
+              userId: verifiedUser.id,
               requestId: payload.requestId,
+              payloadDigest: payload.payloadDigest,
               reason: "worker_exception",
+              refundSecret: env.OCR_REFUND_SHARED_SECRET,
+              refundEndpointUrl: env.OCR_REFUND_ENDPOINT_URL,
             });
           }
 

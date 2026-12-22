@@ -1828,11 +1828,18 @@ export async function refundFeatureUsageToSupabase(
     return { refunded: false, error: "request_id is required for refund." };
   }
   const isOcr = featureName === "OCR_SCAN";
+  if (isOcr) {
+    completedUsageRequestsCache.delete(`${userId}:${cleanReqId}`);
+    return {
+      refunded: false,
+      error: "OCR refunds are handled exclusively by the server.",
+    };
+  }
 
   return enqueueUserUsageMutation(userId, async () => {
     try {
       if (typeof (client as any).rpc === "function") {
-        const { data, error } = await client.rpc("refund_feature_usage", {
+        const { data, error } = await client.rpc("refund_ai_feature_usage", {
           p_request_id: cleanReqId,
           p_reason: reason,
           p_feature_name: featureName,
@@ -1903,9 +1910,7 @@ export async function refundFeatureUsageToSupabase(
       completedUsageRequestsCache.delete(`${userId}:${cleanReqId}`);
       return {
         refunded: false,
-        error: isOcr
-          ? "Community OCR refunds require server refund_feature_usage RPC."
-          : "Community AI refunds require server refund_feature_usage RPC.",
+        error: "Community AI refunds require server refund_ai_feature_usage RPC.",
       };
     }
     await client

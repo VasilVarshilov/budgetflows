@@ -507,6 +507,16 @@ function createStatefulMockSupabase(
       }
 
       if (fnName === "refund_feature_usage") {
+        return {
+          data: null,
+          error: { code: "42501", message: "FORBIDDEN_SERVICE_ROLE_REQUIRED" },
+        };
+      }
+
+      if (fnName === "refund_ai_feature_usage") {
+        if (String(args.p_feature_name || "").toUpperCase() === "OCR_SCAN") {
+          return { data: { refunded: false, reason: "ocr_refund_server_only" }, error: null };
+        }
         const stats = db.usage_stats.find((u) => u.user_id === actingUser.id);
         const log = db.feature_usage_logs.find(
           (l) =>
@@ -517,9 +527,11 @@ function createStatefulMockSupabase(
         if (!log || !stats) {
           return { data: { refunded: false }, error: null };
         }
+        if (log.feature_name === "OCR_SCAN") {
+          return { data: { refunded: false, reason: "ocr_refund_server_only" }, error: null };
+        }
         log.status = "refunded";
-        if (log.feature_name === "OCR_SCAN") stats.ocr_used = Math.max(0, stats.ocr_used - 1);
-        else stats.ai_requests_used = Math.max(0, stats.ai_requests_used - 1);
+        stats.ai_requests_used = Math.max(0, stats.ai_requests_used - 1);
         return {
           data: { refunded: true, usage_stats: structuredClone(stats) },
           error: null,
@@ -1253,16 +1265,28 @@ async function runTests() {
     assert.equal(localRefund.refunded, true);
     assert.equal(localRefund.record.ocr_used, 0);
 
-    const dbRefund = await refundFeatureUsageToSupabase(
+    const dbOcrRefund = await refundFeatureUsageToSupabase(
       sb,
       "idemp-user",
       "OCR_SCAN",
       "req_same_1",
       "ocr_failed"
     );
-    assert.equal(dbRefund.refunded, true);
-    assert.equal(dbRefund.updatedStats?.ocr_used, 0);
-    assert.equal(db.feature_usage_logs[0].status, "refunded");
+    assert.equal(dbOcrRefund.refunded, false);
+    assert.equal(db.usage_stats[0].ocr_used, 1);
+    assert.equal(db.feature_usage_logs[0].status, "completed");
+
+    // AI feature client refund continues to work via scoped refund_ai_feature_usage RPC
+    await logFeatureUsageToSupabase(sb, "idemp-user", "AI_CHAT", { request_id: "req_ai_1" });
+    const dbAiRefund = await refundFeatureUsageToSupabase(
+      sb,
+      "idemp-user",
+      "AI_CHAT",
+      "req_ai_1",
+      "ai_failed"
+    );
+    assert.equal(dbAiRefund.refunded, true);
+    assert.equal(dbAiRefund.updatedStats?.ai_requests_used, 0);
   });
 
   // TEST 15: Non-Destructive Data Safety & SQL Migration 012 Verification

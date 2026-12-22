@@ -1061,7 +1061,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
       }>)?.detail;
       const featureName = detail?.feature_name;
       const requestId = String(detail?.request_id || "").trim();
-      if (!featureName || !requestId) return;
+      if (!featureName || !requestId || featureName === "OCR_SCAN") return;
 
       const activeClient = clientRef.current;
       const activeUser = userRef.current;
@@ -1077,49 +1077,7 @@ export const SupabaseAuthProvider: React.FC<{ children: React.ReactNode }> = ({
           detail?.reason || "execution_failed"
         );
         if (res.refunded && userRef.current?.id === targetUid) {
-          if (res.freeCommunityMode && featureName === "OCR_SCAN") {
-            const nowDate = new Date();
-            pendingSyncSourceRef.current = "usage_mutation";
-            setCommunityOcrUsage((prev) => {
-              const nextDailyUsed =
-                res.dailyUsed ??
-                Math.max(0, (prev?.dailyUsed ?? 1) - 1);
-              const nextMonthlyUsed =
-                res.usedCredits ??
-                res.monthlyUsed ??
-                Math.max(0, (prev?.monthlyUsed ?? 1) - 1);
-              const nextEarned =
-                res.earnedCredits ?? prev?.earnedCredits ?? null;
-              const nextAvailable =
-                res.availableCredits ??
-                (nextEarned !== null
-                  ? Math.max(0, nextEarned - nextMonthlyUsed)
-                  : prev?.availableCredits ?? null);
-              return {
-                freeCommunityMode: true,
-                creditModel: "accumulating_daily_utc",
-                dailyUsed: nextDailyUsed,
-                dailyLimit: prev?.dailyLimit ?? null,
-                dailyRemaining: nextAvailable,
-                monthlyUsed: nextMonthlyUsed,
-                monthlyLimit:
-                  res.monthlyMaxCredits ?? prev?.monthlyLimit ?? null,
-                monthlyRemaining: nextAvailable,
-                earnedCredits: nextEarned,
-                usedCredits: nextMonthlyUsed,
-                availableCredits: nextAvailable,
-                monthlyMaxCredits:
-                  res.monthlyMaxCredits ?? prev?.monthlyMaxCredits ?? null,
-                daysInMonth: res.daysInMonth ?? prev?.daysInMonth ?? null,
-                registrationUtcDate: prev?.registrationUtcDate ?? null,
-                nextCreditAt: res.nextCreditAt ?? prev?.nextCreditAt ?? null,
-                monthlyResetAt: res.monthlyResetAt ?? prev?.monthlyResetAt ?? null,
-                utcDayKey: prev?.utcDayKey || nowDate.toISOString().slice(0, 10),
-                utcMonthKey: prev?.utcMonthKey || nowDate.toISOString().slice(0, 7),
-              };
-            });
-            window.dispatchEvent(new CustomEvent(SUPABASE_USAGE_UPDATED_EVENT));
-          } else if (res.freeCommunityMode && featureName !== "OCR_SCAN") {
+          if (res.freeCommunityMode) {
             const nowDate = new Date();
             pendingSyncSourceRef.current = "usage_mutation";
             setCommunityOcrUsage((prev) => {

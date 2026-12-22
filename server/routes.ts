@@ -3,6 +3,7 @@ import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import fs from "fs";
 import path from "path";
+import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { registerAdminRoutes } from "./adminRoutes";
 import { isAdminEmail, resolveUserRole } from "../shared/adminAccess";
@@ -522,6 +523,7 @@ export async function registerRoutes(
     }
 
     // Verify JWT authentically via Supabase Auth
+    let verifiedUserId = "";
     try {
       const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
         method: "GET",
@@ -559,6 +561,7 @@ export async function registerRoutes(
           message: "Invalid or expired authentication token.",
         });
       }
+      verifiedUserId = String(verifiedUser.id).trim();
     } catch {
       return res.status(503).json({
         success: false,
@@ -629,6 +632,23 @@ export async function registerRoutes(
       });
     }
 
+    let normalizedMime =
+      typeof mimeType === "string" && mimeType.trim()
+        ? mimeType.split(";")[0].trim().toLowerCase()
+        : "";
+    const normalizedImage = hasImage ? imageBase64.trim() : "";
+    if (!normalizedMime && normalizedImage.startsWith("data:")) {
+      const dataUrlMatch = normalizedImage.match(/^data:([a-z0-9.+-]+\/[a-z0-9.+-]+);base64,/i);
+      if (dataUrlMatch) {
+        normalizedMime = dataUrlMatch[1].toLowerCase();
+      }
+    }
+    const normalizedOcrText = hasOcrText ? ocrText : "";
+    const payloadDigest = crypto
+      .createHash("sha256")
+      .update(`${normalizedMime}|${normalizedImage}|${normalizedOcrText}`, "utf8")
+      .digest("hex");
+
     // Atomically verify & consume 1 OCR_SCAN credit via user-scoped Supabase RPC
     let rpcResult: any = null;
     try {
@@ -647,6 +667,7 @@ export async function registerRoutes(
           p_metadata: {
             request_id: requestId,
             source: "express_api",
+            payload_digest: payloadDigest,
             has_image: hasImage,
             has_ocr_text: hasOcrText,
           },
@@ -885,20 +906,31 @@ export async function registerRoutes(
       });
     }
 
+    const serviceRoleKey = (
+      process.env.SUPABASE_SECRET_KEY ||
+      process.env.SUPABASE_SERVICE_ROLE_KEY ||
+      ""
+    ).trim();
+
     const refundOnFailure = async (reason: string) => {
+      if (!serviceRoleKey || !verifiedUserId) {
+        return { refunded: false };
+      }
       try {
-        const refRes = await fetch(`${supabaseUrl}/rest/v1/rpc/refund_feature_usage`, {
+        const refRes = await fetch(`${supabaseUrl}/rest/v1/rpc/service_refund_feature_usage`, {
           method: "POST",
           headers: {
-            apikey: publishableKey,
-            Authorization: `Bearer ${token}`,
+            apikey: serviceRoleKey,
+            Authorization: `Bearer ${serviceRoleKey}`,
             "Content-Type": "application/json",
             Accept: "application/json",
           },
           body: JSON.stringify({
+            p_target_user_id: verifiedUserId,
             p_request_id: requestId,
-            p_reason: reason.slice(0, 120),
+            p_reason: reason.replace(/[^A-Za-z0-9_.:-]/g, "_").slice(0, 120) || "execution_failed",
             p_feature_name: "OCR_SCAN",
+            p_expected_payload_digest: payloadDigest,
           }),
         });
         if (!refRes.ok) return { refunded: false };

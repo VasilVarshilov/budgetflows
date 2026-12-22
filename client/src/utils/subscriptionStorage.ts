@@ -3451,18 +3451,7 @@ export function refundFeatureUsageLocal(
 
     dispatchSubscriptionUpdated(targetUid, current);
 
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(
-        new CustomEvent(FEATURE_USAGE_REFUND_EVENT, {
-          detail: {
-            feature_name: "OCR_SCAN",
-            request_id: cleanReqId,
-            reason: options?.reason || "execution_failed",
-          },
-        })
-      );
-    }
-
+    // OCR_SCAN refunds are strictly server-authoritative; do not dispatch client refund RPC event.
     return { refunded: true, record: current };
   }
 
@@ -3549,11 +3538,8 @@ export function refundFeatureUsageLocal(
 
   dispatchSubscriptionUpdated(targetUid, nextRecord);
 
-  if (typeof window !== "undefined") {
-    const featureName =
-      kind === "ocr"
-        ? "OCR_SCAN"
-        : mapAiCategoryToUsageFeatureName(options?.feature || "ai_chat");
+  if (typeof window !== "undefined" && kind !== "ocr") {
+    const featureName = mapAiCategoryToUsageFeatureName(options?.feature || "ai_chat");
     window.dispatchEvent(
       new CustomEvent(FEATURE_USAGE_REFUND_EVENT, {
         detail: {

@@ -1,0 +1,588 @@
+name: Deploy OCR Refund Service (Supabase)
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_secret_rotated:
+        description: "Confirm OCR_REFUND_SHARED_SECRET was rotated to a new identical value in Supabase and Cloudflare"
+        required: true
+        type: boolean
+        default: false
+      confirm_db_state_020a_only:
+        description: "Confirm Migration 020a RPCs exist in production and Migration 020b has NOT been applied"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supabase-refund-ocr-usage-deploy
+  cancel-in-progress: false
+
+env:
+  EXPECTED_PROJECT_REF: hktgmelzlpzhmlurhzwu
+  FUNCTION_NAME: refund-ocr-usage
+  EXISTING_FUNCTION_DELETE_ACCOUNT: delete-account
+  EXISTING_FUNCTION_ADMIN_DELETE: admin-delete-user
+  SUPABASE_EDGE_BASE_URL: https://hktgmelzlpzhmlurhzwu.supabase.co/functions/v1
+
+jobs:
+  deploy-refund-ocr-usage:
+    name: Validate, Deploy & Verify refund-ocr-usage Edge Function
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Verify manual pre-deployment safety confirmations
+        shell: bash
+        env:
+          CONFIRM_SECRET_ROTATED: ${{ inputs.confirm_secret_rotated }}
+          CONFIRM_DB_STATE_020A_ONLY: ${{ inputs.confirm_db_state_020a_only }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          if [ "${CONFIRM_SECRET_ROTATED}" != "true" ]; then
+            echo "::error::Deployment blocked: you must confirm that OCR_REFUND_SHARED_SECRET has been rotated to a new identical secret in both Supabase and Cloudflare."
+            exit 1
+          fi
+
+          if [ "${CONFIRM_DB_STATE_020A_ONLY}" != "true" ]; then
+            echo "::error::Deployment blocked: you must confirm that Migration 020a RPCs exist in production and Migration 020b has NOT been applied."
+            exit 1
+          fi
+
+          echo "PASS: Manual safety confirmations acknowledged (secret rotation & 020a-only DB state)."
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install root dependencies for security regression checks
+        shell: bash
+        run: npm ci
+
+      - name: Run TypeScript validation
+        shell: bash
+        run: npm run lint
+
+      - name: Run production build verification
+        shell: bash
+        run: npm run build
+
+      - name: Setup official Supabase CLI (pinned v3.6.0)
+        uses: supabase/setup-cli@v1
+        with:
+          version: "3.6.0"
+
+      - name: Verify Supabase CLI installation & deploy flags
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+          supabase --version
+          help_out="$(supabase functions deploy --help)"
+          for flag in "--project-ref" "--use-api" "--yes" "--no-verify-jwt"; do
+            if ! printf '%s\n' "$help_out" | grep -q -- "$flag"; then
+              echo "::error::Supabase CLI does not support required deploy flag: ${flag}"
+              exit 1
+            fi
+          done
+          echo "PASS: Supabase CLI supports required flags for targeted refund-ocr-usage deployment."
+
+      - name: Validate GitHub Actions Secrets & target project ref
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          if [ -z "${SUPABASE_ACCESS_TOKEN:-}" ]; then
+            echo "::error::Missing required GitHub Secret: SUPABASE_ACCESS_TOKEN"
+            exit 1
+          fi
+
+          if [ -z "${SUPABASE_PROJECT_REF:-}" ]; then
+            echo "::error::Missing required GitHub Secret: SUPABASE_PROJECT_REF"
+            exit 1
+          fi
+
+          if [ "${SUPABASE_PROJECT_REF}" != "${EXPECTED_PROJECT_REF}" ]; then
+            echo "::error::SUPABASE_PROJECT_REF mismatch. Expected '${EXPECTED_PROJECT_REF}'."
+            exit 1
+          fi
+
+          echo "Verified SUPABASE_ACCESS_TOKEN is present and SUPABASE_PROJECT_REF matches ${EXPECTED_PROJECT_REF}."
+          echo "NOTE: OCR_REFUND_SHARED_SECRET is intentionally NOT stored in GitHub Actions secrets."
+
+      - name: Run pre-deployment integrity, SQL-file & Edge Function security checks
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const assert = require("node:assert/strict");
+
+            const fnPath = "supabase/functions/refund-ocr-usage/index.ts";
+            assert(fs.existsSync(fnPath), `Missing Edge Function file: ${fnPath}`);
+            const fnSource = fs.readFileSync(fnPath, "utf8");
+            assert(fnSource.trim().length > 0, `${fnPath} is empty`);
+
+            // 1. Verify split Migration 020a exists (and combined legacy 020 file does NOT)
+            assert(
+              !fs.existsSync("supabase/migrations/020_secure_feature_usage_refunds.sql"),
+              "Legacy combined 020_secure_feature_usage_refunds.sql must not exist alongside 020a/020b"
+            );
+            const mig020aPath = "supabase/migrations/020a_prepare_secure_feature_usage_refunds.sql";
+            assert(fs.existsSync(mig020aPath), `Missing Migration 020a file: ${mig020aPath}`);
+            const mig020a = fs.readFileSync(mig020aPath, "utf8");
+            const mig020aNoComments = mig020a.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--.*$/gm, "");
+
+            assert(
+              /FUNCTION public\.service_refund_feature_usage\(\s*p_target_user_id uuid,\s*p_request_id text,\s*p_reason text DEFAULT NULL,\s*p_feature_name text DEFAULT NULL,\s*p_expected_payload_digest text DEFAULT NULL\s*\)/i.test(mig020aNoComments),
+              "Migration 020a missing expected public.service_refund_feature_usage(uuid, text, text, text, text)"
+            );
+            assert(
+              /FUNCTION public\.bf_execute_feature_usage_refund\(\s*p_uid uuid,\s*p_request_id text,\s*p_reason text DEFAULT NULL,\s*p_feature_name text DEFAULT NULL,\s*p_allowed_scope text DEFAULT \x27all\x27,\s*p_expected_payload_digest text DEFAULT NULL\s*\)/i.test(mig020aNoComments),
+              "Migration 020a missing expected public.bf_execute_feature_usage_refund(uuid, text, text, text, text, text)"
+            );
+            assert(
+              /FUNCTION public\.refund_ai_feature_usage\(\s*p_request_id text,\s*p_reason text DEFAULT NULL,\s*p_feature_name text DEFAULT NULL\s*\)/i.test(mig020aNoComments),
+              "Migration 020a missing expected public.refund_ai_feature_usage(text, text, text)"
+            );
+            assert(
+              !/FUNCTION\s+public\.refund_feature_usage\s*\(/i.test(mig020aNoComments),
+              "Migration 020a must NOT replace or revoke legacy public.refund_feature_usage()"
+            );
+
+            // 2. Verify all Edge Function security invariants (Sections 6 & 7)
+            const requiredPatterns = [
+              ["Browser Origin defense-in-depth rejection", "BROWSER_ORIGIN_FORBIDDEN"],
+              ["POST-only method check", "req.method !== \"POST\""],
+              ["METHOD_NOT_ALLOWED response", "METHOD_NOT_ALLOWED"],
+              ["OCR_REFUND_SHARED_SECRET env lookup", "Deno.env.get(\"OCR_REFUND_SHARED_SECRET\")"],
+              ["Minimum shared secret length (32)", "MIN_SHARED_SECRET_LENGTH = 32"],
+              ["Fail-closed unconfigured secret check", "expectedSecret.length < MIN_SHARED_SECRET_LENGTH"],
+              ["REFUND_SERVICE_UNCONFIGURED response", "REFUND_SERVICE_UNCONFIGURED"],
+              ["Constant-time secret comparison", "constantTimeEqual"],
+              ["UNAUTHORIZED rejection", "UNAUTHORIZED"],
+              ["Request size limit constant (16KB)", "MAX_BODY_BYTES = 16 * 1024"],
+              ["UTF-8 byte-length size check", "new TextEncoder().encode(rawText).byteLength > MAX_BODY_BYTES"],
+              ["UUID validation", "UUID_REGEX.test(userId)"],
+              ["request_id validation", "REQUEST_ID_REGEX.test(requestId)"],
+              ["Mandatory payload_digest check", "MISSING_PAYLOAD_DIGEST"],
+              ["Strict lowercase SHA-256 hex regex", "PAYLOAD_DIGEST_REGEX = /^[a-f0-9]{64}$/"],
+              ["INVALID_PAYLOAD_DIGEST response", "INVALID_PAYLOAD_DIGEST"],
+              ["Hardcoded OCR_SCAN feature name", "p_feature_name: \"OCR_SCAN\""],
+              ["Targeted service_refund_feature_usage RPC", "service_refund_feature_usage"],
+              ["Generic RPC error handling", "REFUND_RPC_FAILED"],
+              ["Generic service error handling", "REFUND_SERVICE_ERROR"],
+            ];
+            for (const [label, token] of requiredPatterns) {
+              assert(fnSource.includes(token), `Security check failed: missing ${label} (${token})`);
+            }
+
+            // 3. CRITICAL (--no-verify-jwt gate): shared-secret check MUST execute BEFORE createClient() and RPC call
+            const authCheckIdx = fnSource.indexOf("await constantTimeEqual(providedSecret, expectedSecret)");
+            const createClientIdx = fnSource.indexOf("createClient(supabaseUrl, serviceRoleKey");
+            const rpcCallIdx = fnSource.indexOf(".rpc(\"service_refund_feature_usage\"");
+            assert(authCheckIdx > 0, "Missing constantTimeEqual call in refund-ocr-usage");
+            assert(createClientIdx > authCheckIdx, "CRITICAL: createClient() appears before shared-secret verification");
+            assert(rpcCallIdx > createClientIdx, "CRITICAL: RPC call must appear after createClient()");
+
+            // 4. Verify payload_digest is NEVER forwarded as null
+            assert(
+              !/p_expected_payload_digest:\s*rawDigest\s*\|\|\s*null/.test(fnSource),
+              "CRITICAL: payload_digest must never fall back to null"
+            );
+
+            // 5. Verify no logging of secrets, tokens, or raw errors
+            assert(!/\bconsole\.(log|warn|error|info|debug)\s*\(/.test(fnSource), "Unexpected console logging in refund-ocr-usage");
+
+            // 6. Ensure no hardcoded JWTs, Supabase secret keys, or wildcard CORS exist in function source
+            assert(
+              !/eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/.test(fnSource),
+              "Hardcoded JWT detected in refund-ocr-usage Edge Function"
+            );
+            assert(
+              !/sb_secret_[A-Za-z0-9_-]{10,}/.test(fnSource),
+              "Hardcoded Supabase secret key detected in refund-ocr-usage Edge Function"
+            );
+            assert(
+              !/["\x27]Access-Control-Allow-Origin["\x27]\s*:\s*["\x27]\*["\x27]/.test(fnSource),
+              "Wildcard CORS header detected in refund-ocr-usage Edge Function"
+            );
+
+            // 7. Ensure wrangler.toml does NOT contain OCR_REFUND_SHARED_SECRET
+            for (const wPath of ["wrangler.toml", "cloudflare-worker/wrangler.toml"]) {
+              if (fs.existsSync(wPath)) {
+                const wSrc = fs.readFileSync(wPath, "utf8");
+                assert(!/OCR_REFUND_SHARED_SECRET/.test(wSrc), `OCR_REFUND_SHARED_SECRET must not appear in ${wPath}`);
+              }
+            }
+
+            // 8. Ensure supabase/config.toml (if present) does NOT disable verify_jwt for other functions
+            if (fs.existsSync("supabase/config.toml")) {
+              const cfg = fs.readFileSync("supabase/config.toml", "utf8");
+              for (const protectedFn of ["delete-account", "admin-delete-user"]) {
+                const match = cfg.match(new RegExp(`\\[functions\\.${protectedFn}\\]([\\s\\S]*?)(?=\\n\\[|$)`));
+                if (match && /verify_jwt\s*=\s*false/i.test(match[1])) {
+                  throw new Error(`supabase/config.toml disables verify_jwt for protected function ${protectedFn}`);
+                }
+              }
+            }
+
+            // 9. Ensure frontend source never references service-role keys or OCR_REFUND_SHARED_SECRET
+            const walkFiles = (dir) => {
+              const out = [];
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) out.push(...walkFiles(full));
+                else if (/\.(ts|tsx|js|jsx|mjs|cjs)$/.test(entry.name)) out.push(full);
+              }
+              return out;
+            };
+            for (const file of walkFiles("client/src")) {
+              const content = fs.readFileSync(file, "utf8")
+                .replace(/\/\*[\s\S]*?\*\//g, "")
+                .replace(/^\s*\/\/.*$/gm, "");
+              assert(
+                !/SUPABASE_SERVICE_ROLE_KEY|SUPABASE_SECRET_KEY|OCR_REFUND_SHARED_SECRET|sb_secret_[A-Za-z0-9_-]{10,}/.test(content),
+                `Forbidden credential reference detected in frontend file: ${file}`
+              );
+            }
+
+            console.log("PASS: refund-ocr-usage integrity, Migration 020a references, auth ordering, and secret isolation verified.");
+          '
+
+      - name: Run secure refund security regression tests
+        shell: bash
+        run: npx tsx script/verify-secure-refunds.ts
+
+      - name: Run Cloudflare Worker security regression tests
+        shell: bash
+        run: npx tsx script/verify-worker-security.ts
+
+      - name: Run accumulating OCR credits regression tests
+        shell: bash
+        run: npx tsx script/verify-accumulating-ocr-credits.ts
+
+      - name: Run accumulating AI credits regression tests
+        shell: bash
+        run: npx tsx script/verify-accumulating-ai-credits.ts
+
+      - name: Run account deletion auth & network regression tests
+        shell: bash
+        run: npx tsx script/verify-account-deletion-auth-network.ts
+
+      - name: Run account deletion local cleanup regression tests
+        shell: bash
+        run: npx tsx script/verify-account-deletion-local-cleanup.ts
+
+      - name: Run admin delete user security regression tests
+        shell: bash
+        run: npx tsx script/verify-admin-delete-user.ts
+
+      - name: Check remote Edge Function state & secret names (read-only)
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          echo "NOTE: Live PostgreSQL RPC existence (020a present, 020b NOT applied) cannot be queried without a direct database credential; confirmed manually via workflow_dispatch input."
+
+          existing_functions_json="$(supabase functions list --project-ref "${SUPABASE_PROJECT_REF}" --output json 2>/dev/null || echo '[]')"
+          read_meta="$(node -e '
+            const raw = process.argv[1];
+            const targetFn = process.argv[2];
+            const delFn = process.argv[3];
+            const adminDelFn = process.argv[4];
+            const describe = (list, name) => {
+              const match = list.find((f) => f && (f.slug === name || f.name === name));
+              return match ? String(match.version ?? match.id ?? "present") : "not-yet-deployed";
+            };
+            try {
+              const parsed = JSON.parse(raw);
+              const list = Array.isArray(parsed) ? parsed : [];
+              console.log(`${describe(list, targetFn)}|${describe(list, delFn)}|${describe(list, adminDelFn)}`);
+            } catch {
+              console.log("unavailable|unavailable|unavailable");
+            }
+          ' "$existing_functions_json" "$FUNCTION_NAME" "$EXISTING_FUNCTION_DELETE_ACCOUNT" "$EXISTING_FUNCTION_ADMIN_DELETE")"
+
+          IFS='|' read -r pre_target_ver pre_del_ver pre_admin_del_ver <<< "$read_meta"
+          echo "PRE_DEPLOY_FUNCTION_VERSION=${pre_target_ver}" >> "$GITHUB_ENV"
+          echo "PRE_DEPLOY_DELETE_ACCOUNT_VERSION=${pre_del_ver}" >> "$GITHUB_ENV"
+          echo "PRE_DEPLOY_ADMIN_DELETE_VERSION=${pre_admin_del_ver}" >> "$GITHUB_ENV"
+          echo "Pre-deployment status for '${FUNCTION_NAME}': ${pre_target_ver}"
+          echo "Pre-deployment status for '${EXISTING_FUNCTION_DELETE_ACCOUNT}': ${pre_del_ver}"
+          echo "Pre-deployment status for '${EXISTING_FUNCTION_ADMIN_DELETE}': ${pre_admin_del_ver}"
+
+          # Read-only inspection of configured secret NAMES only (never prints digests or values)
+          secret_names_json="$(supabase secrets list --project-ref "${SUPABASE_PROJECT_REF}" --output json)"
+          node -e '
+            const raw = process.argv[1];
+            const parsed = JSON.parse(raw);
+            const list = Array.isArray(parsed) ? parsed : [];
+            const names = new Set(list.map((s) => s && s.name).filter(Boolean));
+            const reportKey = (label, present, requiredCustom = false) => {
+              if (present) {
+                console.log(`PRESENT: ${label}`);
+              } else if (requiredCustom) {
+                console.error(`::error::Missing required Supabase Edge Function secret: ${label}`);
+                process.exit(1);
+              } else {
+                console.log(`AUTO-INJECTED / NOT IN CUSTOM LIST: ${label}`);
+              }
+            };
+            reportKey("OCR_REFUND_SHARED_SECRET", names.has("OCR_REFUND_SHARED_SECRET"), true);
+            reportKey("SUPABASE_URL", names.has("SUPABASE_URL"));
+            reportKey(
+              "SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SECRET_KEY)",
+              names.has("SUPABASE_SERVICE_ROLE_KEY") || names.has("SUPABASE_SECRET_KEY")
+            );
+          ' "$secret_names_json"
+
+      - name: Deploy refund-ocr-usage Edge Function only (--no-verify-jwt)
+        id: deploy_function
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          # Deploy ONLY refund-ocr-usage using the Management API bundler.
+          # --no-verify-jwt is REQUIRED ONLY for refund-ocr-usage because callers
+          # authenticate server-to-server using OCR_REFUND_SHARED_SECRET.
+          # Never apply --no-verify-jwt to delete-account or admin-delete-user.
+          supabase functions deploy "${FUNCTION_NAME}" \
+            --project-ref "${SUPABASE_PROJECT_REF}" \
+            --use-api \
+            --yes \
+            --no-verify-jwt
+
+          echo "Deployed Edge Function '${FUNCTION_NAME}' to project '${SUPABASE_PROJECT_REF}' with --no-verify-jwt."
+
+      - name: Run non-destructive post-deployment verification & smoke tests
+        id: smoke_tests
+        if: steps.deploy_function.outcome == 'success'
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          ENDPOINT="${SUPABASE_EDGE_BASE_URL}/${FUNCTION_NAME}"
+          UNAUTHORIZED_ORIGIN="https://unauthorized-origin-check.example.com"
+          CURL_FLAGS=(--silent --show-error --connect-timeout 10 --max-time 15 --max-redirs 0)
+
+          # Helper: safely extract only a non-sensitive short error code from JSON (never prints raw bodies)
+          extract_error_code() {
+            node -e '
+              try {
+                const body = JSON.parse(process.argv[1] || "{}");
+                if (body && typeof body.error === "string" && /^[A-Z0-9_]{1,64}$/.test(body.error)) {
+                  console.log(body.error);
+                } else {
+                  console.log("NONE");
+                }
+              } catch {
+                console.log("NON_JSON");
+              }
+            ' "$1"
+          }
+
+          # TEST H, I, J: Verify refund-ocr-usage is ACTIVE with verify_jwt=false ONLY on refund-ocr-usage,
+          # and verify delete-account & admin-delete-user remain ACTIVE, verify_jwt!=false, and unchanged.
+          post_functions_json="$(supabase functions list --project-ref "${SUPABASE_PROJECT_REF}" --output json)"
+          post_check="$(node -e '
+            const raw = process.argv[1];
+            const targetFn = process.argv[2];
+            const delFn = process.argv[3];
+            const adminDelFn = process.argv[4];
+            const preDelVer = process.argv[5];
+            const preAdminDelVer = process.argv[6];
+
+            const parsed = JSON.parse(raw);
+            const list = Array.isArray(parsed) ? parsed : [];
+
+            const target = list.find((f) => f && (f.slug === targetFn || f.name === targetFn));
+            if (!target) {
+              console.error(`Function ${targetFn} not found after deployment.`);
+              process.exit(1);
+            }
+            if (target.status && String(target.status).toUpperCase() !== "ACTIVE") {
+              console.error(`Function ${targetFn} status is ${target.status} (expected ACTIVE).`);
+              process.exit(1);
+            }
+            if (target.verify_jwt !== false) {
+              console.error(`CONFIGURATION ERROR: verify_jwt is ${String(target.verify_jwt)} on ${targetFn} (expected false for shared-secret auth).`);
+              process.exit(1);
+            }
+
+            const verifyProtected = (fnName, preVer) => {
+              const fn = list.find((f) => f && (f.slug === fnName || f.name === fnName));
+              if (!fn) {
+                console.error(`Protected function ${fnName} is missing after deployment check.`);
+                process.exit(1);
+              }
+              if (fn.verify_jwt === false) {
+                console.error(`SECURITY ERROR: verify_jwt is false on protected function ${fnName}.`);
+                process.exit(1);
+              }
+              if (fn.status && String(fn.status).toUpperCase() !== "ACTIVE") {
+                console.error(`Protected function ${fnName} status is ${fn.status} (expected ACTIVE).`);
+                process.exit(1);
+              }
+              const postVer = String(fn.version ?? fn.id ?? "present");
+              if (preVer && preVer !== "unavailable" && preVer !== "not-yet-deployed" && postVer !== preVer) {
+                console.error(`Unexpected version change on protected function ${fnName}: ${preVer} -> ${postVer}`);
+                process.exit(1);
+              }
+              return `version=${postVer}, status=${fn.status ?? "unknown"}, verify_jwt=${fn.verify_jwt ?? "default-true"}`;
+            };
+
+            const targetInfo = `version=${target.version ?? "unknown"}, status=${target.status ?? "unknown"}, verify_jwt=${String(target.verify_jwt)}`;
+            const delInfo = verifyProtected(delFn, preDelVer);
+            const adminDelInfo = verifyProtected(adminDelFn, preAdminDelVer);
+            console.log(`${targetInfo}|${delInfo}|${adminDelInfo}`);
+          ' "$post_functions_json" "$FUNCTION_NAME" "$EXISTING_FUNCTION_DELETE_ACCOUNT" "$EXISTING_FUNCTION_ADMIN_DELETE" "${PRE_DEPLOY_DELETE_ACCOUNT_VERSION:-unavailable}" "${PRE_DEPLOY_ADMIN_DELETE_VERSION:-unavailable}")"
+
+          IFS='|' read -r post_target_info post_del_info post_admin_del_info <<< "$post_check"
+          echo "POST_DEPLOY_FUNCTION_INFO=${post_target_info}" >> "$GITHUB_ENV"
+          echo "POST_DEPLOY_DELETE_ACCOUNT_INFO=${post_del_info}" >> "$GITHUB_ENV"
+          echo "POST_DEPLOY_ADMIN_DELETE_INFO=${post_admin_del_info}" >> "$GITHUB_ENV"
+          echo "PASS [TEST H]: ${FUNCTION_NAME} is ACTIVE with verify_jwt=false (${post_target_info})."
+          echo "PASS [TEST I]: ${EXISTING_FUNCTION_DELETE_ACCOUNT} remains unchanged & JWT-protected (${post_del_info})."
+          echo "PASS [TEST J]: ${EXISTING_FUNCTION_ADMIN_DELETE} remains unchanged & JWT-protected (${post_admin_del_info})."
+
+          # Retry TEST A briefly in case edge routing propagates over a few seconds
+          unauth_status="000"
+          unauth_code="NONE"
+          test_a_ok="false"
+          for attempt in 1 2 3 4 5 6; do
+            body_tmp="$(mktemp)"
+            unauth_status="$(curl "${CURL_FLAGS[@]}" -o "$body_tmp" -w "%{http_code}" \
+              -X POST "${ENDPOINT}" \
+              -H "Content-Type: application/json" \
+              --data '{}' || echo "000")"
+            unauth_code="$(extract_error_code "$(cat "$body_tmp")")"
+            rm -f "$body_tmp"
+
+            if [ "$unauth_status" = "401" ] && [ "$unauth_code" = "UNAUTHORIZED" ]; then
+              test_a_ok="true"
+              break
+            fi
+            echo "TEST A propagation attempt ${attempt}/6 returned HTTP ${unauth_status} (code=${unauth_code}); waiting 5s..."
+            sleep 5
+          done
+
+          if [ "$test_a_ok" != "true" ]; then
+            echo "::error::TEST A failed: expected HTTP 401 UNAUTHORIZED for unauthenticated POST, got HTTP ${unauth_status} (code=${unauth_code})."
+            exit 1
+          fi
+          echo "PASS [TEST A]: Unauthenticated POST rejected with HTTP 401 (code=${unauth_code})."
+
+          # TEST B: POST with synthetic invalid authentication (never prints Authorization header)
+          body_tmp="$(mktemp)"
+          invalid_status="$(curl "${CURL_FLAGS[@]}" -o "$body_tmp" -w "%{http_code}" \
+            -X POST "${ENDPOINT}" \
+            -H "Authorization: Bearer invalid-smoke-test-token-do-not-use-0000" \
+            -H "Content-Type: application/json" \
+            --data '{}' || echo "000")"
+          invalid_code="$(extract_error_code "$(cat "$body_tmp")")"
+          rm -f "$body_tmp"
+
+          if [ "$invalid_status" != "401" ] || [ "$invalid_code" != "UNAUTHORIZED" ]; then
+            echo "::error::TEST B failed: expected HTTP 401 UNAUTHORIZED for invalid auth, got HTTP ${invalid_status} (code=${invalid_code})."
+            exit 1
+          fi
+          echo "PASS [TEST B]: Invalid authentication POST rejected with HTTP 401 (code=${invalid_code})."
+
+          # TEST C: GET request must be rejected with 405 Method Not Allowed
+          body_tmp="$(mktemp)"
+          get_status="$(curl "${CURL_FLAGS[@]}" -o "$body_tmp" -w "%{http_code}" \
+            -X GET "${ENDPOINT}" || echo "000")"
+          get_code="$(extract_error_code "$(cat "$body_tmp")")"
+          rm -f "$body_tmp"
+
+          if [ "$get_status" != "405" ] || [ "$get_code" != "METHOD_NOT_ALLOWED" ]; then
+            echo "::error::TEST C failed: expected HTTP 405 METHOD_NOT_ALLOWED for GET, got HTTP ${get_status} (code=${get_code})."
+            exit 1
+          fi
+          echo "PASS [TEST C]: GET request rejected with HTTP 405 (code=${get_code})."
+
+          # TEST D: POST with browser Origin header must be rejected with 403 Forbidden
+          hdr_tmp="$(mktemp)"
+          body_tmp="$(mktemp)"
+          origin_status="$(curl "${CURL_FLAGS[@]}" -D "$hdr_tmp" -o "$body_tmp" -w "%{http_code}" \
+            -X POST "${ENDPOINT}" \
+            -H "Origin: ${UNAUTHORIZED_ORIGIN}" \
+            -H "Content-Type: application/json" \
+            --data '{}' || echo "000")"
+          origin_headers="$(cat "$hdr_tmp")"
+          origin_code="$(extract_error_code "$(cat "$body_tmp")")"
+          rm -f "$hdr_tmp" "$body_tmp"
+
+          if printf '%s\n' "$origin_headers" | grep -iq "^access-control-allow-origin:"; then
+            echo "::error::SECURITY ERROR: Unexpected Access-Control-Allow-Origin header returned by server-to-server endpoint."
+            exit 1
+          fi
+          if [ "$origin_status" != "403" ] || [ "$origin_code" != "BROWSER_ORIGIN_FORBIDDEN" ]; then
+            echo "::error::TEST D failed: expected HTTP 403 BROWSER_ORIGIN_FORBIDDEN, got HTTP ${origin_status} (code=${origin_code})."
+            exit 1
+          fi
+          echo "PASS [TEST D]: Browser Origin POST rejected with HTTP 403 (code=${origin_code})."
+
+          # TESTS E, F, G require the real OCR_REFUND_SHARED_SECRET and are intentionally NOT run in GitHub Actions.
+          echo "SKIPPED [TEST E]: Malformed JSON (400 INVALID_JSON) requires valid OCR_REFUND_SHARED_SECRET — run via separate authorized runtime test."
+          echo "SKIPPED [TEST F]: Missing payload_digest (400 MISSING_PAYLOAD_DIGEST) requires valid OCR_REFUND_SHARED_SECRET — run via separate authorized runtime test."
+          echo "SKIPPED [TEST G]: Malformed payload_digest (400 INVALID_PAYLOAD_DIGEST) requires valid OCR_REFUND_SHARED_SECRET — run via separate authorized runtime test."
+          echo "PASS: All safe non-destructive smoke tests passed; zero refunds executed and zero production counters modified."
+
+      - name: Write deployment summary
+        if: always()
+        shell: bash
+        run: |
+          set +x
+          set -euo pipefail
+
+          {
+            echo "## Supabase Edge Function Deployment Summary (refund-ocr-usage)"
+            echo ""
+            echo "- **Target Project Ref:** \`${EXPECTED_PROJECT_REF}\`"
+            echo "- **Function Deployed:** \`${FUNCTION_NAME}\` (only)"
+            echo "- **Endpoint:** \`${SUPABASE_EDGE_BASE_URL}/${FUNCTION_NAME}\`"
+            echo "- **Gateway JWT Verification:** Disabled ONLY for \`${FUNCTION_NAME}\` (\`--no-verify-jwt\`); primary auth is constant-time \`OCR_REFUND_SHARED_SECRET\`"
+            echo "- **Pre-Deployment Status (${FUNCTION_NAME}):** \`${PRE_DEPLOY_FUNCTION_VERSION:-unknown}\`"
+            echo "- **Post-Deployment Info (${FUNCTION_NAME}):** \`${POST_DEPLOY_FUNCTION_INFO:-unavailable}\`"
+            echo "- **Pre-Deployment Status (${EXISTING_FUNCTION_DELETE_ACCOUNT}):** \`${PRE_DEPLOY_DELETE_ACCOUNT_VERSION:-unknown}\`"
+            echo "- **Post-Deployment Info (${EXISTING_FUNCTION_DELETE_ACCOUNT}):** \`${POST_DEPLOY_DELETE_ACCOUNT_INFO:-unavailable}\`"
+            echo "- **Pre-Deployment Status (${EXISTING_FUNCTION_ADMIN_DELETE}):** \`${PRE_DEPLOY_ADMIN_DELETE_VERSION:-unknown}\`"
+            echo "- **Post-Deployment Info (${EXISTING_FUNCTION_ADMIN_DELETE}):** \`${POST_DEPLOY_ADMIN_DELETE_INFO:-unavailable}\`"
+            echo "- **Deployment Outcome:** \`${{ steps.deploy_function.outcome }}\`"
+            echo "- **Smoke Tests Outcome:** \`${{ steps.smoke_tests.outcome }}\`"
+            echo "- **Authenticated Smoke Tests (E/F/G):** Not executed in CI (requires separate authorized runtime verification with \`OCR_REFUND_SHARED_SECRET\`)"
+            echo "- **Database Migrations Run:** None (020a confirmed manually; 020b NOT executed)"
+            echo "- **Cloudflare Worker Deployed:** None"
+            echo "- **Frontend / GitHub Pages Deployed:** None"
+            echo "- **Production Refunds Executed During Testing:** None (non-destructive checks only)"
+          } >> "$GITHUB_STEP_SUMMARY"

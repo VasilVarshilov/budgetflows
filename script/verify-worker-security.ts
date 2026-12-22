@@ -122,11 +122,14 @@ async function runVerification() {
   const PUBLISHABLE_KEY = "sb_publishable_mock_key_123";
   const ALLOWED_ORIGIN = "https://vasilvarshilov.github.io";
 
+  const REFUND_SHARED_SECRET = "test-ocr-refund-shared-secret-minimum-32-chars!!";
+
   const env = {
     GEMINI_API_KEY: "test-gemini-secret-key",
     SUPABASE_URL,
     SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE_KEY,
     ALLOWED_ORIGIN,
+    OCR_REFUND_SHARED_SECRET: REFUND_SHARED_SECRET,
   };
 
   // Stateful mock backing Supabase Auth + Migration 012/014 SQL RPCs + Gemini API
@@ -660,25 +663,62 @@ async function runVerification() {
       );
     }
 
-    // Mock Migration 012/014 refund_feature_usage RPC (restores original day/month buckets cleanly)
+    // Migration 020: authenticated user-JWT callers can NO LONGER invoke refund_feature_usage directly
     if (url === `${SUPABASE_URL}/rest/v1/rpc/refund_feature_usage`) {
+      return new Response(
+        JSON.stringify({ code: "42501", message: "FORBIDDEN_SERVICE_ROLE_REQUIRED" }),
+        { status: 403, headers: { "Content-Type": "application/json" } }
+      );
+    }
+
+    // Mock dedicated server-to-server refund-ocr-usage Edge Function (Migration 020)
+    if (url === `${SUPABASE_URL}/functions/v1/refund-ocr-usage`) {
       refundCallsCount += 1;
       const headers = new Headers(init?.headers);
-      const token = (headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-      const uid = tokenToUserId.get(token);
+      const secret = (headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+      if (secret !== REFUND_SHARED_SECRET) {
+        return new Response(JSON.stringify({ refunded: false, error: "UNAUTHORIZED" }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const body = JSON.parse(String(init?.body || "{}"));
+      const uid = String(body.user_id || "");
       if (!uid || !users.has(uid)) {
-        return new Response(JSON.stringify({ message: "JWT rejected" }), { status: 401 });
+        return new Response(JSON.stringify({ refunded: false, reason: "not_found" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
       }
       const user = users.get(uid)!;
       const isAdmin = user.role === "ADMIN";
-      const body = JSON.parse(String(init?.body || "{}"));
-      const reqId = String(body.p_request_id || "");
+      const reqId = String(body.request_id || "");
+      const expectedDigest = String(body.payload_digest || "").trim();
+      if (!expectedDigest) {
+        return new Response(
+          JSON.stringify({ refunded: false, error: "MISSING_PAYLOAD_DIGEST" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (!/^[a-f0-9]{64}$/.test(expectedDigest)) {
+        return new Response(
+          JSON.stringify({ refunded: false, error: "INVALID_PAYLOAD_DIGEST" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
       const log = usageLogs.get(`${uid}:${reqId}`);
       if (!log || log.refunded) {
         return new Response(JSON.stringify({ refunded: false }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
+      }
+      const storedDigest = String(log.metadata?.payload_digest || "").trim();
+      if (storedDigest !== expectedDigest) {
+        return new Response(
+          JSON.stringify({ refunded: false, reason: "payload_digest_mismatch" }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
       }
       log.refunded = true;
       if (log.free_community_mode) {
@@ -1525,7 +1565,7 @@ async function runVerification() {
     );
     assert.equal(/recentRequestLogs|requestHeadersSeen|workerResponseHeaders/.test(routesSrc), false);
     assert.match(routesSrc, /check_and_consume_feature_usage/);
-    assert.match(routesSrc, /refund_feature_usage/);
+    assert.match(routesSrc, /service_refund_feature_usage/);
   });
 
   // TEST 16: Concurrency race condition (14/15 -> max 1 succeeds) + Brute-force auth throttle
