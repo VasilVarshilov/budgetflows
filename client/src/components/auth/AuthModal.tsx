@@ -66,7 +66,9 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -76,6 +78,9 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
 
   useEffect(() => {
     setMode(initialMode);
+    setConfirmPassword("");
+    setShowPassword(false);
+    setShowConfirmPassword(false);
     setTermsAccepted(false);
     setErrorMessage(null);
     setInfoMessage(null);
@@ -83,6 +88,9 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
 
   const switchMode = (nextMode: "login" | "register" | "forgot") => {
     setMode(nextMode);
+    setConfirmPassword("");
+    setShowConfirmPassword(false);
+    setShowPassword(false);
     if (nextMode === "register") {
       setTermsAccepted(false);
     }
@@ -106,6 +114,7 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting || googleSubmitting) return;
     setErrorMessage(null);
     setInfoMessage(null);
 
@@ -140,6 +149,11 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
       return;
     }
 
+    if (mode === "register" && password !== confirmPassword) {
+      setErrorMessage(t("auth.registerPasswordsDoNotMatch"));
+      return;
+    }
+
     if (mode === "register" && !termsAccepted) {
       setErrorMessage(t("auth.termsConsentRequired"));
       return;
@@ -157,10 +171,17 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
         });
         if (!res.success) {
           setErrorMessage(res.error || t("auth.genericError"));
-        } else if (res.needsEmailConfirmation) {
-          setInfoMessage(t("auth.confirmEmailSent"));
         } else {
-          onSuccess?.();
+          setPassword("");
+          setConfirmPassword("");
+          setShowPassword(false);
+          setShowConfirmPassword(false);
+          if (res.needsEmailConfirmation) {
+            setTermsAccepted(false);
+            setInfoMessage(t("auth.confirmEmailSent"));
+          } else {
+            onSuccess?.();
+          }
         }
       } else {
         const res = await loginWithEmail({
@@ -368,7 +389,16 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
                 type={showPassword ? "text" : "password"}
                 autoComplete={mode === "register" ? "new-password" : "current-password"}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setPassword(nextVal);
+                  if (
+                    errorMessage === t("auth.registerPasswordsDoNotMatch") &&
+                    nextVal === confirmPassword
+                  ) {
+                    setErrorMessage(null);
+                  }
+                }}
                 onFocus={(e) => scrollInputIntoView(e.currentTarget)}
                 placeholder="••••••••"
                 className="w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/70 scroll-my-20"
@@ -377,13 +407,92 @@ export const AuthPanel: React.FC<AuthPanelProps> = ({
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                aria-pressed={showPassword}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/70 cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
           </div>
         )}
+
+        {mode === "register" && (() => {
+          const hasLiveMismatch =
+            confirmPassword.length > 0 && password !== confirmPassword;
+          const hasSubmittedMismatch =
+            errorMessage === t("auth.registerPasswordsDoNotMatch");
+          const confirmInputId = embedded
+            ? "auth-emb-confirm-password"
+            : "auth-modal-confirm-password";
+          const confirmErrorId = embedded
+            ? "auth-emb-confirm-password-error"
+            : "auth-modal-confirm-password-error";
+
+          return (
+            <div className="space-y-1.5">
+              <label
+                htmlFor={confirmInputId}
+                className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                {t("auth.registerConfirmPasswordLabel")}
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id={confirmInputId}
+                  type={showConfirmPassword ? "text" : "password"}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  aria-invalid={hasLiveMismatch || hasSubmittedMismatch}
+                  aria-describedby={hasLiveMismatch ? confirmErrorId : undefined}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setConfirmPassword(nextVal);
+                    if (
+                      errorMessage === t("auth.registerPasswordsDoNotMatch") &&
+                      password === nextVal
+                    ) {
+                      setErrorMessage(null);
+                    }
+                  }}
+                  onFocus={(e) => scrollInputIntoView(e.currentTarget)}
+                  placeholder="••••••••"
+                  className={`w-full min-h-[44px] pl-10 pr-11 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 scroll-my-20 ${
+                    hasLiveMismatch || hasSubmittedMismatch
+                      ? "border-rose-400 dark:border-rose-500 focus:ring-rose-500/50"
+                      : "border-slate-200 dark:border-slate-700 focus:ring-indigo-500/70"
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={
+                    showConfirmPassword
+                      ? t("auth.hideConfirmPassword")
+                      : t("auth.showConfirmPassword")
+                  }
+                  aria-pressed={showConfirmPassword}
+                  className="min-h-[40px] min-w-[40px] flex items-center justify-center absolute right-1 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/70 cursor-pointer"
+                >
+                  {showConfirmPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+              {hasLiveMismatch && (
+                <p
+                  id={confirmErrorId}
+                  role="alert"
+                  className="text-xs font-medium text-rose-600 dark:text-rose-400 break-words"
+                >
+                  {t("auth.registerPasswordsDoNotMatch")}
+                </p>
+              )}
+            </div>
+          );
+        })()}
 
         {mode === "register" && (
           <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">

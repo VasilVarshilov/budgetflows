@@ -11,6 +11,7 @@ import {
   Smartphone,
   Tablet,
   TimerOff,
+  Trash2,
   Unlink,
   UserCheck,
   X,
@@ -19,6 +20,8 @@ import type { AdminUserRecord } from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
 import type { SubscriptionStatus } from "@/types/supabase";
 import type { UserRole } from "@shared/adminAccess";
+import { useI18n } from "@/i18n";
+import { isAdminProtectedOrSelfAccount } from "@/utils/adminApi";
 import {
   ADMIN_UNRESTRICTED_ENTITLEMENTS,
   PLAN_DEFINITIONS,
@@ -43,6 +46,7 @@ interface AdminUserDetailsModalProps {
   onUpdateRole: (userId: string, role: UserRole, note?: string) => Promise<void>;
   onRecoverProfile: (userId: string) => Promise<void>;
   onUnbindGoogleDrive: (userId: string, note?: string) => Promise<void>;
+  onRequestDeleteUser?: (user: AdminUserRecord) => void;
 }
 
 const PLAN_OPTIONS: UserPlan[] = ["TRIAL", "BASIC", "PLUS", "PREMIUM"];
@@ -100,7 +104,9 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
   onUpdateRole,
   onRecoverProfile,
   onUnbindGoogleDrive,
+  onRequestDeleteUser,
 }) => {
+  const { t } = useI18n();
   const [selectedPlan, setSelectedPlan] = useState<UserPlan>("BASIC");
   const [selectedStatus, setSelectedStatus] = useState<SubscriptionStatus>("ACTIVE");
   const [note, setNote] = useState("");
@@ -1002,6 +1008,37 @@ export const AdminUserDetailsModal: React.FC<AdminUserDetailsModalProps> = ({
               )}
             </section>
           </div>
+
+          {/* Danger Zone: Permanent User Account Deletion */}
+          {onRequestDeleteUser && (
+            <section className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/50 dark:bg-rose-950/20 p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <h4 className="text-sm font-semibold text-rose-900 dark:text-rose-200 flex items-center gap-2">
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span>{t("adminDeleteUser.dangerZoneTitle")}</span>
+                  </h4>
+                  <p className="text-xs text-rose-800/90 dark:text-rose-300/90 leading-relaxed">
+                    {isAdminProtectedOrSelfAccount(user, currentAdminUserId)
+                      ? t("adminDeleteUser.protectedNotice")
+                      : t("adminDeleteUser.dangerZoneDesc")}
+                  </p>
+                </div>
+
+                {!isAdminProtectedOrSelfAccount(user, currentAdminUserId) && (
+                  <button
+                    type="button"
+                    disabled={isActionBusy}
+                    onClick={() => onRequestDeleteUser(user)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>{t("adminDeleteUser.actionBtn")}</span>
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </div>

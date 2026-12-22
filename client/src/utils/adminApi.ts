@@ -20,7 +20,7 @@ import {
   getUtcDaysInMonth,
 } from "@shared/ocrCredits";
 import { computeAccumulatingAiCredits } from "@shared/aiCredits";
-import { getSupabaseClientAsync } from "./supabaseClient";
+import { getSupabaseClientAsync, loadSupabaseConfigAsync } from "./supabaseClient";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -2094,3 +2094,268 @@ export async function sendDeviceHeartbeat(
     // Non-blocking heartbeat must never fail user interaction
   }
 }
+
+const ADMIN_DELETE_UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isValidAdminDeleteEndpointUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol === "https:") return true;
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isLikelyAdminJwtShape(token: string): boolean {
+  const trimmed = token.trim();
+  if (!trimmed) return false;
+  const parts = trimmed.split(".");
+  return parts.length === 3 && parts.every((p) => p.length > 0);
+}
+
+/**
+ * UI-only eligibility helper. Authoritative authorization and protection checks
+ * are ALWAYS enforced server-side inside the `admin-delete-user` Edge Function.
+ */
+export function isAdminProtectedOrSelfAccount(
+  target: Pick<AdminUserRecord, "id" | "role" | "email">,
+  currentAdminUserId: string | null
+): boolean {
+  const cleanTargetId = String(target.id || "").trim().toLowerCase();
+  const cleanSelfId = String(currentAdminUserId || "").trim().toLowerCase();
+  if (cleanTargetId && cleanSelfId && cleanTargetId === cleanSelfId) {
+    return true;
+  }
+  if (normalizeUserRole(target.role) === "ADMIN") {
+    return true;
+  }
+  return isAdminEmail(target.email, getExtraAdminAllowlist());
+}
+
+export interface AdminDeleteUserEdgeResponse {
+  ok: boolean;
+  code: string;
+  error?: string;
+  deletedAt?: string;
+  storageDeletedCount?: number;
+  httpStatus?: number;
+  uncertainOutcome: boolean;
+}
+
+/**
+ * Invokes the dedicated `admin-delete-user` Supabase Edge Function.
+ * Never logs JWTs or secrets and never auto-retries destructive requests.
+ */
+export async function invokeAdminDeleteUserEdgeFunction(params: {
+  supabaseUrl: string;
+  publishableKey: string;
+  accessToken: string;
+  targetUserId: string;
+  confirmEmail: string;
+  fetchImpl?: typeof fetch;
+}): Promise<AdminDeleteUserEdgeResponse> {
+  const cleanBaseUrl = String(params.supabaseUrl || "")
+    .trim()
+    .replace(/\/+$/, "");
+  const cleanPublishableKey = String(params.publishableKey || "").trim();
+  const cleanAccessToken = String(params.accessToken || "").trim();
+  const cleanTargetUserId = String(params.targetUserId || "").trim();
+  const cleanConfirmEmail = String(params.confirmEmail || "").trim();
+
+  if (
+    !cleanBaseUrl ||
+    !cleanPublishableKey ||
+    !isValidAdminDeleteEndpointUrl(cleanBaseUrl)
+  ) {
+    return {
+      ok: false,
+      code: "SERVER_NOT_CONFIGURED",
+      error: "Admin user deletion endpoint is not configured properly.",
+      uncertainOutcome: false,
+    };
+  }
+
+  if (!isLikelyAdminJwtShape(cleanAccessToken)) {
+    return {
+      ok: false,
+      code: "INVALID_SESSION",
+      error: "Invalid or expired administrator session.",
+      uncertainOutcome: false,
+    };
+  }
+
+  if (!cleanTargetUserId || !ADMIN_DELETE_UUID_REGEX.test(cleanTargetUserId)) {
+    return {
+      ok: false,
+      code: "INVALID_TARGET_USER_ID",
+      error: "A valid target user ID is required.",
+      uncertainOutcome: false,
+    };
+  }
+
+  if (!cleanConfirmEmail) {
+    return {
+      ok: false,
+      code: "CONFIRMATION_EMAIL_MISMATCH",
+      error: "Target user email confirmation is required.",
+      uncertainOutcome: false,
+    };
+  }
+
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return {
+      ok: false,
+      code: "OFFLINE_NETWORK_ERROR",
+      error: "Device is offline.",
+      uncertainOutcome: false,
+    };
+  }
+
+  const endpoint = `${cleanBaseUrl}/functions/v1/admin-delete-user`;
+  const doFetch = params.fetchImpl || fetch;
+
+  try {
+    const res = await doFetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Bearer ${cleanAccessToken}`,
+        apikey: cleanPublishableKey,
+      },
+      body: JSON.stringify({
+        targetUserId: cleanTargetUserId,
+        confirmEmail: cleanConfirmEmail,
+      }),
+    });
+
+    const json = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      code?: string;
+      error?: string;
+      message?: string;
+      deletedAt?: string;
+      storageDeletedCount?: number;
+    };
+
+    if (!res.ok || !json?.ok) {
+      const serverCode =
+        typeof json?.code === "string" && json.code.trim()
+          ? json.code.trim()
+          : "";
+
+      if (
+        res.status === 401 ||
+        serverCode === "INVALID_SESSION" ||
+        serverCode === "AUTH_REQUIRED"
+      ) {
+        return {
+          ok: false,
+          code: serverCode || "INVALID_SESSION",
+          error: json?.error || json?.message || "Invalid or expired session.",
+          httpStatus: res.status,
+          uncertainOutcome: false,
+        };
+      }
+
+      if (res.status === 403 && serverCode === "CORS_ORIGIN_FORBIDDEN") {
+        return {
+          ok: false,
+          code: "CORS_ORIGIN_FORBIDDEN",
+          error: json?.error || "Origin not allowed.",
+          httpStatus: res.status,
+          uncertainOutcome: false,
+        };
+      }
+
+      if (
+        !serverCode &&
+        (res.status === 502 || res.status === 504 || res.status === 524)
+      ) {
+        return {
+          ok: false,
+          code: "DELETION_OUTCOME_UNCERTAIN",
+          error: "Gateway response lost before confirmation.",
+          httpStatus: res.status,
+          uncertainOutcome: true,
+        };
+      }
+
+      if (res.status >= 500 && !serverCode) {
+        return {
+          ok: false,
+          code: "SERVER_ERROR",
+          error: "Admin user deletion request failed on the server.",
+          httpStatus: res.status,
+          uncertainOutcome: false,
+        };
+      }
+
+      return {
+        ok: false,
+        code: serverCode || `HTTP_${res.status}`,
+        error:
+          json?.error ||
+          json?.message ||
+          `Admin user deletion request failed (${res.status}).`,
+        httpStatus: res.status,
+        uncertainOutcome: false,
+      };
+    }
+
+    return {
+      ok: true,
+      code: json.code || "USER_DELETED",
+      deletedAt: json.deletedAt,
+      storageDeletedCount:
+        typeof json.storageDeletedCount === "number"
+          ? json.storageDeletedCount
+          : undefined,
+      httpStatus: res.status,
+      uncertainOutcome: false,
+    };
+  } catch {
+    return {
+      ok: false,
+      code: "DELETION_OUTCOME_UNCERTAIN",
+      error: "Connection dropped before the server confirmed deletion.",
+      uncertainOutcome: true,
+    };
+  }
+}
+
+/**
+ * Loads public Supabase config and invokes `admin-delete-user` with a verified
+ * caller JWT provided by the active authenticated admin session.
+ */
+export async function adminDeleteUserAccount(params: {
+  accessToken: string;
+  targetUserId: string;
+  confirmEmail: string;
+}): Promise<AdminDeleteUserEdgeResponse> {
+  const config = await loadSupabaseConfigAsync();
+  if (!config?.url || !config?.publishableKey) {
+    return {
+      ok: false,
+      code: "SERVER_NOT_CONFIGURED",
+      error: "Supabase configuration is missing.",
+      uncertainOutcome: false,
+    };
+  }
+  return invokeAdminDeleteUserEdgeFunction({
+    supabaseUrl: config.url,
+    publishableKey: config.publishableKey,
+    accessToken: params.accessToken,
+    targetUserId: params.targetUserId,
+    confirmEmail: params.confirmEmail,
+  });
+}
+

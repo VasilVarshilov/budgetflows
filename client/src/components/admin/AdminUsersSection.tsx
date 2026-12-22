@@ -7,15 +7,20 @@ import {
   Search,
   Smartphone,
   Tablet,
+  Trash2,
 } from "lucide-react";
 import type { AdminCloudSyncStatus, AdminUserRecord } from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
 import type { UserRole } from "@shared/adminAccess";
+import { useI18n } from "@/i18n";
+import { isAdminProtectedOrSelfAccount } from "@/utils/adminApi";
 
 interface AdminUsersSectionProps {
   users: AdminUserRecord[];
+  currentAdminUserId?: string | null;
   freeCommunityMode?: boolean;
   onSelectUser: (user: AdminUserRecord) => void;
+  onRequestDeleteUser?: (user: AdminUserRecord) => void;
 }
 
 type SortField =
@@ -149,9 +154,12 @@ function renderDeviceMiniIcon(deviceLabel: string | null) {
 
 export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
   users,
+  currentAdminUserId = null,
   freeCommunityMode = false,
   onSelectUser,
+  onRequestDeleteUser,
 }) => {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [planFilter, setPlanFilter] = useState<PlanFilter>("ALL");
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("ALL");
@@ -374,6 +382,9 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                     {freeCommunityMode && <th className="py-3 px-3">Community AI</th>}
                     <th className="py-3 px-3">Devices</th>
                     <th className="py-3 px-4">Cloud Sync</th>
+                    {onRequestDeleteUser && (
+                      <th className="py-3 px-4 text-right">Actions</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -449,6 +460,25 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                       <td className="py-3 px-4 whitespace-nowrap">
                         {renderSyncBadge(u.cloudSyncStatus)}
                       </td>
+                      {onRequestDeleteUser && (
+                        <td className="py-3 px-4 whitespace-nowrap text-right">
+                          {!isAdminProtectedOrSelfAccount(u, currentAdminUserId) ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRequestDeleteUser(u);
+                              }}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-[11px] font-semibold transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>{t("adminDeleteUser.actionBtn")}</span>
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 dark:text-slate-500">—</span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -541,6 +571,31 @@ export const AdminUsersSection: React.FC<AdminUsersSectionProps> = ({
                     </div>
                   )}
                 </div>
+
+                {onRequestDeleteUser &&
+                  !isAdminProtectedOrSelfAccount(u, currentAdminUserId) && (
+                    <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex justify-end">
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRequestDeleteUser(u);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            onRequestDeleteUser(u);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-rose-50/80 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{t("adminDeleteUser.actionBtn")}</span>
+                      </span>
+                    </div>
+                  )}
               </button>
             ))}
           </div>

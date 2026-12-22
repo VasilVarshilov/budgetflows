@@ -15,10 +15,17 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Users,
+  X,
 } from "lucide-react";
 import type { UserRole } from "@shared/adminAccess";
-import { useSupabaseAuth } from "@/utils/supabaseAuthContext";
+import { useI18n } from "@/i18n";
+import { getSupabaseClientAsync } from "@/utils/supabaseClient";
 import {
+  resolveValidDeleteAccountAccessToken,
+  useSupabaseAuth,
+} from "@/utils/supabaseAuthContext";
+import {
+  adminDeleteUserAccount,
   adminUnbindGoogleDriveAccount,
   decideAdminUpgradeRequest,
   expireAdminUserTrial,
@@ -29,12 +36,14 @@ import {
   updateAdminRuntimeAiConfig,
   updateAdminUserPlan,
   updateAdminUserRole,
+  type AdminDeleteUserEdgeResponse,
 } from "@/utils/adminApi";
 import type { AdminOverviewResponse, AdminUserRecord } from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
 import type { SubscriptionStatus } from "@/types/supabase";
 import { AdminUsersSection } from "./AdminUsersSection";
 import { AdminUserDetailsModal } from "./AdminUserDetailsModal";
+import { AdminDeleteUserModal } from "./AdminDeleteUserModal";
 import { AdminUpgradeRequestsSection } from "./AdminUpgradeRequestsSection";
 import { AdminAnalyticsHealthSection } from "./AdminAnalyticsHealthSection";
 import { AdminAuditLogSection } from "./AdminAuditLogSection";
@@ -49,6 +58,7 @@ type AdminSectionTab =
   | "audit_log";
 
 export const AdminPortalTab: React.FC = () => {
+  const { t } = useI18n();
   const {
     user,
     isAdmin: isAuthorizedAdmin,
@@ -70,6 +80,8 @@ export const AdminPortalTab: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [deleteTargetUser, setDeleteTargetUser] = useState<AdminUserRecord | null>(null);
+  const [deleteSuccessBanner, setDeleteSuccessBanner] = useState<string | null>(null);
 
   const [showRuntimeControls, setShowRuntimeControls] = useState(false);
   const [draftFreeCommunityMode, setDraftFreeCommunityMode] = useState(true);
@@ -343,6 +355,62 @@ export const AdminPortalTab: React.FC = () => {
     await Promise.all([loadOverview({ silent: true }), refreshAccountState()]);
   };
 
+  const handleConfirmDeleteUser = async (
+    targetUser: AdminUserRecord,
+    confirmEmail: string
+  ): Promise<AdminDeleteUserEdgeResponse> => {
+    if (!user?.id) {
+      return {
+        ok: false,
+        code: "SESSION_EXPIRED",
+        error: "Administrator session required.",
+        uncertainOutcome: false,
+      };
+    }
+
+    const activeClient = await getSupabaseClientAsync();
+    if (!activeClient) {
+      return {
+        ok: false,
+        code: "SERVER_NOT_CONFIGURED",
+        error: "Supabase client is not configured.",
+        uncertainOutcome: false,
+      };
+    }
+
+    const tokenCheck = await resolveValidDeleteAccountAccessToken(
+      activeClient,
+      user.id
+    );
+    if (!tokenCheck.ok) {
+      return {
+        ok: false,
+        code: tokenCheck.code,
+        error: tokenCheck.error,
+        uncertainOutcome: false,
+      };
+    }
+
+    const result = await adminDeleteUserAccount({
+      accessToken: tokenCheck.accessToken,
+      targetUserId: targetUser.id,
+      confirmEmail,
+    });
+
+    if (result.ok) {
+      setDeleteTargetUser(null);
+      if (selectedUserId === targetUser.id) {
+        setSelectedUserId(null);
+      }
+      setDeleteSuccessBanner(
+        t("adminDeleteUser.successMessage").replace("{email}", targetUser.email)
+      );
+      await loadOverview({ silent: true });
+    }
+
+    return result;
+  };
+
   // Defense-in-depth: never render admin telemetry if user is not on allowlist
   if (!isAuthorizedAdmin) {
     return (
@@ -430,6 +498,26 @@ export const AdminPortalTab: React.FC = () => {
           <span>Refresh Telemetry</span>
         </button>
       </div>
+
+      {deleteSuccessBanner && (
+        <div
+          role="status"
+          className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/90 dark:bg-emerald-950/35 px-4 py-3 flex items-center justify-between gap-3 text-xs font-medium text-emerald-900 dark:text-emerald-200"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="truncate">{deleteSuccessBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDeleteSuccessBanner(null)}
+            aria-label={t("common.close")}
+            className="p-1 rounded-lg text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100/70 dark:hover:bg-emerald-900/40 shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Community Mode & OCR Guardrail Status Banner */}
       {(() => {
@@ -1218,8 +1306,13 @@ export const AdminPortalTab: React.FC = () => {
           {activeSection === "users" && (
             <AdminUsersSection
               users={overview.users}
+              currentAdminUserId={user?.id || null}
               freeCommunityMode={Boolean(overview.runtimeMode?.freeCommunityMode ?? freeCommunityMode)}
               onSelectUser={(u) => setSelectedUserId(u.id)}
+              onRequestDeleteUser={(u) => {
+                setDeleteSuccessBanner(null);
+                setDeleteTargetUser(u);
+              }}
             />
           )}
 
@@ -1272,6 +1365,18 @@ export const AdminPortalTab: React.FC = () => {
         onUpdateRole={handleUpdateUserRole}
         onRecoverProfile={handleRecoverUserProfile}
         onUnbindGoogleDrive={handleUnbindGoogleDrive}
+        onRequestDeleteUser={(u) => {
+          setDeleteSuccessBanner(null);
+          setDeleteTargetUser(u);
+        }}
+      />
+
+      {/* Permanent User Deletion Confirmation Modal */}
+      <AdminDeleteUserModal
+        targetUser={deleteTargetUser}
+        onClose={() => setDeleteTargetUser(null)}
+        onConfirmDelete={handleConfirmDeleteUser}
+        onRefreshUsers={() => loadOverview({ silent: true })}
       />
     </div>
   );
