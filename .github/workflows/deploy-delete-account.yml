@@ -36,7 +36,7 @@ jobs:
         run: npm ci
 
       - name: Setup official Supabase CLI (pinned v3.6.0)
-        uses: supabase/setup-cli@v1
+        uses: supabase/setup-cli@v3
         with:
           version: "3.6.0"
 
