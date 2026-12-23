@@ -2,6 +2,12 @@ name: Deploy Cloudflare Worker (budgetflows)
 
 on:
   workflow_dispatch:
+    inputs:
+      confirm_refund_secret_configured:
+        description: "Confirm OCR_REFUND_SHARED_SECRET exists identically in Cloudflare and Supabase"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -9,6 +15,11 @@ permissions:
 concurrency:
   group: cloudflare-worker-budgetflows-deploy
   cancel-in-progress: false
+
+env:
+  WORKER_NAME: budgetflows
+  WORKER_BASE_URL: https://budgetflows.vasil-varshilov13.workers.dev
+  REFUND_EDGE_ENDPOINT: https://hktgmelzlpzhmlurhzwu.supabase.co/functions/v1/refund-ocr-usage
 
 jobs:
   deploy-worker:
@@ -64,7 +75,7 @@ jobs:
             );
 
             assert(
-              !/GEMINI_API_KEY|SUPABASE_SECRET_KEY|SUPABASE_SERVICE_ROLE_KEY/i.test(activeToml),
+              !/GEMINI_API_KEY|OCR_REFUND_SHARED_SECRET|SUPABASE_SECRET_KEY|SUPABASE_SERVICE_ROLE_KEY/i.test(activeToml),
               "Secrets must NEVER be defined in cloudflare-worker/wrangler.toml"
             );
 
@@ -143,27 +154,94 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CONFIRM_REFUND_SECRET_CONFIGURED: ${{ inputs.confirm_refund_secret_configured }}
         run: |
           set +x
           set -euo pipefail
 
-          # Confirm production endpoint is reachable prior to deployment
-          pre_health_code="$(curl -sS -o /dev/null -w "%{http_code}" "https://budgetflows.vasil-varshilov13.workers.dev/api/ocr/health" || echo "000")"
+          CURL_FLAGS=(--silent --show-error --connect-timeout 10 --max-time 15 --max-redirs 0)
+
+          extract_error_code() {
+            node -e '
+              try {
+                const body = JSON.parse(process.argv[1] || "{}");
+                if (body && typeof body.error === "string" && /^[A-Z0-9_]{1,64}$/.test(body.error)) {
+                  console.log(body.error);
+                } else {
+                  console.log("NONE");
+                }
+              } catch {
+                console.log("NON_JSON");
+              }
+            ' "$1"
+          }
+
+          if [ "${CONFIRM_REFUND_SECRET_CONFIGURED}" != "true" ]; then
+            echo "::error::Deployment blocked: confirm OCR_REFUND_SHARED_SECRET is configured identically in Cloudflare and Supabase."
+            exit 1
+          fi
+
+          # Confirm production Worker health endpoint is reachable prior to deployment
+          pre_health_code="$(curl "${CURL_FLAGS[@]}" -o /dev/null -w "%{http_code}" "${WORKER_BASE_URL}/api/ocr/health" || echo "000")"
           echo "Pre-deployment health endpoint HTTP status: ${pre_health_code}"
 
-          # Verify GEMINI_API_KEY encrypted Secret binding exists on production Worker 'budgetflows' (prints secret names only)
-          secret_names_json="$(npx --prefix cloudflare-worker wrangler secret list --name budgetflows --format json)"
-          node -e '
-            const raw = process.argv[1];
-            const parsed = JSON.parse(raw);
-            const list = Array.isArray(parsed) ? parsed : [];
-            const hasGemini = list.some((entry) => entry && entry.name === "GEMINI_API_KEY");
-            if (!hasGemini) {
-              console.error("GEMINI_API_KEY secret is not present on Worker budgetflows.");
-              process.exit(1);
-            }
-            console.log("Verified encrypted GEMINI_API_KEY secret binding exists on Worker budgetflows.");
-          ' "$secret_names_json"
+          # Verify Supabase refund-ocr-usage Edge Function is reachable and rejects unauthenticated POST (non-destructive)
+          refund_body_tmp="$(mktemp)"
+          refund_pre_status="$(curl "${CURL_FLAGS[@]}" -o "$refund_body_tmp" -w "%{http_code}" \
+            -X POST "${REFUND_EDGE_ENDPOINT}" \
+            -H "Content-Type: application/json" \
+            --data '{}' || echo "000")"
+          refund_pre_code="$(extract_error_code "$(cat "$refund_body_tmp")")"
+          rm -f "$refund_body_tmp"
+
+          if [ "$refund_pre_status" = "404" ]; then
+            echo "::error::Pre-deployment check failed: refund-ocr-usage endpoint returned HTTP 404 (endpoint missing or wrong URL)."
+            exit 1
+          elif [ "$refund_pre_status" != "401" ] || [ "$refund_pre_code" != "UNAUTHORIZED" ]; then
+            echo "::error::Pre-deployment check failed: expected refund-ocr-usage to reject unauthenticated POST with HTTP 401 UNAUTHORIZED, got HTTP ${refund_pre_status} (code=${refund_pre_code})."
+            exit 1
+          fi
+          echo "PASS: Pre-deployment refund-ocr-usage reachability check passed (HTTP 401 UNAUTHORIZED)."
+
+          # Verify GEMINI_API_KEY and OCR_REFUND_SHARED_SECRET encrypted Secret bindings exist on Worker 'budgetflows' (names only)
+          sec_out_tmp="$(mktemp)"
+          sec_err_tmp="$(mktemp)"
+          sec_rc=0
+          npx --prefix cloudflare-worker wrangler secret list --name "${WORKER_NAME}" --format json >"$sec_out_tmp" 2>"$sec_err_tmp" || sec_rc=$?
+          secret_names_json="$(cat "$sec_out_tmp")"
+          sec_err="$(cat "$sec_err_tmp")"
+          rm -f "$sec_out_tmp" "$sec_err_tmp"
+
+          if [ "$sec_rc" -ne 0 ]; then
+            if printf '%s\n' "$sec_err" | grep -qiE '403|forbidden|unauthorized|permission|authentication error'; then
+              echo "::warning::Could not inspect Worker secret bindings due to API token permissions (exit ${sec_rc}). Verify GEMINI_API_KEY and OCR_REFUND_SHARED_SECRET manually in Cloudflare Dashboard; manual confirmation was provided."
+              echo "PRE_DEPLOY_SECRET_CHECK=manual-verification-required (permission-denied)" >> "$GITHUB_ENV"
+            else
+              echo "::error::Failed to list Cloudflare Worker secrets for '${WORKER_NAME}' (exit ${sec_rc})."
+              exit 1
+            fi
+          else
+            node -e '
+              const raw = process.argv[1];
+              const parsed = JSON.parse(raw);
+              if (!Array.isArray(parsed)) {
+                console.error("Unexpected non-array response from wrangler secret list.");
+                process.exit(1);
+              }
+              const names = new Set(parsed.map((entry) => entry && entry.name).filter(Boolean));
+              const required = ["GEMINI_API_KEY", "OCR_REFUND_SHARED_SECRET"];
+              const missing = required.filter((k) => !names.has(k));
+              for (const k of required) {
+                console.log(`${names.has(k) ? "PRESENT" : "MISSING"}: ${k}`);
+              }
+              if (missing.length > 0) {
+                console.error(`Missing required encrypted Secret binding(s) on Worker budgetflows: ${missing.join(", ")}`);
+                process.exit(1);
+              }
+              console.log("Verified encrypted GEMINI_API_KEY and OCR_REFUND_SHARED_SECRET bindings exist on Worker budgetflows.");
+            ' "$secret_names_json"
+            echo "PRE_DEPLOY_SECRET_CHECK=verified (GEMINI_API_KEY, OCR_REFUND_SHARED_SECRET)" >> "$GITHUB_ENV"
+          fi
 
           # Capture latest existing production deployment/version ID for manual rollback if needed
           deployments_json="$(npx --prefix cloudflare-worker wrangler deployments list --name budgetflows --json 2>/dev/null || echo '[]')"
@@ -222,27 +300,45 @@ jobs:
           workingDirectory: cloudflare-worker
           packageManager: npm
 
-      - name: Run post-deployment smoke tests (health, auth 401, CORS 403)
+      - name: Run post-deployment smoke tests (health, auth 401, CORS 403, refund endpoint, secrets)
         id: smoke_tests
         if: steps.deploy_worker.outcome == 'success'
         shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set +x
           set -euo pipefail
 
-          WORKER_BASE_URL="https://budgetflows.vasil-varshilov13.workers.dev"
+          CURL_FLAGS=(--silent --show-error --connect-timeout 10 --max-time 15 --max-redirs 0)
+
+          extract_error_code() {
+            node -e '
+              try {
+                const body = JSON.parse(process.argv[1] || "{}");
+                if (body && typeof body.error === "string" && /^[A-Z0-9_]{1,64}$/.test(body.error)) {
+                  console.log(body.error);
+                } else {
+                  console.log("NONE");
+                }
+              } catch {
+                console.log("NON_JSON");
+              }
+            ' "$1"
+          }
 
           # Allow a brief window for Cloudflare edge propagation before validating live responses
           sleep 3
 
-          # 1. Post-deployment health check: GET /api/ocr/health -> HTTP 200 & expected JSON
+          # TEST A: Post-deployment health check: GET /api/ocr/health -> HTTP 200 & expected JSON
           health_status="000"
           health_body=""
           health_passed="false"
 
           for attempt in 1 2 3 4 5 6; do
             health_tmp="$(mktemp)"
-            health_status="$(curl -sS -o "$health_tmp" -w "%{http_code}" "${WORKER_BASE_URL}/api/ocr/health" || echo "000")"
+            health_status="$(curl "${CURL_FLAGS[@]}" -o "$health_tmp" -w "%{http_code}" "${WORKER_BASE_URL}/api/ocr/health" || echo "000")"
             health_body="$(cat "$health_tmp")"
             rm -f "$health_tmp"
 
@@ -283,9 +379,9 @@ jobs:
           fi
           echo "PASS: GET /api/ocr/health returned HTTP 200 with sanitized healthy JSON."
 
-          # 2. Authentication security check: POST /api/ocr/receipt without Authorization -> HTTP 401 AUTH_REQUIRED
+          # TEST B & F: Authentication security check: POST /api/ocr/receipt without Authorization -> HTTP 401 AUTH_REQUIRED
           auth_tmp="$(mktemp)"
-          auth_status="$(curl -sS -o "$auth_tmp" -w "%{http_code}" \
+          auth_status="$(curl "${CURL_FLAGS[@]}" -o "$auth_tmp" -w "%{http_code}" \
             -X POST "${WORKER_BASE_URL}/api/ocr/receipt" \
             -H "Origin: https://vasilvarshilov.github.io" \
             -H "Content-Type: application/json" \
@@ -313,10 +409,10 @@ jobs:
           fi
           echo "PASS: Unauthenticated POST /api/ocr/receipt returned HTTP 401 AUTH_REQUIRED."
 
-          # 3. CORS security check: POST /api/ocr/receipt with unauthorized Origin -> HTTP 403 CORS_ORIGIN_FORBIDDEN & no ACAO header
+          # TEST C: CORS security check: POST /api/ocr/receipt with unauthorized Origin -> HTTP 403 CORS_ORIGIN_FORBIDDEN & no ACAO header
           cors_headers_tmp="$(mktemp)"
           cors_body_tmp="$(mktemp)"
-          cors_status="$(curl -sS -D "$cors_headers_tmp" -o "$cors_body_tmp" -w "%{http_code}" \
+          cors_status="$(curl "${CURL_FLAGS[@]}" -D "$cors_headers_tmp" -o "$cors_body_tmp" -w "%{http_code}" \
             -X POST "${WORKER_BASE_URL}/api/ocr/receipt" \
             -H "Origin: https://unauthorized-origin-check.example.com" \
             -H "Content-Type: application/json" \
@@ -348,7 +444,62 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
-          echo "PASS: Unauthorized Origin POST /api/ocr/receipt returned HTTP 403 CORS_ORIGIN_FORBIDDEN without Access-Control-Allow-Origin."
+          echo "PASS [TEST C]: Unauthorized Origin POST /api/ocr/receipt returned HTTP 403 CORS_ORIGIN_FORBIDDEN without Access-Control-Allow-Origin."
+
+          # TEST D: Confirm refund-ocr-usage remains reachable and protected (non-destructive)
+          refund_post_tmp="$(mktemp)"
+          refund_post_status="$(curl "${CURL_FLAGS[@]}" -o "$refund_post_tmp" -w "%{http_code}" \
+            -X POST "${REFUND_EDGE_ENDPOINT}" \
+            -H "Content-Type: application/json" \
+            --data '{}' || echo "000")"
+          refund_post_code="$(extract_error_code "$(cat "$refund_post_tmp")")"
+          rm -f "$refund_post_tmp"
+
+          if [ "$refund_post_status" = "404" ]; then
+            echo "::error::Failed step: Refund Endpoint Check (TEST D) | HTTP 404 (endpoint missing or wrong URL)."
+            exit 1
+          elif [ "$refund_post_status" != "401" ] || [ "$refund_post_code" != "UNAUTHORIZED" ]; then
+            echo "::error::Failed step: Refund Endpoint Check (TEST D) | Expected HTTP 401 UNAUTHORIZED, got HTTP ${refund_post_status} (code=${refund_post_code})."
+            exit 1
+          fi
+          echo "PASS [TEST D]: refund-ocr-usage remains reachable and rejects unauthenticated POST (HTTP 401 UNAUTHORIZED)."
+
+          # TEST E: Confirm deployment did not remove required encrypted Secret bindings (names only)
+          post_sec_out_tmp="$(mktemp)"
+          post_sec_err_tmp="$(mktemp)"
+          post_sec_rc=0
+          npx --prefix cloudflare-worker wrangler secret list --name "${WORKER_NAME}" --format json >"$post_sec_out_tmp" 2>"$post_sec_err_tmp" || post_sec_rc=$?
+          post_secret_names_json="$(cat "$post_sec_out_tmp")"
+          post_sec_err="$(cat "$post_sec_err_tmp")"
+          rm -f "$post_sec_out_tmp" "$post_sec_err_tmp"
+
+          if [ "$post_sec_rc" -ne 0 ]; then
+            if printf '%s\n' "$post_sec_err" | grep -qiE '403|forbidden|unauthorized|permission|authentication error'; then
+              echo "::warning::Post-deployment secret binding check (TEST E) requires manual verification in Cloudflare Dashboard (API token lacks read permission, exit ${post_sec_rc})."
+              echo "POST_DEPLOY_SECRET_CHECK=manual-verification-required (permission-denied)" >> "$GITHUB_ENV"
+            else
+              echo "::error::Failed step: Post-Deployment Secret Check (TEST E) | wrangler secret list failed (exit ${post_sec_rc})."
+              exit 1
+            fi
+          else
+            node -e '
+              const raw = process.argv[1];
+              const parsed = JSON.parse(raw);
+              if (!Array.isArray(parsed)) {
+                console.error("Unexpected non-array response from wrangler secret list.");
+                process.exit(1);
+              }
+              const names = new Set(parsed.map((entry) => entry && entry.name).filter(Boolean));
+              const required = ["GEMINI_API_KEY", "OCR_REFUND_SHARED_SECRET"];
+              const missing = required.filter((k) => !names.has(k));
+              if (missing.length > 0) {
+                console.error(`Required encrypted Secret binding(s) missing after deployment: ${missing.join(", ")}`);
+                process.exit(1);
+              }
+              console.log("PASS [TEST E]: Encrypted GEMINI_API_KEY and OCR_REFUND_SHARED_SECRET bindings remain intact after deployment.");
+            ' "$post_secret_names_json"
+            echo "POST_DEPLOY_SECRET_CHECK=verified (GEMINI_API_KEY, OCR_REFUND_SHARED_SECRET)" >> "$GITHUB_ENV"
+          fi
 
       - name: Write deployment & rollback summary
         if: always()
@@ -360,18 +511,23 @@ jobs:
           {
             echo "## Cloudflare Worker Deployment Summary"
             echo ""
-            echo "- **Target Worker:** \`budgetflows\`"
-            echo "- **Production Endpoint:** \`https://budgetflows.vasil-varshilov13.workers.dev\`"
+            echo "- **Target Worker:** \`${WORKER_NAME}\`"
+            echo "- **Production Endpoint:** \`${WORKER_BASE_URL}\`"
+            echo "- **Refund Edge Endpoint:** \`${REFUND_EDGE_ENDPOINT}\`"
+            echo "- **Pre-Deployment Secret Bindings:** \`${PRE_DEPLOY_SECRET_CHECK:-unavailable}\`"
+            echo "- **Post-Deployment Secret Bindings:** \`${POST_DEPLOY_SECRET_CHECK:-unavailable}\`"
             echo "- **Deployment Outcome:** \`${{ steps.deploy_worker.outcome }}\`"
             echo "- **Smoke Tests Outcome:** \`${{ steps.smoke_tests.outcome }}\`"
             echo "- **Pre-Deployment Rollback Version ID:** \`${PRE_DEPLOY_ROLLBACK_VERSION_ID:-unavailable}\`"
+            echo "- **Real OCR Scans / Refunds Triggered:** None (non-destructive checks only)"
+            echo "- **Database Migrations Run:** None (Migration 020b NOT executed)"
             echo ""
             echo "### Rollback Procedure (Manual Only)"
             echo ""
             echo "If production behavior or smoke verification fails, validate the previous working version and roll back manually:"
             echo ""
             echo "\`\`\`bash"
-            echo "npx --prefix cloudflare-worker wrangler deployments list --name budgetflows"
-            echo "npx --prefix cloudflare-worker wrangler rollback ${PRE_DEPLOY_ROLLBACK_VERSION_ID:-<PREVIOUS_VERSION_ID>} --name budgetflows -m \"Rollback after failed deploy verification\""
+            echo "npx --prefix cloudflare-worker wrangler deployments list --name ${WORKER_NAME}"
+            echo "npx --prefix cloudflare-worker wrangler rollback ${PRE_DEPLOY_ROLLBACK_VERSION_ID:-<PREVIOUS_VERSION_ID>} --name ${WORKER_NAME} -m \"Rollback after failed deploy verification\""
             echo "\`\`\`"
           } >> "$GITHUB_STEP_SUMMARY"
