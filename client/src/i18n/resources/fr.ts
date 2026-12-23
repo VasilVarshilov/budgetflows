@@ -3526,6 +3526,10 @@ export const fr: TranslationShape<TranslationSchema> = {
     settingsSectionSubtitle: "Consultez à tout moment la Politique de confidentialité et les Conditions d'utilisation de Budget Force 365.",
     privacyCardDesc: "Découvrez comment fonctionnent vos données financières, la synchro Supabase, l'OCR Gemini, les sauvegardes Google Drive et le lien externe Revolut.",
     termsCardDesc: "Consultez les conditions d'utilisation gratuite, les limites techniques OCR, le soutien volontaire et la suppression du compte.",
+    privacyUpdateBannerTitle: "Politique de confidentialité mise à jour (2026-12-23)",
+    privacyUpdateBannerBody: "Nous avons précisé les informations sur les enregistrements mensuels pseudonymisés à courte durée contre l'abus OCR (activés uniquement après mise en service et vérification du nettoyage planifié). Aucune nouvelle acceptation des Conditions n'est requise et la suppression du compte reste inchangée. Questions ou opposition (art. 21 RGPD) : vasil.varshilov@yahoo.com.",
+    privacyUpdateBannerAction: "Lire la politique",
+    privacyUpdateBannerDismissAria: "Fermer l'avis de confidentialité",
   },
   accountDeletion: {
     manageAccountBtn: "Compte et suppression",

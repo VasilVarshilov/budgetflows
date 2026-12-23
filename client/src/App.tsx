@@ -33,6 +33,7 @@ import { AiAnalysisTab } from "@/components/analysis/AiAnalysisTab";
 import { HomeInventoryTab, type InventoryQuickFilter } from "@/components/inventory/HomeInventoryTab";
 import { SubscriptionUsageSection, type SettingsSubTab } from "@/components/subscription/SubscriptionUsageSection";
 import { LegalDocumentModal } from "@/components/legal/LegalDocumentModal";
+import { PrivacyUpdateBanner } from "@/components/legal/PrivacyUpdateBanner";
 import type { LegalDocKind } from "@/components/legal/legalTypes";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { LanguageSwitcher } from "@/components/ui/LanguageSwitcher";
@@ -2339,6 +2340,11 @@ const AppContent: React.FC = () => {
           </div>
         </div>
       )}
+
+      <PrivacyUpdateBanner
+        userId={activeUid}
+        onOpenPrivacy={() => setLegalModalDoc("privacy")}
+      />
 
       {/* Main Content (keyed by activeUid + workspaceRevision so switching accounts cleanly remounts all local tab state) */}
       <main

@@ -33,6 +33,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
             "Inventario del Hogar: Artículos, estancias, categorías, compras, garantías y fotos en Supabase Cloud Storage.",
             "Recibos, OCR e IA: Imágenes subidas, texto/artículos extraídos, consultas IA e identificadores (`request_id`) para límites técnicos e idempotencia.",
             "Almacenamiento local y seguridad: `localStorage` y `sessionStorage` para caché sin conexión y preferencias, junto con registros técnicos de uso, tasa, seguridad y auditoría en Supabase y Cloudflare Worker.",
+            "Datos contra abuso de cuotas OCR (datos personales seudonimizados): Al activarse el mecanismo, se tratan datos seudonimizados limitados para evitar reinicios de créditos OCR mediante borrado y nuevo registro: un identificador HMAC-SHA256 con clave derivado del correo normalizado (datos personales seudonimizados conforme al RGPD, no anónimos), versión de clave, mes contable UTC, día inicial elegible, consumo mensual de OCR, fechas de caducidad y actualización, y vinculaciones temporales de solicitud para reembolsos seguros. No se guardan correos en texto claro, nombres, imágenes ni contenido de recibos, transacciones financieras, direcciones IP ni huellas de dispositivo.",
           ],
         },
         {
@@ -42,7 +43,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           bullets: [
             "Prestación del servicio (Art. 6.1.b): Inicio de sesión, Google Login, sincronización en Supabase, cálculos financieros, Inventario, IA y escaneo OCR.",
             "Consentimiento (Art. 6.1.a): Conexión opcional de Google Drive (`appDataFolder`) y aceptación de los Términos.",
-            "Interés legítimo (Art. 6.1.f): Protección del Worker OCR frente a abusos, límites técnicos de uso, límites de tasa y registros de seguridad/eliminación sin datos personales.",
+            "Interés legítimo (Art. 6.1.f): Protección del Worker OCR frente a abusos, límites técnicos de uso, límites de tasa, registros de seguridad/eliminación seudonimizados, evitar la reasignación repetida de créditos OCR mensuales ya consumidos, proteger la capacidad compartida del servicio gratuito, reducir el agotamiento injusto de los límites globales y ayudar a controlar los costes de procesamiento de IA.",
             "Obligación legal (Art. 6.1.c): Cumplimiento de la legislación aplicable de Bulgaria y la Unión Europea.",
           ],
         },
@@ -87,7 +88,8 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
             "Registros de plataforma Supabase (Auth, PostgreSQL, API y Edge Functions): Gestionados según la configuración operativa de Supabase; al borrar la cuenta se elimina su usuario Auth y datos de la app, mientras los registros de plataforma siguen la retención del proveedor.",
             "Cloudflare Worker (`budgetflows`): Diagnósticos según retención operativa de Cloudflare; controles en memoria caducan automáticamente tras 60 segundos (límites por IP/usuario) y 5 minutos (bloqueo por fallos de autenticación e idempotencia `request_id`).",
             "Registros de uso OCR e IA: Las filas por usuario (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) aplican créditos diarios UTC acumulables y topes mensuales (sin traslado al mes siguiente) y se eliminan por completo al borrar la cuenta; los contadores globales agregados sin datos personales (`ocr_global_usage_counters`) se mantienen para proteger los límites del servicio.",
-            "Auditoría administrativa y eliminación: `admin_audit_logs` no tiene caducidad automática, pero anonimiza los datos personales al borrar la cuenta. El estado transitorio `account_deletion_requests` (incluido su bloqueo de 15 minutos) se elimina al finalizar, y `account_deletion_logs` conserva un hash HMAC-SHA256 irreversible sin datos personales para integridad de seguridad.",
+            "Registros contra abuso OCR y continuidad tras eliminación: Un registro seudonimizado mínimo (identificador HMAC-SHA256 del correo — datos personales seudonimizados, no anónimos) y una vinculación temporal de reembolso se conservan solo hasta el final del mes calendario UTC en curso más un margen técnico de 24 horas para reembolsos legítimos por fallos. Por ejemplo, un registro de diciembre sigue vigente hasta el 31 de diciembre a las 23:59:59 UTC, queda inactivo el 1 de enero a las 00:00 UTC y alcanza su caducidad técnica el 2 de enero a las 00:00 UTC. Una vez habilitada y verificada en producción la tarea programada de limpieza (requisito previo a activar el control), la eliminación física está programada diariamente a las 02:15 UTC (por lo que puede producirse aproximadamente 2 horas y 15 minutos después de la caducidad técnica, no exactamente a las 00:00 UTC), y la finalización independiente de claves criptográficas caducadas se ejecuta a las 02:25 UTC. La vinculación se borra de inmediato tras un reembolso válido; las vinculaciones de escaneos OCR correctos o no reembolsados pueden permanecer temporalmente hasta la caducidad mensual y la eliminación física programada (sin correos en texto claro ni contenido de recibos). Al eliminar la cuenta se suprimen la cuenta Auth, los datos financieros, el inventario y los registros normales de uso OCR, mientras que un registro seudonimizado mínimo puede permanecer temporalmente hasta su eliminación programada tras la caducidad. Volver a registrarse con el mismo correo durante el mismo mes UTC no reinicia créditos ya consumidos; no hay bloqueo permanente y los usuarios siguen acumulando nuevos créditos en días UTC posteriores. Las copias de Google Drive no se ven afectadas.",
+            "Auditoría administrativa y eliminación: `admin_audit_logs` no tiene caducidad automática, pero anonimiza los datos personales al borrar la cuenta. El estado transitorio `account_deletion_requests` (incluido su bloqueo de 15 minutos) se elimina al finalizar, y `account_deletion_logs` conserva un identificador HMAC-SHA256 con clave (datos personales seudonimizados mientras exista la clave, junto con método de acceso, indicador de prueba y fecha) sin caducidad automática configurada actualmente, para integridad de seguridad.",
             "Copias cifradas en GitHub Actions y copias descargadas: Los artefactos cifrados AES-256-GCM en GitHub Actions (`budget-force-365-supabase-backup`) tienen retención automática configurada de 7 días (`retention-days: 7`). Las copias existentes no se borran inmediatamente al eliminar una cuenta; los artefactos caducan a los 7 días y las copias descargadas localmente o guardadas en Google Drive (`appDataFolder`) permanecen bajo su control hasta su eliminación manual.",
           ],
         },
@@ -95,7 +97,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "rights",
           heading: "9. Sus Derechos y Autoridad de Control",
           paragraphs: [
-            "Puede acceder, rectificar, exportar (JSON/CSV), limitar, oponerse, retirar consentimientos y eliminar su cuenta en `Ajustes → Cuenta y eliminación` escribiendo también a Vasil Varshilov a vasil.varshilov@yahoo.com.",
+            "Puede acceder, rectificar, exportar (JSON/CSV), limitar, oponerse al tratamiento basado en interés legítimo conforme al Art. 21 del RGPD, retirar consentimientos y solicitar la supresión o eliminar su cuenta en `Ajustes → Cuenta y eliminación` escribiendo también a Vasil Varshilov a vasil.varshilov@yahoo.com. Cada oposición o solicitud de supresión se evalúa individualmente según las bases legales aplicables; la oposición no prevalece automáticamente sobre motivos legítimos imperiosos, ni la prevención de abusos justifica rechazar de forma automática toda solicitud de supresión.",
             "También puede reclamar ante su autoridad local de la UE/EEE o ante la autoridad de control búlgara: Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), web: https://cpdp.bg/, correo: kzld@cpdp.bg, dirección: 2 Prof. Tsvetan Lazarov Blvd., 1592 Sofía, Bulgaria. Nota: Esta es la dirección de la autoridad supervisora búlgara, no la dirección del desarrollador.",
           ],
         },
@@ -115,7 +117,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "changes",
           heading: "12. Cambios en la Política",
           paragraphs: [
-            "Esta revisión aprobada tiene fecha del 20 de diciembre de 2026 (`2026-12-20`). Cualquier actualización futura actualizará la versión y la fecha mostradas en la aplicación.",
+            "Esta revisión aprobada tiene fecha del 23 de diciembre de 2026 (`2026-12-23`). Cualquier actualización futura actualizará la versión y la fecha mostradas en la aplicación.",
           ],
         },
       ],
@@ -285,6 +287,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
             "Inventaire Domestique : Articles, pièces, catégories, achats, garanties et photos dans Supabase Cloud Storage.",
             "Reçus, OCR & IA : Photos envoyées, articles extraits, requêtes IA et identifiants `request_id` pour les limites techniques et l'idempotence.",
             "Stockage local & sécurité : `localStorage`/`sessionStorage` pour le cache hors ligne et préférences, ainsi que les journaux techniques d'usage, de débit, de sécurité et d'audit dans Supabase et Cloudflare Worker.",
+            "Données contre l'abus de quotas OCR (données personnelles pseudonymisées) : Lors de l'activation du mécanisme, un enregistrement pseudonymisé limité est traité pour éviter la réinitialisation des crédits OCR après suppression et réinscription : un identifiant HMAC-SHA256 avec clé dérivé de l'e-mail normalisé (données personnelles pseudonymisées selon le RGPD, non anonymes), version de clé, mois comptable UTC, jour initial d'éligibilité, consommation mensuelle OCR, dates d'expiration et de mise à jour, ainsi qu'un lien temporaire de requête pour des remboursements sécurisés. Aucune adresse e-mail en clair, nom, image ou contenu de reçu, transaction financière, adresse IP ni empreinte d'appareil n'y est stocké.",
           ],
         },
         {
@@ -294,7 +297,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           bullets: [
             "Fourniture du service (art. 6(1)(b)) : Connexion, Google Login, synchronisation Supabase, calculs, inventaire, IA et scans OCR.",
             "Consentement (art. 6(1)(a)) : Connexion optionnelle à Google Drive (`appDataFolder`) et acceptation des Conditions.",
-            "Intérêt légitime (art. 6(1)(f)) : Sécurisation du Worker OCR, limites techniques et de débit, et empreintes anonymes de suppression.",
+            "Intérêt légitime (art. 6(1)(f)) : Sécurisation du Worker OCR, limites techniques et de débit, journaux de suppression pseudonymisés, prévention de la réallocation répétée de crédits OCR mensuels déjà consommés, protection de la capacité partagée gratuite, réduction de l'épuisement injuste des limites globales et maîtrise des coûts de traitement IA.",
             "Obligation légale (art. 6(1)(c)) : Conformité au droit bulgare et européen applicable.",
           ],
         },
@@ -339,7 +342,8 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
             "Journaux plateforme Supabase (Auth, PostgreSQL, API et Edge Functions) : Gérés selon les durées opérationnelles de Supabase ; la suppression du compte efface l'utilisateur Auth et les données applicatives, tandis que les journaux plateforme suivent la rétention du fournisseur.",
             "Cloudflare Worker (`budgetflows`) : Diagnostics soumis aux règles Cloudflare ; fenêtres de sécurité en mémoire expirant automatiquement après 60 secondes (limites IP/utilisateur) et 5 minutes (protection anti-échecs auth et cache `request_id`).",
             "Registres OCR & IA : Les lignes par utilisateur (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) appliquent les crédits quotidiens UTC cumulables et plafonds mensuels (sans report au mois suivant) et sont effacées lors de la suppression du compte ; les compteurs globaux agrégés non personnels (`ocr_global_usage_counters`) demeurent pour les seuils de service.",
-            "Audit administratif et suppression : `admin_audit_logs` n'expire pas automatiquement mais anonymise les données personnelles lors de la suppression du compte. `account_deletion_requests` (dont le verrouillage de 15 minutes) est effacé à l'issue de la suppression, et `account_deletion_logs` conserve un hachage HMAC-SHA256 non personnel pour l'intégrité.",
+            "Enregistrements contre l'abus OCR et suppression de compte : Un enregistrement pseudonymisé minimal (identifiant HMAC-SHA256 d'e-mail — données personnelles pseudonymisées, non anonymes) et un lien temporaire de remboursement sont conservés jusqu'à la fin du mois civil UTC en cours plus 24 heures de marge technique pour les remboursements légitimes. Par exemple, un enregistrement de décembre reste actif jusqu'au 31 décembre à 23:59:59 UTC, devient inactif le 1er janvier à 00:00 UTC et expire techniquement le 2 janvier à 00:00 UTC. Une fois la tâche de nettoyage automatique activée et vérifiée en production (requis avant la mise en service du contrôle), la suppression physique est planifiée chaque jour à 02:15 UTC (environ 2 heures et 15 minutes après l'expiration technique, et non exactement à 00:00 UTC), avec une finalisation séparée des clés cryptographiques expirées à 02:25 UTC. Les liens de remboursement sont supprimés immédiatement après remboursement, tandis que les liens liés à des scans OCR réussis ou non remboursés peuvent subsister temporairement jusqu'à l'expiration mensuelle et la suppression physique planifiée (sans e-mail en clair ni contenu de reçu). Lors de la suppression du compte, le compte Auth, les données financières, l'inventaire et les journaux normaux d'usage OCR sont effacés, tandis qu'un enregistrement pseudonymisé minimal peut subsister temporairement jusqu'à sa suppression planifiée après expiration. Se réinscrire avec le même e-mail durant le même mois UTC ne réinitialise pas les crédits déjà consommés ; aucun bannissement permanent n'est appliqué et de nouveaux crédits légitimes s'accumulent les jours UTC suivants. Les sauvegardes Google Drive restent intactes.",
+            "Audit administratif et suppression : `admin_audit_logs` n'expire pas automatiquement mais anonymise les données personnelles lors de la suppression du compte. `account_deletion_requests` (dont le verrouillage de 15 minutes) est effacé à l'issue de la suppression, et `account_deletion_logs` conserve un hachage HMAC-SHA256 avec clé (données personnelles pseudonymisées tant que la clé existe, avec méthode d'authentification, indicateur d'essai et horodatage) sans expiration automatique actuellement configurée, pour l'intégrité de sécurité.",
             "Sauvegardes chiffrées GitHub Actions & exports : Les artefacts chiffrés AES-256-GCM dans GitHub Actions (`budget-force-365-supabase-backup`) expirent automatiquement après 7 jours (`retention-days: 7`). Les copies existantes ne sont pas effacées immédiatement lors de la suppression d'un compte ; vos sauvegardes téléchargées ou Google Drive (`appDataFolder`) restent sous votre contrôle.",
           ],
         },
@@ -347,7 +351,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "rights",
           heading: "9. Vos Droits et Autorité de Contrôle",
           paragraphs: [
-            "Droits d'accès, rectification, export (JSON/CSV), limitation, opposition et suppression définitive via `Paramètres → Compte et suppression` ou auprès de Vasil Varshilov à vasil.varshilov@yahoo.com.",
+            "Droits d'accès, rectification, export (JSON/CSV), limitation, opposition aux traitements fondés sur l'intérêt légitime (art. 21 RGPD), retrait du consentement et demande d'effacement ou suppression définitive via `Paramètres → Compte et suppression` ou auprès de Vasil Varshilov à vasil.varshilov@yahoo.com. Chaque opposition ou demande d'effacement est examinée au cas par cas selon les bases légales applicables : l'opposition n'écarte pas automatiquement des motifs légitimes impérieux et la lutte contre les abus ne justifie pas un refus systématique de toute demande d'effacement.",
             "Autorité de contrôle compétente : votre autorité locale de l'UE/EEE ou l'autorité bulgare : Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), site web : https://cpdp.bg/, e-mail : kzld@cpdp.bg, adresse : 2 Prof. Tsvetan Lazarov Blvd., 1592 Sofia, Bulgarie. Remarque : il s'agit de l'adresse de l'autorité de contrôle bulgare et non de celle du développeur.",
           ],
         },
@@ -366,7 +370,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "changes",
           heading: "12. Modifications",
-          paragraphs: ["Cette révision approuvée est datée du 20 décembre 2026 (`2026-12-20`). Toute révision future met à jour la version et la date affichées dans l'application."],
+          paragraphs: ["Cette révision approuvée est datée du 23 décembre 2026 (`2026-12-23`). Toute révision future met à jour la version et la date affichées dans l'application."],
         },
       ],
     },
@@ -535,6 +539,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
             "Inventario Domestico: Articoli, stanze, categorie, acquisti, garanzie e foto su Supabase Cloud Storage.",
             "Scontrini, OCR e IA: Immagini caricate, voci estratte, richieste IA e `request_id` per limiti tecnici e idempotenza.",
             "Memoria locale e sicurezza: `localStorage`/`sessionStorage` per cache offline e preferenze, oltre a registri tecnici di utilizzo, rate-limit, sicurezza e audit su Supabase e Cloudflare Worker.",
+            "Dati anti-abuso quote OCR (dati personali pseudonimizzati): All'attivazione del meccanismo, vengono trattati dati pseudonimizzati limitati per impedire l'azzeramento dei crediti OCR tramite cancellazione e nuova registrazione: identificatore HMAC-SHA256 con chiave derivato dall'email normalizzata (dati personali pseudonimizzati ai sensi del GDPR, non anonimi), versione della chiave, mese contabile UTC, giorno iniziale di maturazione, conteggio mensile OCR consumato, date di scadenza e aggiornamento, e associazioni temporanee della richiesta per rimborsi sicuri. Non vengono memorizzati email in chiaro, nomi, immagini o contenuti di scontrini, transazioni finanziarie, indirizzi IP o impronte del dispositivo.",
           ],
         },
         {
@@ -544,7 +549,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           bullets: [
             "Fornitura del servizio (art. 6(1)(b)): Accesso, Google Login, sincronizzazione cloud, calcoli, inventario, IA e scansioni OCR.",
             "Consenso (art. 6(1)(a)): Collegamento opzionale Google Drive (`appDataFolder`) e accettazione Termini.",
-            "Legittimo interesse (art. 6(1)(f)): Sicurezza Worker OCR, limiti tecnici, rate-limiting e tombstone anonimi di cancellazione.",
+            "Legittimo interesse (art. 6(1)(f)): Sicurezza Worker OCR, limiti tecnici, rate-limiting, registri di cancellazione pseudonimizzati, prevenzione della riassegnazione ripetuta di crediti OCR mensili già consumati, tutela della capacità condivisa gratuita, riduzione dell'esaurimento improprio dei limiti globali e contenimento dei costi di elaborazione IA.",
             "Obbligo legale (art. 6(1)(c)): Adempimenti previsti dal diritto bulgaro ed europeo.",
           ],
         },
@@ -589,7 +594,8 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
             "Log della piattaforma Supabase (Auth, PostgreSQL, API ed Edge Functions): Gestiti secondo le policy operative di Supabase; la cancellazione rimuove utente Auth e dati applicativi, mentre i log piattaforma restano soggetti al fornitore.",
             "Cloudflare Worker (`budgetflows`): Diagnostica secondo policy Cloudflare; finestre di sicurezza in memoria scadono automaticamente dopo 60 secondi (limiti IP/utente) e 5 minuti (throttling auth falliti e cache `request_id`).",
             "Registri OCR e IA: Le tabelle per utente (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) gestiscono crediti giornalieri UTC cumulabili e limiti mensili (senza riporto) e vengono eliminate alla chiusura dell'account; i contatori globali aggregati non personali (`ocr_global_usage_counters`) restano per i limiti di servizio.",
-            "Audit amministrativo e cancellazione: `admin_audit_logs` non ha scadenza automatica ma anonimizza i dati personali alla cancellazione account. `account_deletion_requests` (incluso blocco di 15 minuti) viene eliminata al completamento, e `account_deletion_logs` conserva un hash HMAC-SHA256 irreversibile privo di dati personali.",
+            "Registri anti-abuso OCR e cancellazione account: Un registro pseudonimizzato minimo (identificatore HMAC-SHA256 dell'email — dati personali pseudonimizzati, non anonimi) e un'associazione temporanea di rimborso vengono conservati solo fino alla fine del mese solare UTC corrente più un margine tecnico di 24 ore per i rimborsi legittimi. Ad esempio, un registro di dicembre resta attivo fino al 31 dicembre alle 23:59:59 UTC, diventa inattivo il 1° gennaio alle 00:00 UTC e raggiunge la scadenza tecnica il 2 gennaio alle 00:00 UTC. Una volta attivato e verificato in produzione il processo pianificato di pulizia (obbligatorio prima di attivare il controllo), la rimozione fisica è pianificata ogni giorno alle 02:15 UTC (circa 2 ore e 15 minuti dopo la scadenza tecnica, non esattamente alle 00:00 UTC), mentre la finalizzazione separata delle chiavi crittografiche scadute avviene alle 02:25 UTC. Le associazioni vengono eliminate subito dopo il rimborso, mentre quelle relative a scansioni OCR riuscite o non rimborsate possono restare temporaneamente fino alla scadenza mensile e alla rimozione fisica pianificata (senza email in chiaro o contenuto degli scontrini). Alla chiusura dell'account, l'account Auth, i dati finanziari, l'inventario e i normali log d'uso OCR vengono eliminati, mentre un registro pseudonimizzato minimo può restare temporaneamente fino all'eliminazione pianificata dopo la scadenza. La nuova registrazione con la stessa email nello stesso mese UTC non azzera i crediti già consumati; non vi sono blocchi permanenti e nuovi crediti legittimi maturano nei giorni UTC successivi. I backup su Google Drive restano invariati.",
+            "Audit amministrativo e cancellazione: `admin_audit_logs` non ha scadenza automatica ma anonimizza i dati personali alla cancellazione account. `account_deletion_requests` (incluso blocco di 15 minuti) viene eliminata al completamento, e `account_deletion_logs` conserva un hash HMAC-SHA256 con chiave (dati personali pseudonimizzati finché la chiave esiste, insieme a metodo di accesso, indicatore di prova e timestamp) senza scadenza automatica attualmente configurata, per integrità di sicurezza.",
             "Backup cifrati GitHub Actions e copie scaricate: Gli artefatti cifrati AES-256-GCM su GitHub Actions (`budget-force-365-supabase-backup`) scadono automaticamente dopo 7 giorni (`retention-days: 7`). Le copie esistenti non vengono rimosse istantaneamente alla cancellazione di un account; backup scaricati localmente o su Google Drive (`appDataFolder`) restano sotto il tuo controllo.",
           ],
         },
@@ -597,7 +603,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "rights",
           heading: "9. Diritti dell'Interessato e Autorità di Controllo",
           paragraphs: [
-            "Accesso, rettifica, esportazione (JSON/CSV), limitazione, opposizione ed eliminazione permanente in `Impostazioni → Account ed eliminazione` o scrivendo a Vasil Varshilov a vasil.varshilov@yahoo.com.",
+            "Accesso, rettifica, esportazione (JSON/CSV), limitazione, opposizione al trattamento basato su legittimo interesse (art. 21 GDPR), revoca del consenso e richiesta di cancellazione o eliminazione permanente in `Impostazioni → Account ed eliminazione` o scrivendo a Vasil Varshilov a vasil.varshilov@yahoo.com. Ogni opposizione o richiesta di cancellazione è valutata individualmente secondo le basi giuridiche applicabili: l'opposizione non prevale automaticamente su motivi legittimi cogenti e la prevenzione abusi non giustifica il rifiuto automatico di ogni richiesta di cancellazione.",
             "Hai inoltre diritto di reclamo alla tua autorità locale UE/SEE o all'autorità bulgara: Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), sito web: https://cpdp.bg/, email: kzld@cpdp.bg, indirizzo: 2 Prof. Tsvetan Lazarov Blvd., 1592 Sofia, Bulgaria. Nota: Questo è l'indirizzo dell'autorità di controllo bulgara, non dello sviluppatore.",
           ],
         },
@@ -616,7 +622,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "changes",
           heading: "12. Aggiornamenti",
-          paragraphs: ["Questa revisione approvata è datata 20 dicembre 2026 (`2026-12-20`). Eventuali modifiche future aggiornano versione e data nell'app."],
+          paragraphs: ["Questa revisione approvata è datata 23 dicembre 2026 (`2026-12-23`). Eventuali modifiche future aggiornano versione e data nell'app."],
         },
       ],
     },
@@ -785,6 +791,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
             "Inventário Doméstico: Artigos, divisões, categorias, compras, garantias e fotografias no Supabase Cloud Storage.",
             "Recibos, OCR e IA: Imagens enviadas, itens extraídos, consultas IA e `request_id` para limites técnicos e idempotência.",
             "Armazenamento local e segurança: `localStorage`/`sessionStorage` para cache offline e preferências, além de registos técnicos de uso, taxa, segurança e auditoria no Supabase e Cloudflare Worker.",
+            "Dados antiabuso de quotas OCR (dados pessoais pseudonimizados): Com a ativação do mecanismo, são tratados dados pseudonimizados limitados para impedir a reposição de créditos OCR através de eliminação e novo registo: identificador HMAC-SHA256 com chave derivado do email normalizado (dados pessoais pseudonimizados nos termos do RGPD, não anónimos), versão da chave, mês contabilístico UTC, dia inicial elegível, consumo mensal OCR, datas de expiração e atualização, e associações temporárias de pedido para reembolsos seguros. Não são guardados emails em texto simples, nomes, imagens ou conteúdos de recibos, transações financeiras, endereços IP nem impressões digitais de dispositivos.",
           ],
         },
         {
@@ -794,7 +801,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           bullets: [
             "Prestação do serviço (art. 6.º(1)(b)): Autenticação, Google Login, sincronização, cálculos, inventário, IA e OCR.",
             "Consentimento (art. 6.º(1)(a)): Ligação opcional ao Google Drive (`appDataFolder`) e aceitação dos Termos.",
-            "Interesse legítimo (art. 6.º(1)(f)): Proteção do Worker OCR, limites técnicos, controlo de taxa e registos anónimos de eliminação.",
+            "Interesse legítimo (art. 6.º(1)(f)): Proteção do Worker OCR, limites técnicos, controlo de taxa, registos de eliminação pseudonimizados, prevenção da reatribuição repetida de créditos OCR mensais já consumidos, proteção da capacidade partilhada gratuita, redução do esgotamento injusto dos limites globais e controlo de custos de processamento de IA.",
             "Obrigação legal (art. 6.º(1)(c)): Cumprimento das leis da Bulgária e da União Europeia.",
           ],
         },
@@ -839,7 +846,8 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
             "Registos da plataforma Supabase (Auth, PostgreSQL, API e Edge Functions): Geridos segundo as definições operacionais da Supabase; ao eliminar a conta são apagados o utilizador Auth e os dados da aplicação, enquanto os registos da plataforma seguem a retenção do fornecedor.",
             "Cloudflare Worker (`budgetflows`): Diagnósticos segundo políticas da Cloudflare; janelas em memória expiram automaticamente após 60 segundos (limites IP/utilizador) e 5 minutos (bloqueio de falhas auth e cache `request_id`).",
             "Registos OCR e IA: Os registos por utilizador (`feature_usage_logs`, `community_ocr_daily_usage`, `community_ocr_monthly_usage`, `usage_stats`) aplicam créditos diários UTC acumuláveis e limites mensais (sem transição entre meses) e são apagados ao eliminar a conta; os contadores globais agregados não pessoais (`ocr_global_usage_counters`) mantêm-se para os limites do serviço.",
-            "Auditoria administrativa e eliminação: `admin_audit_logs` não expira automaticamente, mas anonimiza os dados pessoais ao eliminar a conta. `account_deletion_requests` (incluindo bloqueio de 15 minutos) é apagada na conclusão, e `account_deletion_logs` mantém um hash HMAC-SHA256 irreversível sem dados pessoais.",
+            "Registos antiabuso OCR e eliminação de conta: Um registo pseudonimizado mínimo (identificador HMAC-SHA256 de email — dados pessoais pseudonimizados, não anónimos) e uma associação temporária de reembolso são conservados apenas até ao final do mês civil UTC em curso mais uma margem técnica de 24 horas para reembolsos legítimos. Por exemplo, um registo de dezembro mantém-se relevante até 31 de dezembro às 23:59:59 UTC, fica inativo em 1 de janeiro às 00:00 UTC e atinge a expiração técnica em 2 de janeiro às 00:00 UTC. Assim que a tarefa diária de limpeza automática for ativada e verificada em produção (obrigatório antes de ativar o controlo), a eliminação física está agendada às 02:15 UTC (aproximadamente 2 horas e 15 minutos após a expiração técnica, e não exatamente às 00:00 UTC), enquanto a finalização separada das chaves criptográficas expiradas ocorre às 02:25 UTC. As associações são removidas imediatamente após um reembolso válido, enquanto as associações de digitalizações OCR bem-sucedidas ou não reembolsadas podem permanecer temporariamente até à expiração mensal e eliminação física agendada (sem email em texto simples nem conteúdo de recibos). Ao eliminar a conta, a conta Auth, os dados financeiros, o inventário e os registos normais de uso OCR são apagados, podendo um registo pseudonimizado mínimo permanecer temporariamente até à eliminação programada após expirar. Novo registo com o mesmo email durante o mesmo mês UTC não repõe créditos já consumidos; não existe bloqueio permanente e novos créditos legítimos acumulam-se nos dias UTC seguintes. As cópias no Google Drive não são afetadas.",
+            "Auditoria administrativa e eliminação: `admin_audit_logs` não expira automaticamente, mas anonimiza os dados pessoais ao eliminar a conta. `account_deletion_requests` (incluindo bloqueio de 15 minutos) é apagada na conclusão, e `account_deletion_logs` mantém um hash HMAC-SHA256 com chave (dados pessoais pseudonimizados enquanto a chave existir, juntamente com método de autenticação, indicador de teste e carimbo temporal) sem expiração automática atualmente configurada, para integridade de segurança.",
             "Cópias encriptadas no GitHub Actions e cópias descarregadas: Os artefactos encriptados AES-256-GCM no GitHub Actions (`budget-force-365-supabase-backup`) têm expiração automática configurada de 7 dias (`retention-days: 7`). As cópias existentes não são apagadas imediatamente quando uma conta é eliminada; cópias descarregadas localmente ou no Google Drive (`appDataFolder`) permanecem sob o seu controlo.",
           ],
         },
@@ -847,7 +855,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
           id: "rights",
           heading: "9. Os Seus Direitos e Autoridade de Controlo",
           paragraphs: [
-            "Acesso, retificação, portabilidade (JSON/CSV), limitação, oposição e eliminação definitiva em `Definições → Conta e eliminação` ou junto de Vasil Varshilov via vasil.varshilov@yahoo.com.",
+            "Acesso, retificação, portabilidade (JSON/CSV), limitação, oposição ao tratamento baseado em interesse legítimo (art. 21.º do RGPD), retirada de consentimento e pedido de apagamento ou eliminação definitiva em `Definições → Conta e eliminação` ou junto de Vasil Varshilov via vasil.varshilov@yahoo.com. Cada oposição ou pedido de apagamento é avaliado individualmente segundo as bases legais aplicáveis; a oposição não afasta automaticamente fundamentos legítimos imperiosos e a prevenção de abusos não justifica a recusa automática de todos os pedidos de apagamento.",
             "Tem ainda o direito de apresentar reclamação junto da sua autoridade local da UE/EEE ou da autoridade búlgara: Commission for Personal Data Protection (CPDP / Комисия за защита на личните данни), website: https://cpdp.bg/, email: kzld@cpdp.bg, morada: 2 Prof. Tsvetan Lazarov Blvd., 1592 Sófia, Bulgária. Nota: Esta é a morada da autoridade de controlo búlgara e não do programador.",
           ],
         },
@@ -866,7 +874,7 @@ export const LEGAL_BUNDLES_ROMANCE: Record<"es" | "fr" | "it" | "pt", LocaleLega
         {
           id: "changes",
           heading: "12. Alterações",
-          paragraphs: ["Esta revisão aprovada tem a data de 20 de dezembro de 2026 (`2026-12-20`). Atualizações futuras refletem-se na versão e data apresentadas na aplicação."],
+          paragraphs: ["Esta revisão aprovada tem a data de 23 de dezembro de 2026 (`2026-12-23`). Atualizações futuras refletem-se na versão e data apresentadas na aplicação."],
         },
       ],
     },

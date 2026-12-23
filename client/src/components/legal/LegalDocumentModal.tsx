@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n";
 import {
   CURRENT_TERMS_VERSION,
   LEGAL_LAST_UPDATED_DATE,
+  PRIVACY_POLICY_LAST_UPDATED_DATE,
   getLegalDocument,
   type LegalDocKind,
 } from "./legalContent";
@@ -172,7 +173,7 @@ export const LegalDocumentModal: React.FC<LegalDocumentModalProps> = ({
           <div className="flex flex-wrap items-center gap-4">
             <span>
               <strong className="opacity-70">{content.effectiveLabel}:</strong>{" "}
-              {LEGAL_LAST_UPDATED_DATE}
+              {doc === "privacy" ? PRIVACY_POLICY_LAST_UPDATED_DATE : LEGAL_LAST_UPDATED_DATE}
             </span>
             <span>
               <strong className="opacity-70">{content.versionLabel}:</strong>{" "}

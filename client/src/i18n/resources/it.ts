@@ -3509,6 +3509,10 @@ export const it: TranslationShape<TranslationSchema> = {
     settingsSectionSubtitle: "Consulta in qualsiasi momento l'Informativa sulla Privacy e i Termini di Servizio di Budget Force 365.",
     privacyCardDesc: "Scopri come vengono trattati dati finanziari, sincronizzazione Supabase, OCR Gemini, backup Google Drive e link esterno Revolut.",
     termsCardDesc: "Verifica le condizioni del servizio gratuito, i limiti tecnici OCR, il supporto volontario, le esclusioni di responsabilità ed eliminazione account.",
+    privacyUpdateBannerTitle: "Informativa sulla Privacy aggiornata (2026-12-23)",
+    privacyUpdateBannerBody: "Abbiamo chiarito le informazioni sui registri mensili pseudonimizzati a breve termine anti-abuso OCR (attivi solo dopo l'abilitazione e la verifica della pulizia pianificata). Non è richiesta una nuova accettazione dei Termini e la cancellazione dell'account resta invariata. Domande o opposizione (art. 21 GDPR): vasil.varshilov@yahoo.com.",
+    privacyUpdateBannerAction: "Leggi l'informativa",
+    privacyUpdateBannerDismissAria: "Chiudi avviso sulla privacy",
   },
   accountDeletion: {
     manageAccountBtn: "Account ed eliminazione",

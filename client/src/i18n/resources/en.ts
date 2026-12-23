@@ -3386,6 +3386,10 @@ export const en: TranslationShape<TranslationSchema> = {
     settingsSectionSubtitle: "Review the active Budget Force 365 Privacy Policy and Terms of Service at any time.",
     privacyCardDesc: "Understand how your financial workspace, Supabase sync, Gemini receipt OCR, optional Google Drive backups, and optional Revolut links are handled.",
     termsCardDesc: "Review free service terms, technical OCR limits, voluntary support terms, disclaimers, and permanent account deletion.",
+    privacyUpdateBannerTitle: "Privacy Policy updated (2026-12-23)",
+    privacyUpdateBannerBody: "We clarified disclosures for short-lived pseudonymized monthly OCR anti-abuse records (activating only after scheduled cleanup is enabled and verified). No new Terms acceptance is needed, and account deletion is unchanged. Questions or GDPR Art. 21 objections: vasil.varshilov@yahoo.com.",
+    privacyUpdateBannerAction: "Read Privacy Policy",
+    privacyUpdateBannerDismissAria: "Dismiss privacy update notice",
   },
   accountDeletion: {
     manageAccountBtn: "Account & Deletion",

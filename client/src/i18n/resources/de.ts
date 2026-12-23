@@ -3525,6 +3525,10 @@ export const de: TranslationShape<TranslationSchema> = {
     settingsSectionSubtitle: "Lesen Sie jederzeit die aktuelle Datenschutzerklärung und die Nutzungsbedingungen von Budget Force 365.",
     privacyCardDesc: "Erfahren Sie, wie Finanzdaten, Supabase-Sync, Gemini-Beleg-OCR, optionale Google-Drive-Sicherungen und optionale Revolut-Links verarbeitet werden.",
     termsCardDesc: "Prüfen Sie die kostenlosen Nutzungsbedingungen, technische OCR-Limits, freiwillige Unterstützung, Haftungsausschlüsse und die Kontolöschung.",
+    privacyUpdateBannerTitle: "Datenschutzerklärung aktualisiert (2026-12-23)",
+    privacyUpdateBannerBody: "Wir haben Hinweise zu kurzlebigen pseudonymisierten monatlichen OCR-Missbrauchsschutzdaten präzisiert (Aktivierung erst nach Einrichtung und Prüfung der geplanten Bereinigung). Keine neue Zustimmung zu den Bedingungen nötig; die Kontolöschung bleibt unverändert. Fragen oder Widerspruch (Art. 21 DSGVO): vasil.varshilov@yahoo.com.",
+    privacyUpdateBannerAction: "Datenschutzerklärung lesen",
+    privacyUpdateBannerDismissAria: "Datenschutzhinweis schließen",
   },
   accountDeletion: {
     manageAccountBtn: "Konto & Löschung",

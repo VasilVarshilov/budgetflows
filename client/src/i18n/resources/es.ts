@@ -3458,6 +3458,10 @@ export const es: TranslationShape<TranslationSchema> = {
     settingsSectionSubtitle: "Consulta en cualquier momento la Política de Privacidad y los Términos de Servicio de Budget Force 365.",
     privacyCardDesc: "Conoce cómo funcionan el espacio financiero, la sincronización en Supabase, el OCR con Gemini, las copias en Google Drive y el enlace opcional a Revolut.",
     termsCardDesc: "Revisa las condiciones de acceso gratuito, los límites técnicos de OCR, el apoyo voluntario, los avisos legales y la eliminación de cuenta.",
+    privacyUpdateBannerTitle: "Política de Privacidad actualizada (2026-12-23)",
+    privacyUpdateBannerBody: "Aclaramos la información sobre los registros mensuales seudonimizados y temporales contra abuso OCR (se activan solo tras habilitar y verificar la limpieza programada). No se requiere nueva aceptación de los Términos y la eliminación de cuenta no cambia. Consultas u oposición (Art. 21 RGPD): vasil.varshilov@yahoo.com.",
+    privacyUpdateBannerAction: "Ver Política de Privacidad",
+    privacyUpdateBannerDismissAria: "Cerrar aviso de privacidad",
   },
   accountDeletion: {
     manageAccountBtn: "Cuenta y eliminación",
