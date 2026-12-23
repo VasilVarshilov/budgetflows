@@ -125,6 +125,11 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
     !canUse("aiAnalysis") && !isEntitlementLoading && !entitlementError;
   const aiAnalysisAccess = checkAi("ai_analysis");
   const monthlyReviewAccess = checkAi("monthly_review");
+  const isAiStopped = Boolean(
+    snapshot.aiEmergencyStop ||
+      aiAnalysisAccess.reason === "service_unavailable" ||
+      monthlyReviewAccess.reason === "service_unavailable"
+  );
 
   useEffect(() => {
     setShowFormula(false);
@@ -161,13 +166,13 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
     };
   }, []);
 
-  // Generate analysis from real user data (never invoke AI analysis when restricted on Basic)
+  // Generate analysis from real user data (never invoke AI analysis when restricted on Basic or stopped)
   const analysis = useMemo(() => {
-    if (isBasicRestricted) {
+    if (isBasicRestricted || isAiStopped) {
       return EMPTY_LOCKED_ANALYSIS;
     }
     return generateLocalFinancialAnalysis(monthlyData, globalSavings, language);
-  }, [isBasicRestricted, monthlyData, globalSavings, language, analysisRevision]);
+  }, [isBasicRestricted, isAiStopped, monthlyData, globalSavings, language, analysisRevision]);
 
   const activeMonthKey = useMemo(() => {
     if (currentMonth && monthlyData[currentMonth]) return currentMonth;
@@ -295,13 +300,25 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
 
   return (
     <div className="space-y-6 animate-in fade-in duration-500 min-w-0 overflow-x-hidden">
-      {(aiGateNotice || !aiAnalysisAccess.allowed) && (
-        <FeatureGateNotice
-          check={aiGateNotice || aiAnalysisAccess}
-          compact
-          onOpenSubscriptionUsage={onOpenSubscriptionUsage}
-          onDismiss={aiGateNotice ? () => setAiGateNotice(null) : undefined}
-        />
+      {isAiStopped ? (
+        <div
+          role="status"
+          className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/35 p-4 flex items-start gap-3"
+        >
+          <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <p className="text-sm font-medium text-amber-900 dark:text-amber-100 leading-relaxed">
+            {t("adminEmergencyControls.serviceUnavailableUserMessage")}
+          </p>
+        </div>
+      ) : (
+        (aiGateNotice || !aiAnalysisAccess.allowed) && (
+          <FeatureGateNotice
+            check={aiGateNotice || aiAnalysisAccess}
+            compact
+            onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+            onDismiss={aiGateNotice ? () => setAiGateNotice(null) : undefined}
+          />
+        )
       )}
       {/* Top Banner / Hero Header */}
       <div className="bg-gradient-to-r from-indigo-900 via-indigo-950 to-slate-900 rounded-3xl p-4 sm:p-8 text-white shadow-lg relative overflow-hidden">
@@ -385,7 +402,7 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
-                disabled={!aiAnalysisAccess.allowed || isRefreshingAnalysis}
+                disabled={!aiAnalysisAccess.allowed || isAiStopped || isRefreshingAnalysis}
                 onClick={() => void handleRefreshAnalysis()}
                 className="min-h-[44px] px-3.5 py-2.5 rounded-2xl bg-white/15 hover:bg-white/25 disabled:opacity-50 disabled:cursor-not-allowed text-white border border-white/20 font-semibold text-xs sm:text-sm inline-flex items-center gap-2 transition-all cursor-pointer active:scale-[0.98]"
               >
@@ -398,7 +415,7 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
               </button>
               <button
                 type="button"
-                disabled={!monthlyReviewAccess.allowed || isRefreshingAnalysis}
+                disabled={!monthlyReviewAccess.allowed || isAiStopped || isRefreshingAnalysis}
                 onClick={handleRequestMonthlyReview}
                 className="min-h-[44px] px-4 py-2.5 rounded-2xl bg-white hover:bg-indigo-50 disabled:opacity-50 disabled:cursor-not-allowed text-indigo-900 font-bold text-xs sm:text-sm inline-flex items-center gap-2 shadow-md transition-all cursor-pointer active:scale-[0.98]"
               >
@@ -409,6 +426,7 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
         </div>
 
         {/* Financial Health Scorecard Strip */}
+        {!isAiStopped && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 mt-8 pt-6 border-t border-white/10 min-w-0">
           <button
             type="button"
@@ -521,9 +539,11 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
             </div>
           </button>
         </div>
+        )}
 
         {/* Plain-Language Score Explanation & Details Entry */}
-        {analysis.healthScore.hasData &&
+        {!isAiStopped &&
+          analysis.healthScore.hasData &&
           analysis.healthScore.score !== null &&
           (analysis.metricBreakdowns.healthScore.plainReasons?.length ?? 0) > 0 && (
             <div className="relative z-10 mt-4 rounded-2xl bg-white/8 border border-white/12 p-3.5 sm:p-4 backdrop-blur-xs">
@@ -580,7 +600,9 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
                       period: formatLocalizedMonthYear(activeMonthKey, language),
                     })
                   : t("ai.allAnalyzedMonths", {
-                      count: analysis.monthsAnalyzedCount,
+                      count: isAiStopped
+                        ? Object.keys(monthlyData || {}).length
+                        : analysis.monthsAnalyzedCount,
                     })}
               </p>
             </div>
@@ -607,7 +629,11 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
                   : "text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
               }`}
             >
-              {t("ai.allMonthsScope", { count: analysis.monthsAnalyzedCount })}
+              {t("ai.allMonthsScope", {
+                count: isAiStopped
+                  ? Object.keys(monthlyData || {}).length
+                  : analysis.monthsAnalyzedCount,
+              })}
             </button>
           </div>
         </div>
@@ -621,6 +647,8 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
       </div>
 
       {/* Filter Tabs Bar */}
+      {!isAiStopped && (
+      <>
       <div className="bg-white dark:bg-slate-900 p-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs flex flex-wrap items-center justify-between gap-2 sm:gap-3 transition-colors">
         <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
           <button
@@ -724,6 +752,8 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
           filterKey={selectedFilter}
         />
       )}
+      </>
+      )}
 
       {/* Financial Health Best Practices Section */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4 sm:p-6 shadow-xs space-y-4 transition-colors min-w-0 overflow-hidden">
@@ -781,7 +811,7 @@ export const AiAnalysisTab: React.FC<AiAnalysisTabProps> = ({
       </div>
 
       {/* Detailed Metric Explanation Modal */}
-      {selectedMetricId && analysis.metricBreakdowns[selectedMetricId] && (() => {
+      {!isAiStopped && selectedMetricId && analysis.metricBreakdowns[selectedMetricId] && (() => {
         const detail = analysis.metricBreakdowns[selectedMetricId];
         return (
           <div

@@ -24,7 +24,36 @@ export type AdminAuditAction =
   | "SUBSCRIPTION_STATUS_UPDATED"
   | "PROFILE_RECOVERED"
   | "GOOGLE_DRIVE_UNBOUND"
-  | "MANUAL_MODIFICATION";
+  | "MANUAL_MODIFICATION"
+  | "STOP_ALL_AI"
+  | "RESUME_ALL_AI"
+  | "STOP_OCR"
+  | "RESUME_OCR"
+  | "STOP_AI"
+  | "RESUME_AI";
+
+export type AdminEmergencyControlAction =
+  | "STOP_ALL_AI"
+  | "RESUME_ALL_AI"
+  | "STOP_OCR"
+  | "RESUME_OCR"
+  | "STOP_AI"
+  | "RESUME_AI";
+
+export interface AdminEmergencyControlState {
+  ocr_emergency_stop: boolean;
+  ai_emergency_stop: boolean;
+}
+
+export interface AdminEmergencyControlResult {
+  ok: true;
+  action: AdminEmergencyControlAction;
+  changed: boolean;
+  previous_state: AdminEmergencyControlState;
+  new_state: AdminEmergencyControlState;
+  updated_at: string | null;
+  recorded_at: string | null;
+}
 
 export interface AdminDeviceRecord {
   deviceId: string;

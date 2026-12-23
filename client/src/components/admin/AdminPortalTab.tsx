@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
@@ -32,13 +32,18 @@ import {
   fetchAdminOverview,
   recoverAdminUserProfile,
   resetAdminUserUsage,
+  setAdminAiEmergencyControl,
   updateAdminRuntimeOcrConfig,
   updateAdminRuntimeAiConfig,
   updateAdminUserPlan,
   updateAdminUserRole,
   type AdminDeleteUserEdgeResponse,
 } from "@/utils/adminApi";
-import type { AdminOverviewResponse, AdminUserRecord } from "@/types/admin";
+import type {
+  AdminEmergencyControlAction,
+  AdminOverviewResponse,
+  AdminUserRecord,
+} from "@/types/admin";
 import type { UserPlan } from "@/types/subscription";
 import type { SubscriptionStatus } from "@/types/supabase";
 import { AdminUsersSection } from "./AdminUsersSection";
@@ -48,6 +53,10 @@ import { AdminUpgradeRequestsSection } from "./AdminUpgradeRequestsSection";
 import { AdminAnalyticsHealthSection } from "./AdminAnalyticsHealthSection";
 import { AdminAuditLogSection } from "./AdminAuditLogSection";
 import { AdminSimulatorSection } from "./AdminSimulatorSection";
+import {
+  AdminEmergencyControlsCard,
+  type EmergencyControlExecutionOutcome,
+} from "./AdminEmergencyControlsCard";
 
 type AdminSectionTab =
   | "overview"
@@ -109,12 +118,15 @@ export const AdminPortalTab: React.FC = () => {
     text: string;
   } | null>(null);
 
+  const overviewRequestSeqRef = useRef(0);
+
   const loadOverview = useCallback(
-    async (opts?: { silent?: boolean }) => {
+    async (opts?: { silent?: boolean }): Promise<AdminOverviewResponse | null> => {
       if (!isAuthorizedAdmin || !user?.id) {
         setIsLoading(false);
-        return;
+        return null;
       }
+      const seq = ++overviewRequestSeqRef.current;
       if (opts?.silent) {
         setIsRefreshing(true);
       } else {
@@ -123,20 +135,90 @@ export const AdminPortalTab: React.FC = () => {
       setErrorMsg(null);
       try {
         const data = await fetchAdminOverview();
+        // Prevent stale responses from overwriting newer authoritative state
+        if (seq !== overviewRequestSeqRef.current) {
+          return null;
+        }
         setOverview(data);
+        return data;
       } catch (err: any) {
-        setErrorMsg(err?.message || "Failed loading Admin Portal telemetry.");
+        if (seq === overviewRequestSeqRef.current) {
+          setErrorMsg(err?.message || "Failed loading Admin Portal telemetry.");
+        }
+        return null;
       } finally {
-        setIsLoading(false);
-        setIsRefreshing(false);
+        if (seq === overviewRequestSeqRef.current) {
+          setIsLoading(false);
+          setIsRefreshing(false);
+        }
       }
     },
     [isAuthorizedAdmin, user?.id]
   );
 
   useEffect(() => {
-    loadOverview();
+    void loadOverview();
   }, [loadOverview]);
+
+  useEffect(() => {
+    if (!isAuthorizedAdmin || !user?.id) return;
+    const handleFocus = () => {
+      void loadOverview({ silent: true });
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadOverview({ silent: true });
+      }
+    };
+    window.addEventListener("focus", handleFocus);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [isAuthorizedAdmin, user?.id, loadOverview]);
+
+  const handleEmergencyControlAction = useCallback(
+    async (
+      action: AdminEmergencyControlAction,
+      note?: string
+    ): Promise<EmergencyControlExecutionOutcome> => {
+      try {
+        const result = await setAdminAiEmergencyControl(action, note);
+        const [refreshedOverview] = await Promise.all([
+          loadOverview({ silent: true }),
+          refreshAccountState().catch(() => undefined),
+        ]);
+        const verified = Boolean(
+          refreshedOverview?.runtimeMode &&
+            !refreshedOverview.runtimeMode.telemetryUnavailable &&
+            refreshedOverview.runtimeMode.runtimeConfigAvailable
+        );
+        if (!verified) {
+          return {
+            status: "unverified_after_success",
+            result,
+          };
+        }
+        return {
+          status: "verified",
+          result,
+        };
+      } catch (err: any) {
+        const rawMessage = String(err?.message || "").trim();
+        const isMissingRpc =
+          /admin_set_ai_emergency_controls/i.test(rawMessage) &&
+          /does not exist|schema cache|Could not find/i.test(rawMessage);
+        return {
+          status: "error",
+          message: isMissingRpc
+            ? t("adminEmergencyControls.feedback.migrationMissingNotice")
+            : rawMessage || t("adminEmergencyControls.feedback.errorFallback"),
+        };
+      }
+    },
+    [loadOverview, refreshAccountState, t]
+  );
 
   useEffect(() => {
     const monitoring = overview?.runtimeMode;
@@ -518,6 +600,16 @@ export const AdminPortalTab: React.FC = () => {
           </button>
         </div>
       )}
+
+      {/* Always-visible Emergency AI Controls (above quota configuration & outside collapsed panels) */}
+      <AdminEmergencyControlsCard
+        isAuthorizedAdmin={isAuthorizedAdmin}
+        runtimeMode={overview?.runtimeMode}
+        isLoading={isLoading}
+        isRefreshing={isRefreshing}
+        onRefresh={() => void loadOverview({ silent: true })}
+        onExecuteAction={handleEmergencyControlAction}
+      />
 
       {/* Community Mode & OCR Guardrail Status Banner */}
       {(() => {
@@ -1287,8 +1379,10 @@ export const AdminPortalTab: React.FC = () => {
                               {entry.action}
                             </p>
                             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                              {entry.targetEmail || entry.targetUserId} · by{" "}
-                              {entry.adminEmail}
+                              {entry.targetEmail ||
+                                entry.targetUserId ||
+                                t("adminEmergencyControls.audit.targetGlobal")}{" "}
+                              · by {entry.adminEmail}
                             </p>
                           </div>
                           <span className="text-[11px] tabular-nums text-slate-400 shrink-0">
@@ -1376,7 +1470,9 @@ export const AdminPortalTab: React.FC = () => {
         targetUser={deleteTargetUser}
         onClose={() => setDeleteTargetUser(null)}
         onConfirmDelete={handleConfirmDeleteUser}
-        onRefreshUsers={() => loadOverview({ silent: true })}
+        onRefreshUsers={async () => {
+          await loadOverview({ silent: true });
+        }}
       />
     </div>
   );

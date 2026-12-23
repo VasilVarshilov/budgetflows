@@ -1,13 +1,29 @@
 import React, { useMemo, useState } from "react";
 import { Search } from "lucide-react";
+import { useI18n } from "@/i18n";
 import type { AdminAuditLogEntry } from "@/types/admin";
 
 interface AdminAuditLogSectionProps {
   logs: AdminAuditLogEntry[];
 }
 
+const EMERGENCY_ACTIONS = new Set([
+  "STOP_ALL_AI",
+  "RESUME_ALL_AI",
+  "STOP_OCR",
+  "RESUME_OCR",
+  "STOP_AI",
+  "RESUME_AI",
+]);
+
 const ACTION_FILTERS = [
   "ALL",
+  "STOP_ALL_AI",
+  "RESUME_ALL_AI",
+  "STOP_OCR",
+  "RESUME_OCR",
+  "STOP_AI",
+  "RESUME_AI",
   "PLAN_CHANGED",
   "TRIAL_EXPIRED",
   "USAGE_RESET",
@@ -36,7 +52,81 @@ function formatDateTime(iso: string): string {
   }).format(dt);
 }
 
-function summarizeChange(entry: AdminAuditLogEntry): string {
+function getEmergencyBadgeClass(action: string): string {
+  if (action.startsWith("STOP_")) {
+    return "border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-200";
+  }
+  if (action.startsWith("RESUME_")) {
+    return "border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200";
+  }
+  return "border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200";
+}
+
+function formatBooleanState(
+  stopped: unknown,
+  activeLabel: string,
+  stoppedLabel: string
+): string | null {
+  if (typeof stopped !== "boolean") return null;
+  return stopped ? stoppedLabel : activeLabel;
+}
+
+function summarizeChange(
+  entry: AdminAuditLogEntry,
+  t: (key: string) => string
+): string {
+  const parts: string[] = [];
+
+  if (EMERGENCY_ACTIONS.has(entry.action)) {
+    const activeLabel = t("adminEmergencyControls.audit.stateActive");
+    const stoppedLabel = t("adminEmergencyControls.audit.stateStopped");
+    const prevOcr = formatBooleanState(
+      entry.previousValue?.ocr_emergency_stop,
+      activeLabel,
+      stoppedLabel
+    );
+    const nextOcr = formatBooleanState(
+      entry.newValue?.ocr_emergency_stop,
+      activeLabel,
+      stoppedLabel
+    );
+    const prevAi = formatBooleanState(
+      entry.previousValue?.ai_emergency_stop,
+      activeLabel,
+      stoppedLabel
+    );
+    const nextAi = formatBooleanState(
+      entry.newValue?.ai_emergency_stop,
+      activeLabel,
+      stoppedLabel
+    );
+    if (prevOcr !== null && nextOcr !== null) {
+      parts.push(
+        `${t("adminEmergencyControls.audit.ocrStateLabel")}: ${prevOcr} → ${nextOcr}`
+      );
+    }
+    if (prevAi !== null && nextAi !== null) {
+      parts.push(
+        `${t("adminEmergencyControls.audit.aiStateLabel")}: ${prevAi} → ${nextAi}`
+      );
+    }
+    if (typeof entry.details?.changed === "boolean") {
+      parts.push(
+        entry.details.changed
+          ? t("adminEmergencyControls.audit.changedLabel")
+          : t("adminEmergencyControls.audit.noChangeLabel")
+      );
+    }
+    const note =
+      typeof entry.details?.note === "string" && entry.details.note.trim()
+        ? entry.details.note.trim()
+        : null;
+    if (note) {
+      parts.push(`${t("adminEmergencyControls.audit.noteLabel")}: ${note}`);
+    }
+    return parts.length > 0 ? parts.join(" · ") : "Recorded";
+  }
+
   const prevRole = entry.previousValue?.role ? String(entry.previousValue.role) : null;
   const nextRole = entry.newValue?.role ? String(entry.newValue.role) : null;
   const prevPlan = entry.previousValue?.plan ? String(entry.previousValue.plan) : null;
@@ -60,7 +150,6 @@ function summarizeChange(entry: AdminAuditLogEntry): string {
   const note = entry.details?.note ? String(entry.details.note) : null;
   const variant = entry.details?.action_variant ? String(entry.details.action_variant) : null;
 
-  const parts: string[] = [];
   if (prevDrive) {
     parts.push(`Unbound Drive ID: ${prevDrive}`);
   }
@@ -97,8 +186,17 @@ function summarizeChange(entry: AdminAuditLogEntry): string {
 export const AdminAuditLogSection: React.FC<AdminAuditLogSectionProps> = ({
   logs,
 }) => {
+  const { t } = useI18n();
   const [search, setSearch] = useState("");
   const [actionFilter, setActionFilter] = useState("ALL");
+
+  const getActionFilterLabel = (action: string): string => {
+    if (action === "ALL") return t("adminEmergencyControls.audit.allActions");
+    if (EMERGENCY_ACTIONS.has(action)) {
+      return t(`adminEmergencyControls.audit.actionLabels.${action}`);
+    }
+    return action;
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -121,20 +219,20 @@ export const AdminAuditLogSection: React.FC<AdminAuditLogSectionProps> = ({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter audit entries by admin, target email, or note..."
-            aria-label="Filter audit logs"
+            placeholder={t("adminEmergencyControls.audit.searchPlaceholder")}
+            aria-label={t("adminEmergencyControls.audit.searchPlaceholder")}
             className="w-full min-h-[42px] pl-9 pr-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/70 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
           />
         </div>
         <select
           value={actionFilter}
           onChange={(e) => setActionFilter(e.target.value)}
-          aria-label="Filter by audit action"
+          aria-label={t("adminEmergencyControls.audit.actionLabel")}
           className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           {ACTION_FILTERS.map((act) => (
             <option key={act} value={act}>
-              {act === "ALL" ? "All Actions" : act}
+              {getActionFilterLabel(act)}
             </option>
           ))}
         </select>
@@ -142,7 +240,7 @@ export const AdminAuditLogSection: React.FC<AdminAuditLogSectionProps> = ({
 
       {filtered.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-          No audit log entries recorded matching your filter.
+          {t("adminEmergencyControls.audit.emptyText")}
         </div>
       ) : (
         <>
@@ -151,11 +249,11 @@ export const AdminAuditLogSection: React.FC<AdminAuditLogSectionProps> = ({
               <table className="w-full text-left border-collapse text-xs">
                 <thead>
                   <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 text-slate-600 dark:text-slate-300 font-semibold">
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-3">Admin</th>
-                    <th className="py-3 px-3">Action</th>
-                    <th className="py-3 px-3">Target User</th>
-                    <th className="py-3 px-4">Change Details</th>
+                    <th className="py-3 px-4">{t("adminEmergencyControls.audit.dateLabel")}</th>
+                    <th className="py-3 px-3">{t("adminEmergencyControls.audit.adminLabel")}</th>
+                    <th className="py-3 px-3">{t("adminEmergencyControls.audit.actionLabel")}</th>
+                    <th className="py-3 px-3">{t("adminEmergencyControls.audit.targetLabel")}</th>
+                    <th className="py-3 px-4">{t("adminEmergencyControls.audit.detailsLabel")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
@@ -168,15 +266,23 @@ export const AdminAuditLogSection: React.FC<AdminAuditLogSectionProps> = ({
                         {entry.adminEmail}
                       </td>
                       <td className="py-3 px-3">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold ${getEmergencyBadgeClass(
+                            entry.action
+                          )}`}
+                        >
                           {entry.action}
                         </span>
                       </td>
                       <td className="py-3 px-3 font-medium text-slate-900 dark:text-white">
-                        {entry.targetEmail || entry.targetUserId || "—"}
+                        {entry.targetEmail ||
+                          entry.targetUserId ||
+                          (EMERGENCY_ACTIONS.has(entry.action)
+                            ? t("adminEmergencyControls.audit.targetGlobal")
+                            : "—")}
                       </td>
                       <td className="py-3 px-4 text-slate-600 dark:text-slate-300">
-                        {summarizeChange(entry)}
+                        {summarizeChange(entry, t)}
                       </td>
                     </tr>
                   ))}
@@ -191,8 +297,12 @@ export const AdminAuditLogSection: React.FC<AdminAuditLogSectionProps> = ({
                 key={entry.id}
                 className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span
+                    className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-semibold ${getEmergencyBadgeClass(
+                      entry.action
+                    )}`}
+                  >
                     {entry.action}
                   </span>
                   <span className="tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
@@ -200,13 +310,18 @@ export const AdminAuditLogSection: React.FC<AdminAuditLogSectionProps> = ({
                   </span>
                 </div>
                 <p className="font-semibold text-slate-900 dark:text-white">
-                  Target: {entry.targetEmail || entry.targetUserId || "—"}
+                  {t("adminEmergencyControls.audit.targetLabel")}:{" "}
+                  {entry.targetEmail ||
+                    entry.targetUserId ||
+                    (EMERGENCY_ACTIONS.has(entry.action)
+                      ? t("adminEmergencyControls.audit.targetGlobal")
+                      : "—")}
                 </p>
                 <p className="text-slate-500 dark:text-slate-400">
-                  Admin: {entry.adminEmail}
+                  {t("adminEmergencyControls.audit.adminLabel")}: {entry.adminEmail}
                 </p>
-                <p className="text-slate-700 dark:text-slate-300 pt-1 border-t border-slate-100 dark:border-slate-800">
-                  {summarizeChange(entry)}
+                <p className="text-slate-700 dark:text-slate-300 pt-1 border-t border-slate-100 dark:border-slate-800 break-words">
+                  {summarizeChange(entry, t)}
                 </p>
               </div>
             ))}

@@ -125,7 +125,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
   resetRevision = 0,
 }) => {
   const { t, language } = useI18n();
-  const { canUse } = useSubscription();
+  const { canUse, checkAi, aiEmergencyStop } = useSubscription();
   const now = new Date();
   const currentMonthName = now.toLocaleDateString("bg-BG", { month: "long" });
   const capitalizedCurrentMonth =
@@ -937,10 +937,13 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     globalSavings,
   ]);
 
-  // AI Financial Analysis for top recommendations (skipped when Basic plan disables AI Analysis)
+  // AI Financial Analysis for top recommendations (skipped when Basic plan disables AI Analysis or emergency stop is active)
   const canUseAiAnalysis = canUse("aiAnalysis");
+  const isAiStopped = Boolean(
+    aiEmergencyStop || checkAi("ai_analysis").reason === "service_unavailable"
+  );
   const aiAnalysis = useMemo((): FullAnalysisResult => {
-    if (!canUseAiAnalysis) {
+    if (!canUseAiAnalysis || isAiStopped) {
       return {
         healthScore: {
           score: null,
@@ -972,6 +975,7 @@ export const DashboardTab: React.FC<DashboardTabProps> = ({
     return generateLocalFinancialAnalysis(monthlyData, globalSavings, language);
   }, [
     canUseAiAnalysis,
+    isAiStopped,
     monthlyData,
     globalSavings,
     budgetsRevision,

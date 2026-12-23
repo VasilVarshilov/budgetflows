@@ -420,7 +420,7 @@ export const DashboardCardContent: React.FC<DashboardCardRendererProps> = (props
   } = props;
 
   const { t, language } = useI18n();
-  const { canUse, checkAi } = useSubscription();
+  const { canUse, checkAi, aiEmergencyStop } = useSubscription();
   const meta = {
     ...DASHBOARD_CARDS_META[cardId],
     title: t(`dashboard.cards.${cardId}.title`) || DASHBOARD_CARDS_META[cardId].title,
@@ -1945,6 +1945,9 @@ export const DashboardCardContent: React.FC<DashboardCardRendererProps> = (props
   // 8. AI INSIGHTS CARD ("AI Инсайти")
   // ============================================================================
   const aiInsightsAccess = checkAi("ai_analysis");
+  const isAiStopped = Boolean(
+    aiEmergencyStop || aiInsightsAccess.reason === "service_unavailable"
+  );
   if (!canUse("aiAnalysis")) {
     return (
       <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs space-y-4 overflow-hidden min-w-0">
@@ -1961,6 +1964,28 @@ export const DashboardCardContent: React.FC<DashboardCardRendererProps> = (props
             onOpenSubscriptionUsage || (() => onNavigateTab?.("settings"))
           }
         />
+      </div>
+    );
+  }
+  if (isAiStopped) {
+    return (
+      <div className="rounded-3xl bg-white dark:bg-[#16181d] border border-slate-200/90 dark:border-slate-800/90 p-5 sm:p-6 shadow-xs space-y-4 overflow-hidden min-w-0">
+        <CardHeader
+          title={meta.title}
+          periodLabel={currentPeriodLabel}
+          viewMode={viewMode}
+          onToggleViewMode={onToggleViewMode}
+          {...headerToggleProps}
+        />
+        <div
+          role="status"
+          className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/35 p-4 flex items-start gap-3"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <p className="text-xs sm:text-sm font-medium text-amber-900 dark:text-amber-100 leading-relaxed">
+            {t("adminEmergencyControls.serviceUnavailableUserMessage")}
+          </p>
+        </div>
       </div>
     );
   }

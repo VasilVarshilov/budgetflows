@@ -1,6 +1,8 @@
 import type { SupabaseClient, User } from "@supabase/supabase-js";
 import type {
   AdminCloudSyncStatus,
+  AdminEmergencyControlAction,
+  AdminEmergencyControlResult,
   AdminOverviewResponse,
   AdminRuntimeModeMonitoring,
   AdminUserRecord,
@@ -2049,6 +2051,105 @@ export async function updateAdminRuntimeAiConfig(
   return {
     ok: true,
     runtimeMode: mapRuntimeOcrMonitoringRpcRow(data as Record<string, unknown>).monitoring,
+  };
+}
+
+export const ADMIN_EMERGENCY_CONTROL_ACTIONS: readonly AdminEmergencyControlAction[] = [
+  "STOP_ALL_AI",
+  "RESUME_ALL_AI",
+  "STOP_OCR",
+  "RESUME_OCR",
+  "STOP_AI",
+  "RESUME_AI",
+] as const;
+
+export function isAdminEmergencyControlAction(
+  value: unknown
+): value is AdminEmergencyControlAction {
+  return (
+    typeof value === "string" &&
+    (ADMIN_EMERGENCY_CONTROL_ACTIONS as readonly string[]).includes(
+      value.trim().toUpperCase()
+    )
+  );
+}
+
+function isEmergencyStateObject(
+  value: unknown
+): value is { ocr_emergency_stop: boolean; ai_emergency_stop: boolean } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec.ocr_emergency_stop === "boolean" &&
+    typeof rec.ai_emergency_stop === "boolean"
+  );
+}
+
+/**
+ * Atomically updates emergency stop/resume flags via the Migration 026
+ * `admin_set_ai_emergency_controls` SECURITY DEFINER RPC (server-side verified
+ * admin role and mandatory transactional audit logging).
+ * Never uses direct table UPDATE or service_role credentials.
+ */
+export async function setAdminAiEmergencyControl(
+  action: AdminEmergencyControlAction,
+  note?: string,
+  clientOverride?: SupabaseClient
+): Promise<AdminEmergencyControlResult> {
+  const normalizedAction = String(action || "").trim().toUpperCase();
+  if (!isAdminEmergencyControlAction(normalizedAction)) {
+    throw new Error("Invalid emergency control action.");
+  }
+
+  const { supabase } = await requireSupabaseAdmin(clientOverride);
+  const sanitizedNote =
+    typeof note === "string" ? note.trim().slice(0, 300) || null : null;
+
+  const { data, error } = await supabase.rpc("admin_set_ai_emergency_controls", {
+    p_action: normalizedAction,
+    p_note: sanitizedNote,
+  });
+
+  if (error) {
+    throw new Error(
+      error.message || "Failed updating emergency AI controls via Supabase RPC."
+    );
+  }
+
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("Unexpected response from emergency AI controls RPC.");
+  }
+
+  const record = data as Record<string, unknown>;
+  if (
+    record.ok !== true ||
+    !isEmergencyStateObject(record.new_state) ||
+    !isEmergencyStateObject(record.previous_state)
+  ) {
+    throw new Error("Emergency AI controls RPC did not return a valid committed state.");
+  }
+
+  const returnedAction =
+    typeof record.action === "string" && isAdminEmergencyControlAction(record.action)
+      ? (record.action.trim().toUpperCase() as AdminEmergencyControlAction)
+      : normalizedAction;
+
+  return {
+    ok: true,
+    action: returnedAction,
+    changed: Boolean(record.changed),
+    previous_state: {
+      ocr_emergency_stop: record.previous_state.ocr_emergency_stop,
+      ai_emergency_stop: record.previous_state.ai_emergency_stop,
+    },
+    new_state: {
+      ocr_emergency_stop: record.new_state.ocr_emergency_stop,
+      ai_emergency_stop: record.new_state.ai_emergency_stop,
+    },
+    updated_at:
+      typeof record.updated_at === "string" ? record.updated_at : null,
+    recorded_at:
+      typeof record.recorded_at === "string" ? record.recorded_at : null,
   };
 }
 

@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Copy,
   Check,
+  AlertTriangle,
 } from "lucide-react";
 import { MonthlyRecord, IncomeItem } from "@/types";
 import {
@@ -535,6 +536,11 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
     !canUse("aiChat") && !isEntitlementLoading && !entitlementError;
   const currentChatAccess = checkAi("ai_chat");
   const currentReviewAccess = checkAi("monthly_review");
+  const isAiStopped = Boolean(
+    snapshot.aiEmergencyStop ||
+      currentChatAccess.reason === "service_unavailable" ||
+      currentReviewAccess.reason === "service_unavailable"
+  );
 
   const sectionRef = useRef<HTMLElement>(null);
   const lastExternalNonceRef = useRef<number | null>(null);
@@ -1065,8 +1071,14 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            disabled={currentReviewAccess.reason === "limit_reached"}
+            disabled={
+              isSubmittingAi ||
+              isAiStopped ||
+              currentReviewAccess.reason === "limit_reached" ||
+              currentReviewAccess.reason === "service_unavailable"
+            }
             onClick={() => {
+              if (isAiStopped) return;
               if (currentReviewAccess.reason === "plan_restricted") {
                 setPendingMonthlyReviewOnTrial(true);
                 setIsTrialDialogOpen(true);
@@ -1143,11 +1155,23 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
 
             {!currentChatAccess.allowed && (
               <div className="w-full max-w-2xl mt-5 text-left">
-                <FeatureGateNotice
-                  check={currentChatAccess}
-                  compact
-                  onOpenSubscriptionUsage={onOpenSubscriptionUsage}
-                />
+                {isAiStopped ? (
+                  <div
+                    role="status"
+                    className="rounded-2xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/35 p-3.5 flex items-start gap-2.5"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                    <p className="text-xs sm:text-sm font-medium text-amber-900 dark:text-amber-100 leading-relaxed">
+                      {t("adminEmergencyControls.serviceUnavailableUserMessage")}
+                    </p>
+                  </div>
+                ) : (
+                  <FeatureGateNotice
+                    check={currentChatAccess}
+                    compact
+                    onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+                  />
+                )}
               </div>
             )}
 
@@ -1156,7 +1180,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
                 <button
                   key={suggestion}
                   type="button"
-                  disabled={!currentChatAccess.allowed}
+                  disabled={!currentChatAccess.allowed || isAiStopped}
                   onClick={() => handleSubmitChat(suggestion)}
                   className="min-h-[44px] px-4 py-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 hover:bg-indigo-50/70 dark:hover:bg-indigo-950/40 disabled:opacity-50 disabled:cursor-not-allowed border border-slate-200/80 dark:border-slate-700/80 hover:border-indigo-300 dark:hover:border-indigo-700 text-slate-700 dark:text-slate-200 hover:text-indigo-700 dark:hover:text-indigo-300 text-xs sm:text-sm font-medium flex items-center justify-between gap-2.5 transition-all cursor-pointer group"
                 >
@@ -1485,8 +1509,9 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
 
                         <button
                           type="button"
+                          disabled={isSubmittingAi || !currentChatAccess.allowed || isAiStopped}
                           onClick={() => handleCompareWithLastMonth(msg)}
-                          className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
+                          className="min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
                         >
                           <GitCompareArrows className="w-3.5 h-3.5" />
                           <span>{t("ai.chat.compareLastMonth")}</span>
@@ -1556,20 +1581,34 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
         }}
         className="p-3 sm:p-4 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 space-y-2.5"
       >
-        {(aiGateNotice || (!isChatPlanBlocked && !currentChatAccess.allowed)) && (
+        {isAiStopped ? (
           <div className="max-w-3xl mx-auto">
-            <FeatureGateNotice
-              check={aiGateNotice || currentChatAccess}
-              compact
-              onOpenSubscriptionUsage={onOpenSubscriptionUsage}
-              onDismiss={aiGateNotice ? () => setAiGateNotice(null) : undefined}
-            />
+            <div
+              role="status"
+              className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/35 px-3.5 py-2.5 flex items-start gap-2.5"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <p className="text-xs font-medium text-amber-900 dark:text-amber-100 leading-relaxed">
+                {t("adminEmergencyControls.serviceUnavailableUserMessage")}
+              </p>
+            </div>
           </div>
+        ) : (
+          (aiGateNotice || (!isChatPlanBlocked && !currentChatAccess.allowed)) && (
+            <div className="max-w-3xl mx-auto">
+              <FeatureGateNotice
+                check={aiGateNotice || currentChatAccess}
+                compact
+                onOpenSubscriptionUsage={onOpenSubscriptionUsage}
+                onDismiss={aiGateNotice ? () => setAiGateNotice(null) : undefined}
+              />
+            </div>
+          )
         )}
         <div className="max-w-3xl mx-auto">
           <div
             onClick={() => {
-              if (isChatPlanBlocked) {
+              if (isChatPlanBlocked && !isAiStopped) {
                 setPendingMonthlyReviewOnTrial(false);
                 setIsTrialDialogOpen(true);
               }
@@ -1580,7 +1619,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
               ref={textareaRef}
               rows={1}
               value={input}
-              disabled={!currentChatAccess.allowed || isSubmittingAi}
+              disabled={!currentChatAccess.allowed || isAiStopped || isSubmittingAi}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -1591,8 +1630,8 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
               placeholder={
                 isChatPlanBlocked
                   ? t("subscription.errors.aiRequiresPlus")
-                  : currentChatAccess.reason === "service_unavailable"
-                  ? t("ai.credits.serviceTemporarilyDisabledErr")
+                  : isAiStopped || currentChatAccess.reason === "service_unavailable"
+                  ? t("adminEmergencyControls.serviceUnavailableUserMessage")
                   : !currentChatAccess.allowed
                   ? t("ai.credits.noCreditsRemainingErr")
                   : t("ai.chat.inputPlaceholder")
@@ -1604,10 +1643,11 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
               type="submit"
               disabled={
                 isSubmittingAi ||
+                isAiStopped ||
                 (!isChatPlanBlocked && (!input.trim() || !currentChatAccess.allowed))
               }
               onClick={(e) => {
-                if (isChatPlanBlocked) {
+                if (isChatPlanBlocked && !isAiStopped) {
                   e.preventDefault();
                   setPendingMonthlyReviewOnTrial(false);
                   setIsTrialDialogOpen(true);
@@ -1623,7 +1663,7 @@ export const AiChatSection: React.FC<AiChatSectionProps> = ({
             <span>{t("ai.chat.enterHint")}</span>
             {snapshot.aiEmergencyStop ? (
               <span className="font-semibold text-rose-600 dark:text-rose-400">
-                {t("ai.credits.serviceTemporarilyDisabledShort")}
+                {t("adminEmergencyControls.serviceUnavailableUserMessage")}
               </span>
             ) : snapshot.isAdminUnrestricted ? (
               <span className="tabular-nums font-medium text-violet-600 dark:text-violet-400">
